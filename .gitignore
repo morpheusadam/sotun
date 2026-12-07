@@ -1,6 +1,11 @@
-target/
+/target
+/data
+.env
+.env.*
+!.env.example
 node_modules/
 web/dist/
-.env
+*.log
+.DS_Store
 .pgdata/
 *.tsbuildinfo
