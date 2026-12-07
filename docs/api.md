@@ -113,3 +113,13 @@ Transition errors: 403 `workflow.role_required`, 409 `workflow.invalid_transitio
 `<app>.<model>.transitioned.v1`. Computed fields appear in every record the API returns (virtual ones
 only when all inputs are readable by the caller); `stored` ones can be filtered and sorted, and writing
 either kind is `422 validation.readonly`. Full details and examples: `definition-reference.md`.
+
+## Meta endpoint (integration)
+
+`GET /api/v1/t/{slug}/meta` (any member of the workspace) returns what the web UI kit needs to draw an app:
+`{apps: [{app, version, title, models, views, workflows?}]}`. Fields come with type, label, required,
+readonly (also for computed fields), enum values, scale and `to` (`<app>.<model>`); one2many and many2many
+fields are not listed. `views` are keyed `<model>.list|form|kanban` (the app's first view of a kind replaces the
+default, later ones are `<model>.<view key>`). `workflows` is keyed by model with the transitions
+(`name, title, from[], to, capability, accept`); call a transition with `POST /api/v1/t/{slug}/cap/{capability}`
+and body `{id, version}`, because the state field itself is read-only. See D-INT-01 to D-INT-07.
