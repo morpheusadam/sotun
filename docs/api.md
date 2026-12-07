@@ -1,0 +1,98 @@
+# Model engine API (M2)
+
+How an app definition becomes tables, capabilities and REST routes. Crates: `sotun-model`
+(definitions), `sotun-store` (Postgres), `sotun-engine` (capabilities), `sotun-server` (REST door),
+`sotun-cli` (commands).
+
+## Storage
+
+- One Postgres schema per tenant: `t_<tenant uuid without dashes>`. One table per model:
+  `<app>_<model>`. Many2many fields get a join table `<app>_<model>__<field>`.
+- Every table has the system columns (see `definition-reference.md`), `enable` + `force row level
+  security` and the policy `tenant_isolation` (`tenant_id = sotun.tid()`), so a tenant can never see
+  another tenant's rows even through a bug in the engine.
+- The schema is created on the tenant's first access (lazy) or by `sotun migrate`. DDL runs as the
+  `sotun_owner` role; every query of the engine runs as `sotun_app` inside a transaction that sets
+  `sotun.user_id` and `sotun.tenant_id` (`statement_timeout` 15 s).
+- `<schema>.sotun_migrations` records the applied table manifest per app (fingerprint, version,
+  who, when). Planning compares the definitions with the live catalogue and the manifest.
+- Safe steps (create table/column/index, widen a type, add a column) run automatically. A required column without a default on a table that has rows is added as nullable and reported as a notice. Destructive steps
+  (drop table or column, a lossy type change) are
+  planned but skipped unless `sotun migrate --allow-destructive`. Use `renamed_from` to rename.
+- Unique constraints are partial unique indexes `where archived_at is null`, so an archived record
+  does not block its value.
+
+## Capabilities
+
+`<app>.<model>.<verb>`, registered with the kernel, tenant scoped, exposed on every door.
+
+| Verb | Input | Output |
+|---|---|---|
+| `list` | `{filter?, sort?, limit?, cursor?, include_archived?, fields?}` | `{items, next_cursor}` |
+| `get` | `{id, fields?}` | record |
+| `create` | `{fields: {...}}` (REST: the body is the fields) | record |
+| `update` | `{id, version, fields: {...}}` (partial) | record |
+| `delete` | `{id, version}` | the record as it was before deleting |
+| `restore` | `{id}` (only models with `archive: true`) | record |
+
+- `sort`: `"name"`, `"-created_at"`, or an array; the record id is the final tie-breaker.
+  `limit` default 50, max 200. `cursor` is opaque (base64url JSON); using it with a different
+  filter or sort is `400 cursor.invalid`.
+- `fields`: array or comma string. Many2many and one2many values are only read when named here.
+- `update` and `delete` require the `version` you read. A stale version is
+  `412 record.version_conflict` and says the current version. Every change bumps `version`.
+- `delete` archives (sets `archived_at`) when the model has `archive: true`, else deletes the row.
+  Foreign keys follow `on_delete` for hard deletes only; archiving never triggers them.
+- Events are emitted after commit: `<app>.<model>.created.v1`, `.updated.v1`, `.deleted.v1`,
+  `.restored.v1`, with `{app, model, id, version}`.
+- Audit rows (`sotun.audit_log`) name the changed fields, never their values.
+
+## REST door
+
+Base: `/api/v1/t/{slug}/{app}/{model}`. Auth as in M1 (session cookie or `Authorization: Bearer`).
+
+| Method and path | Capability | Success |
+|---|---|---|
+| `GET /` | `list` (query: `filter` as JSON, `sort`, `limit`, `cursor`, `include_archived`, `fields`) | 200 |
+| `POST /` | `create` (body = field object) | 201 + `ETag` |
+| `GET /{id}` | `get` | 200 + `ETag` |
+| `PATCH /{id}` | `update` (body = fields to change; version in `If-Match: "3"` or `?version=3`) | 200 + `ETag` |
+| `DELETE /{id}` | `delete` (version as above) | 200 |
+| `POST /{id}/restore` | `restore` | 200 + `ETag` |
+
+`ETag` is the record version. Money and decimals are strings. Errors are problem+json with a
+stable `code` (`validation.failed` with per-field `errors[]`, `record.not_found`,
+`record.version_conflict`, `record.archived`, `conflict.duplicate`, `conflict.reference`, `conflict.retry`,
+`forbidden.field`, `authz.denied`, `cursor.invalid`, `query.bad_filter`, `filter.unknown_field`).
+Unknown field names answer with a "did you mean" hint. A record hidden by a row scope answers 404.
+
+The same capabilities are reachable through the generic door `POST /api/v1/t/{slug}/cap/{id}`.
+
+## Rust API
+
+`sotun-store`
+: `PgStore::new(pool, owner_url, apps)`; `plan_tenant(uuid)`, `migrate_tenant(uuid,
+  allow_destructive)`, `plan_fresh(&Catalog)`, `tenant_schemas()`; the `RecordStore` trait
+  (`list/get/create/update/delete/restore`) behind `StoreHandle`, which the server registers as a
+  kernel resource. `Plan` has `steps` (`StepKind::Safe | Destructive | Notice`), `is_empty()`,
+  `has_destructive()` and `render()` (an SQL script).
+
+`sotun-engine`
+: `AppPlugin::new(app_def)` registers the capabilities of one app with the kernel; `Access` turns
+  the caller's policy rules into a row scope and field masks for the store.
+
+`sotun-model`
+: `load_app(dir)`, `validate_app`, `validate_apps` (cross-app), `Filter`, `dependency_order`.
+
+## CLI
+
+```text
+sotun new <app> [--dir apps]          scaffold app.yaml, a model and policies.yaml, then validate it
+sotun validate                        check every app in SOTUN_APPS_DIR
+sotun plan [--tenant <uuid>|--fresh]  print the SQL a migrate would run (no changes)
+sotun migrate [--tenant <uuid>] [--allow-destructive] [--platform-only]
+                                      platform migrations, then every tenant schema (or one)
+```
+
+`plan`/`migrate` find tenants by the schemas that exist (the tenants table is under RLS), so a
+tenant is created in the database on its first request; `--tenant` takes the uuid.

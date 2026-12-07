@@ -1,78 +1,112 @@
-//! # sotun-store  (M2/M3 own this crate; M1 ships the trait)
+//! Sotun record store: turns loaded model definitions into Postgres tables (one schema per
+//! tenant) and serves records through the [`RecordStore`] trait.
 //!
-//! Generic record access for model tables. The Postgres implementation (M2) maps each model to
-//! table `<app>_<model>` in schema `t_<tenant short id>` (schema-per-tenant, see
-//! docs/DECISIONS.md D-003) and still runs inside a `sotun_db::Tx` (RLS defence in depth).
+//! - [`ddl`]: the planner. Desired tables from the definitions against the live catalog, as an
+//!   ordered list of steps (`sotun plan` prints it, `sotun migrate` applies it).
+//! - [`PgStore`]: the Postgres implementation. Creates and migrates a tenant schema on first use,
+//!   then runs every read and write inside a transaction that carries the RLS scope.
+//! - Filters compile to parameterised SQL only; identifiers come from validated definitions and are
+//!   always quoted.
 //!
-//! Records travel as JSON objects keyed by field key, plus system columns
-//! (`id`, `version`, `created_at`, `updated_at`, `archived_at`). `version` drives optimistic
-//! concurrency: updates send the version they read; mismatch -> 412 `record.version_conflict`.
+//! Rows never leave this crate as anything but JSON records: `Record` is a JSON object holding the
+//! system columns (`id`, `tenant_id`, `created_at`, `created_by`, `updated_at`, `updated_by`,
+//! `archived_at`, `version`) and the model fields. Money and decimals are strings.
+
+use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
-use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
-use sotun_types::{Principal, Result};
+use serde_json::Value;
+use sotun_model::Filter;
+use sotun_types::{Door, Principal, Result};
 use uuid::Uuid;
 
-pub type Record = Map<String, Value>;
+pub mod catalog;
+pub mod coerce;
+pub mod ddl;
+pub mod names;
+mod pg;
+pub mod sql;
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub use catalog::{Catalog, ModelRef};
+pub use ddl::{Plan, Step, StepKind, plan_fresh};
+pub use pg::PgStore;
+
+/// One record as a JSON object.
+pub type Record = serde_json::Map<String, Value>;
+
+/// What the caller is allowed to touch, computed by the engine from the policies.
+///
+/// The store enforces it: `scope` is ANDed into every statement (and checked again on the
+/// post-write row), `read` and `write` are allow-lists of user fields (`None` = all).
+#[derive(Debug, Clone)]
+pub struct Access {
+    /// Row scope (the OR of the matching permits' `when`), `None` = every row of the tenant.
+    pub scope: Option<Filter>,
+    /// Readable user fields. System columns are always readable.
+    pub read: Option<Vec<String>>,
+    /// Writable user fields.
+    pub write: Option<Vec<String>>,
+    pub door: Door,
+    pub request_id: Option<String>,
+}
+
+impl Access {
+    /// Unrestricted access through `door`.
+    pub fn new(door: Door) -> Self {
+        Self { scope: None, read: None, write: None, door, request_id: None }
+    }
+}
+
+/// Default and maximum page sizes.
+pub const DEFAULT_LIMIT: u32 = 50;
+pub const MAX_LIMIT: u32 = 200;
+
+/// A list request.
+#[derive(Debug, Clone, Default)]
 pub struct Query {
-    /// Filters: `[{ "field": "status", "op": "eq", "value": "new" }]`; ops: eq, ne, lt, lte,
-    /// gt, gte, in, like, is_null.
-    #[serde(default)]
-    pub filter: Vec<Filter>,
-    /// `["-created_at", "name"]`.
-    #[serde(default)]
+    pub filter: Option<Filter>,
+    /// Field names, `-` prefix = descending. Default: the model's `sort`, else `-created_at`.
     pub sort: Vec<String>,
-    #[serde(default)]
-    pub fields: Vec<String>,
-    #[serde(default)]
     pub limit: Option<u32>,
-    /// Opaque keyset cursor from the previous page.
-    #[serde(default)]
     pub cursor: Option<String>,
-    #[serde(default)]
     pub include_archived: bool,
+    /// Output fields. Many2many/one2many id lists are only included when named here.
+    pub fields: Option<Vec<String>>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Filter {
-    pub field: String,
-    pub op: String,
-    #[serde(default)]
-    pub value: Value,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default)]
 pub struct Page {
     pub items: Vec<Record>,
+    /// Pass back as `Query::cursor` for the next page; `None` on the last page.
     pub next_cursor: Option<String>,
 }
 
-/// Address of a model: `crm.lead`.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct ModelRef {
-    pub app: String,
-    pub model: String,
+/// Records of tenant model tables. Every call is one transaction scoped to the principal's tenant.
+pub trait RecordStore: Send + Sync {
+    fn list<'a>(&'a self, p: &'a Principal, m: &'a ModelRef, q: &'a Query, a: &'a Access) -> BoxFuture<'a, Result<Page>>;
+
+    fn get<'a>(&'a self, p: &'a Principal, m: &'a ModelRef, id: Uuid, a: &'a Access) -> BoxFuture<'a, Result<Record>>;
+
+    fn create<'a>(&'a self, p: &'a Principal, m: &'a ModelRef, input: &'a Record, a: &'a Access) -> BoxFuture<'a, Result<Record>>;
+
+    /// Patch the fields in `patch`. `version` is the version the caller read; a different current
+    /// version fails with 412 `record.version_conflict`.
+    fn update<'a>(&'a self, p: &'a Principal, m: &'a ModelRef, id: Uuid, version: i64, patch: &'a Record, a: &'a Access) -> BoxFuture<'a, Result<Record>>;
+
+    /// Archive (models with `archive: true`) or remove the record; returns the image before.
+    fn delete<'a>(&'a self, p: &'a Principal, m: &'a ModelRef, id: Uuid, version: i64, a: &'a Access) -> BoxFuture<'a, Result<Record>>;
+
+    /// Bring an archived record back.
+    fn restore<'a>(&'a self, p: &'a Principal, m: &'a ModelRef, id: Uuid, a: &'a Access) -> BoxFuture<'a, Result<Record>>;
 }
 
-impl ModelRef {
-    pub fn parse(s: &str) -> Option<Self> {
-        let (a, m) = s.split_once('.')?;
-        Some(Self { app: a.into(), model: m.into() })
-    }
-    pub fn table(&self) -> String {
-        format!("{}_{}", self.app, self.model)
-    }
-}
+/// The store as a kernel resource (resources are looked up by concrete type).
+#[derive(Clone)]
+pub struct StoreHandle(pub Arc<dyn RecordStore>);
 
-/// Every method runs as `p` (tenant scope + RLS). Implementations must be object-safe.
-pub trait RecordStore: Send + Sync + 'static {
-    fn list<'a>(&'a self, p: &'a Principal, m: &'a ModelRef, q: &'a Query) -> BoxFuture<'a, Result<Page>>;
-    fn get<'a>(&'a self, p: &'a Principal, m: &'a ModelRef, id: Uuid) -> BoxFuture<'a, Result<Record>>;
-    fn create<'a>(&'a self, p: &'a Principal, m: &'a ModelRef, data: Record) -> BoxFuture<'a, Result<Record>>;
-    fn update<'a>(&'a self, p: &'a Principal, m: &'a ModelRef, id: Uuid, version: i64, patch: Record) -> BoxFuture<'a, Result<Record>>;
-    /// Soft delete (`archived_at`) when the model archives, else hard delete.
-    fn delete<'a>(&'a self, p: &'a Principal, m: &'a ModelRef, id: Uuid, version: i64) -> BoxFuture<'a, Result<()>>;
+impl std::ops::Deref for StoreHandle {
+    type Target = dyn RecordStore;
+    fn deref(&self) -> &Self::Target {
+        &*self.0
+    }
 }

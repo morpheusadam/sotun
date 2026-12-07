@@ -11,4 +11,7 @@ sotun-types.workspace = true
 sotun-kernel.workspace = true
 sotun-model.workspace = true
 sotun-store.workspace = true
+sotun-authz.workspace = true
 serde_json.workspace = true
+uuid.workspace = true
+tracing.workspace = true

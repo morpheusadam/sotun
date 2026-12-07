@@ -13,8 +13,8 @@
 | 3 | `sotun-tenancy` | Tenants, memberships, roles, invites, `TenantCtx` extractor. |
 | 3 | `sotun-authz` | YAML `PolicySet`, implements `Authorizer`. |
 | 3 | `sotun-jobs`, `sotun-notify`, `sotun-realtime` | Job queue, notifications, SSE. |
-| 4 | `sotun-store` | `RecordStore` trait + Postgres impl (M2). |
-| 4 | `sotun-engine` | `AppPlugin`: app definition -> capabilities (M2-M4). |
+| 4 | `sotun-store` | `RecordStore` trait + Postgres impl: DDL plan/apply per tenant schema, filter and query compiler, versioned writes (M2). Owner-role DDL lives only here (D-M2-02). |
+| 4 | `sotun-engine` | `AppPlugin`: app definition -> CRUD capabilities, row scopes and field masks from policies (M2); workflows and reports follow (M4). |
 | 5 | `sotun-server`, `sotun-mcp`, `sotun-cli` | Doors. |
 
 ## Request flow
@@ -42,7 +42,7 @@ registers both) and open a scoped transaction with `sotun_db::begin(&pool, &ctx.
   read them. Tenant tables have FORCE ROW LEVEL SECURITY.
 - Roles: `sotun_owner` (owns schema, runs migrations, NOBYPASSRLS) and `sotun_app` (runtime).
 - App (model) data: one schema per tenant, table `<app>_<model>`, plus RLS on `tenant_id` as
-  defence in depth (D-003). Created by `sotun-store` (M2).
+  defence in depth (D-003). Created lazily by `sotun-store`; see docs/api.md.
 
 ## HTTP surface (M1)
 
@@ -53,6 +53,7 @@ registers both) and open a scoped transaction with `sotun_db::begin(&pool, &ctx.
 | `GET/POST /api/v1/tenants`, `GET /api/v1/t/{slug}`, `GET /api/v1/t/{slug}/members`, `PATCH/DELETE /api/v1/t/{slug}/members/{user_id}`, `POST /api/v1/t/{slug}/invites`, `POST /api/v1/invites/accept` | tenancy |
 | `GET /api/v1/t/{slug}/notifications?unread=`, `POST /api/v1/t/{slug}/notifications/{id}/read` | notify |
 | `GET /api/v1/t/{slug}/events?kinds=a,b` (SSE) | realtime |
+| `GET/POST/PATCH/DELETE /api/v1/t/{slug}/{app}/{model}[/{id}[/restore]]` (M2 REST CRUD, see docs/api.md) | server |
 | `GET /api/v1/capabilities`, `POST /api/v1/cap/{id}`, `POST /api/v1/t/{slug}/cap/{id}` | server |
 | everything else: `web/dist` (SPA fallback) when built | server |
 

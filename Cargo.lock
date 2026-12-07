@@ -1375,10 +1375,12 @@ dependencies = [
  "sotun-mcp",
  "sotun-model",
  "sotun-server",
+ "sotun-store",
  "sotun-types",
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "uuid",
 ]
 
 [[package]]
@@ -1413,10 +1415,13 @@ name = "sotun-engine"
 version = "0.1.0"
 dependencies = [
  "serde_json",
+ "sotun-authz",
  "sotun-kernel",
  "sotun-model",
  "sotun-store",
  "sotun-types",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -1523,6 +1528,7 @@ dependencies = [
  "sotun-model",
  "sotun-notify",
  "sotun-realtime",
+ "sotun-store",
  "sotun-tenancy",
  "sotun-types",
  "sqlx",
@@ -1537,11 +1543,18 @@ dependencies = [
 name = "sotun-store"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "futures-util",
+ "indexmap",
  "serde",
  "serde_json",
+ "sha2",
+ "sotun-db",
  "sotun-model",
  "sotun-types",
+ "sqlx",
+ "tokio",
+ "tracing",
  "uuid",
 ]
 

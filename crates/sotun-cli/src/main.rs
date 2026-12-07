@@ -3,6 +3,8 @@
 
 use std::path::PathBuf;
 
+mod apps_cmd;
+
 use clap::{Parser, Subcommand};
 use serde_json::json;
 use sotun_core::Config;
@@ -23,8 +25,18 @@ struct Cli {
 enum Cmd {
     /// Run the HTTP server (reads SOTUN_* env / .env).
     Serve,
-    /// Apply platform migrations with SOTUN_OWNER_DATABASE_URL.
-    Migrate,
+    /// Apply platform migrations, then app tables (SOTUN_OWNER_DATABASE_URL).
+    Migrate {
+        /// Only this workspace (uuid); also creates its schema when missing. Default: every workspace that has one.
+        #[arg(long)]
+        tenant: Option<String>,
+        /// Also run drops (tables, columns, constraints). Without it they stay in the plan, unexecuted.
+        #[arg(long)]
+        allow_destructive: bool,
+        /// Skip the app part.
+        #[arg(long)]
+        platform_only: bool,
+    },
     /// Check config, database reachability and loaded apps.
     Doctor,
     /// List kernel capabilities (all doors).
@@ -33,12 +45,21 @@ enum Cmd {
     Call { id: String, #[arg(default_value = "{}")] input: String },
     /// Validate app definitions in SOTUN_APPS_DIR (or the given folder).
     Validate { dir: Option<PathBuf> },
-    /// Scaffold a new app folder (M2).
-    New { app: String },
+    /// Scaffold a new app folder in SOTUN_APPS_DIR.
+    New {
+        app: String,
+        #[arg(long)]
+        dir: Option<PathBuf>,
+    },
     /// Generate code/artifacts from definitions: openapi, client, docs (M3/M5).
     Gen { what: String },
-    /// Show the migration plan for app definitions vs the database (M2).
-    Plan,
+    /// Print the DDL for app definitions: per workspace against the database, or `--fresh` for a new one.
+    Plan {
+        #[arg(long)]
+        tenant: Option<String>,
+        #[arg(long)]
+        fresh: bool,
+    },
     /// Run the MCP server on stdio (M3).
     Mcp {
         #[arg(long)]
@@ -57,7 +78,7 @@ async fn main() {
     init_logs();
     let cli = Cli::parse();
     let json_out = cli.json;
-    match run(cli).await {
+    match run(cli, json_out).await {
         Ok(v) => {
             if json_out {
                 println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
@@ -78,17 +99,21 @@ fn later(m: &str) -> Result<serde_json::Value> {
     Err(Error::not_implemented().detail(format!("arrives in {m}")))
 }
 
-async fn run(cli: Cli) -> Result<serde_json::Value> {
+async fn run(cli: Cli, json_out: bool) -> Result<serde_json::Value> {
     match cli.cmd {
         Cmd::Serve => {
             sotun_server::serve(Config::from_env()?).await?;
             Ok(serde_json::Value::Null)
         }
-        Cmd::Migrate => {
+        Cmd::Migrate { tenant, allow_destructive, platform_only } => {
             let cfg = Config::from_env()?;
             let pool = sotun_db::connect(&cfg.owner_database_url, 2).await?;
             sotun_db::migrate(&pool).await?;
-            Ok(json!("migrations applied"))
+            if platform_only {
+                return Ok(json!("migrations applied"));
+            }
+            let apps = apps_cmd::migrate(tenant.as_deref(), allow_destructive).await?;
+            Ok(json!({ "platform": "migrations applied", "apps": apps }))
         }
         Cmd::Doctor => {
             let cfg = Config::from_env()?;
@@ -124,9 +149,9 @@ async fn run(cli: Cli) -> Result<serde_json::Value> {
             };
             Ok(json!({ "ok": true, "apps": apps.iter().map(|a| &a.app).collect::<Vec<_>>() }))
         }
-        Cmd::New { .. } => later("M2"),
+        Cmd::New { app, dir } => apps_cmd::scaffold(&app, &apps_cmd::apps_dir(dir)),
         Cmd::Gen { .. } => later("M3"),
-        Cmd::Plan => later("M2"),
+        Cmd::Plan { tenant, fresh } => apps_cmd::plan(tenant.as_deref(), fresh, json_out).await,
         Cmd::Mcp { .. } => later("M3"),
     }
 }

@@ -16,6 +16,7 @@
 //!   Header `Idempotency-Key` is passed to the handler (`ctx.idempotency_key`).
 
 use std::path::Path;
+use std::sync::Arc;
 
 use axum::Router;
 use axum::extract::{FromRef, Path as UrlPath, State};
@@ -25,10 +26,13 @@ use serde_json::{Value, json};
 use sotun_auth::MaybeUser;
 use sotun_authz::PolicySet;
 use sotun_core::{ApiResult, Config, Json};
+use sotun_store::{PgStore, StoreHandle};
 use sotun_kernel::{CapabilityDescriptor, Ctx, Kernel, Manifest, Plugin, Registrar, handler};
 use sotun_tenancy::TenantCtx;
 use sotun_types::{Door, Principal, Result};
 use sqlx::PgPool;
+
+pub mod rest;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -95,12 +99,20 @@ pub fn load_apps(apps_dir: &Path) -> Result<(Vec<sotun_model::AppDef>, PolicySet
         }
         apps.push(app);
     }
+    sotun_model::validate_apps(&apps)?;
     Ok((apps, policies))
 }
 
 pub fn build_kernel(cfg: &Config, pool: &PgPool) -> Result<Kernel> {
     let (apps, policies) = load_apps(&cfg.apps_dir)?;
-    let mut b = Kernel::builder().plugin(SystemPlugin).resource(pool.clone()).resource(cfg.clone()).authorizer(policies);
+    let store = PgStore::new(pool.clone(), Some(cfg.owner_database_url.clone()), apps.clone());
+    let mut b = Kernel::builder()
+        .plugin(SystemPlugin)
+        .resource(pool.clone())
+        .resource(cfg.clone())
+        .resource(StoreHandle(Arc::new(store)))
+        .resource(policies.clone())
+        .authorizer(policies);
     for app in apps {
         b = b.plugin(sotun_engine::AppPlugin::new(app));
     }
@@ -116,7 +128,8 @@ pub fn router(state: AppState) -> Router {
         .merge(sotun_auth::router())
         .merge(sotun_tenancy::router())
         .merge(sotun_notify::router())
-        .merge(sotun_realtime::router());
+        .merge(sotun_realtime::router())
+        .merge(rest::router());
     let web = Path::new("web/dist");
     let app = if web.join("index.html").is_file() {
         api.fallback_service(tower_http::services::ServeDir::new(web).fallback(tower_http::services::ServeFile::new(web.join("index.html"))))
@@ -137,14 +150,14 @@ async fn capabilities(State(kernel): State<Kernel>) -> Json<Value> {
 }
 
 /// Empty body means `{}`; anything else must be JSON.
-fn parse_body(body: &[u8]) -> Result<Value> {
+pub(crate) fn parse_body(body: &[u8]) -> Result<Value> {
     if body.iter().all(|b| b.is_ascii_whitespace()) {
         return Ok(json!({}));
     }
     serde_json::from_slice(body).map_err(|e| sotun_types::Error::bad_request("request.invalid_json").detail(e.to_string()))
 }
 
-fn idem(headers: &HeaderMap) -> Option<String> {
+pub(crate) fn idem(headers: &HeaderMap) -> Option<String> {
     headers.get("idempotency-key").and_then(|v| v.to_str().ok()).map(|s| s.to_string())
 }
 
