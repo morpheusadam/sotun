@@ -1,0 +1,6 @@
+model: deal
+type: list
+title: { en: Deals, fa: معامله‌ها }
+columns: [name, company, stage, amount, close_date]
+sort: [-created_at]
+search: [name]

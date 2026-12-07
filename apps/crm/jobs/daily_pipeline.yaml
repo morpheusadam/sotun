@@ -1,0 +1,5 @@
+schedule: "@daily"
+capability: crm.report.pipeline
+input: {}
+enabled: true
+title: { en: Daily pipeline snapshot, fa: خلاصه روزانه مسیر فروش }

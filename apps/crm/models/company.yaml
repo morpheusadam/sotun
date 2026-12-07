@@ -1,0 +1,9 @@
+title: { en: Company, fa: شرکت }
+title_plural: { en: Companies, fa: شرکت‌ها }
+display: name
+sort: [name]
+fields:
+  name:    { type: string, required: true, max: 200, unique: true, label: { en: Name, fa: نام } }
+  website: { type: url, label: { en: Website, fa: وب‌سایت } }
+  phone:   { type: phone, label: { en: Phone, fa: تلفن } }
+  notes:   { type: text, label: { en: Notes, fa: یادداشت } }

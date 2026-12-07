@@ -1,0 +1,6 @@
+model: deal
+on: crm.deal.deal_won.v1
+to: [created_by]
+channel: inbox
+title: { en: "Deal won: {name}", fa: "معامله بسته شد: {name}" }
+body: { en: "{name} closed at {amount}", fa: "{name} با مبلغ {amount} بسته شد" }

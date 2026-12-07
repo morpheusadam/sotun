@@ -1,0 +1,5 @@
+model: deal
+type: kanban
+title: { en: Pipeline, fa: مسیر فروش }
+group_by: stage
+columns: [name, company, amount]

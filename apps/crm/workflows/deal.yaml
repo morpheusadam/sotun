@@ -1,0 +1,27 @@
+model: deal
+field: stage
+title: { en: Deal pipeline, fa: مسیر معامله }
+final: [won, lost]
+transitions:
+  qualify:
+    title: { en: Qualify, fa: صلاحیت‌سنجی }
+    from: new
+    to: qualified
+  propose:
+    title: { en: Send proposal, fa: ارسال پیشنهاد }
+    from: qualified
+    to: proposal
+    accept: [amount, close_date]
+  win:
+    title: { en: Mark as won, fa: بسته شد (موفق) }
+    from: [qualified, proposal]
+    to: won
+    guard: { amount: { gt: 0 } }
+    guard_message: { en: The deal needs an amount, fa: معامله باید مبلغ داشته باشد }
+    set: { closed_on: "=today()", probability: 100 }
+    event: deal_won
+  lose:
+    title: { en: Mark as lost, fa: از دست رفت }
+    from: [new, qualified, proposal]
+    to: lost
+    set: { closed_on: "=today()", probability: 0 }

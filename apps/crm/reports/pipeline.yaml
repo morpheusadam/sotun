@@ -1,0 +1,9 @@
+model: deal
+title: { en: Pipeline by stage, fa: مسیر فروش بر اساس مرحله }
+group_by: [stage]
+measures:
+  deals: { op: count }
+  value: { op: sum, field: amount }
+  weighted: { op: sum, field: weighted }
+sort: [-value]
+totals: true

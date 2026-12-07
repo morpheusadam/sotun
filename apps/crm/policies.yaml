@@ -1,0 +1,5 @@
+permit:
+  - roles: [member]
+    capabilities: ["crm.*.list", "crm.*.get", "crm.*.create", "crm.*.update", "crm.deal.qualify", "crm.deal.propose", "crm.deal.win", "crm.deal.lose", "crm.report.pipeline"]
+  - roles: [crm.viewer]
+    capabilities: ["crm.*.list", "crm.*.get", "crm.report.pipeline"]

@@ -1,0 +1,5 @@
+model: company
+type: list
+title: { en: Companies, fa: شرکت‌ها }
+columns: [name, website, phone]
+search: [name]

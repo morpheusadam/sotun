@@ -1,0 +1,18 @@
+title: { en: Deal, fa: معامله }
+title_plural: { en: Deals, fa: معامله‌ها }
+display: name
+sort: [-created_at]
+constraints:
+  - name: amount_not_negative
+    check: { amount: { gte: 0 } }
+    message: { en: Amount cannot be negative, fa: مبلغ نمی‌تواند منفی باشد }
+fields:
+  name:       { type: string, required: true, max: 200, label: { en: Name, fa: عنوان } }
+  company:    { type: ref, to: company, on_delete: restrict, label: { en: Company, fa: شرکت } }
+  stage:      { type: enum, values: [new, qualified, proposal, won, lost], default: new, readonly: true, index: true, label: { en: Stage, fa: مرحله } }
+  amount:     { type: money, scale: 2, min: 0, label: { en: Amount, fa: مبلغ } }
+  probability: { type: int, min: 0, max: 100, default: 10, label: { en: Probability %, fa: احتمال ٪ } }
+  weighted:   { type: money, scale: 2, compute: "round(coalesce(amount, 0) * probability / 100, 2)", stored: true, label: { en: Weighted value, fa: ارزش وزنی } }
+  close_date: { type: date, label: { en: Expected close, fa: تاریخ بستن } }
+  closed_on:  { type: date, readonly: true, label: { en: Closed on, fa: بسته‌شده در } }
+  notes:      { type: text, label: { en: Notes, fa: یادداشت } }
