@@ -7,6 +7,7 @@ import { asFieldRef } from '../meta/normalize'
 import type { ColumnDef, FieldDef, ListViewDef } from '../meta/types'
 import { pickCell, useRegistry, type ViewProps } from '../registry/context'
 import { enumOptions, fieldLabel } from './fields'
+import { buildFilter } from './query'
 import { PageHead, ViewTabs, fieldDefOf, formViewParam, modelName } from './shared'
 
 function toColumnDef(c: string | ColumnDef): ColumnDef {
@@ -47,11 +48,10 @@ export function ListView({ app, model, view: v }: ViewProps) {
   const [nonce, setNonce] = useState(0)
   const seq = useRef(0)
 
-  const query = useMemo(() => {
-    const filter: Record<string, string> = {}
-    for (const [k, val] of Object.entries(filters)) if (val !== '') filter[k] = val
-    return { limit: view.page_size ?? 50, sort: sortParam(sort), q: view.search === false || q === '' ? undefined : q, filter: Object.keys(filter).length ? filter : undefined }
-  }, [filters, sort, q, view.page_size, view.search])
+  const query = useMemo(
+    () => ({ limit: view.page_size ?? 50, sort: sortParam(sort), filter: buildFilter(model, view, q, filters) }),
+    [filters, sort, q, view, model],
+  )
 
   const load = useCallback(
     async (after: string | null) => {
@@ -62,7 +62,7 @@ export function ListView({ app, model, view: v }: ViewProps) {
         const res = await api.listRecords({ path: { app: app.app, model: model.key }, query: { ...query, cursor: after ?? undefined } })
         if (mine !== seq.current) return
         setRows((prev) => (after ? [...prev, ...res.items] : res.items))
-        setCursor(res.next_cursor)
+        setCursor(res.next_cursor ?? null)
         setError(null)
       } catch (e) {
         if (mine === seq.current) setError(e)

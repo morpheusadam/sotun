@@ -1,6 +1,7 @@
 // In-memory stand-in for the Sotun server, used by `?mock` so the UI can be explored
 // (and screenshot-tested) without a backend. It speaks the same REST shape as the real
-// server: /api/v1/t/{slug}/{app}/{model}, optimistic `version`, problem+json errors.
+// server: /api/v1/t/{slug}/{app}/{model}, JSON `filter`, optimistic `If-Match`, workflow
+// transitions at /cap/{id}, problem+json errors.
 import type { MetaResponse } from '../meta/types'
 
 type Row = Record<string, unknown> & { id: string; version: number; created_at: string; updated_at: string }
@@ -52,6 +53,7 @@ const META: MetaResponse = {
             stage: {
               type: 'enum',
               required: true,
+              readonly: true,
               default: 'lead',
               label: { en: 'Stage', fa: 'مرحله' },
               values: [
@@ -67,6 +69,17 @@ const META: MetaResponse = {
             quantity: { type: 'int', min: 0, label: { en: 'Seats', fa: 'تعداد' } },
             rate: { type: 'decimal', scale: 4, label: { en: 'Discount rate', fa: 'نرخ تخفیف' } },
           },
+        },
+      },
+      workflows: {
+        deal: {
+          field: 'stage',
+          final: ['won', 'lost'],
+          transitions: [
+            { name: 'propose', from: ['lead'], to: 'proposal', capability: 'crm.deal.propose' },
+            { name: 'win', from: ['proposal'], to: 'won', capability: 'crm.deal.win' },
+            { name: 'lose', from: ['lead', 'proposal'], to: 'lost', capability: 'crm.deal.lose' },
+          ],
         },
       },
       views: {
@@ -118,6 +131,29 @@ function seed(): Record<string, Row[]> {
   return { company: companies, deal: deals, contact: contacts }
 }
 
+/** Evaluates the JSON filter language subset the views send: field/op, and, or, not. */
+function matches(row: Row, f: unknown): boolean {
+  if (!f || typeof f !== 'object') return true
+  const o = f as Record<string, unknown>
+  if (Array.isArray(o.and)) return o.and.every((x) => matches(row, x))
+  if (Array.isArray(o.or)) return o.or.some((x) => matches(row, x))
+  if (o.not) return !matches(row, o.not)
+  const v = row[String(o.field)]
+  const w = o.value
+  switch (o.op) {
+    case 'eq':
+      return v === w
+    case 'ne':
+      return v !== w
+    case 'ilike': {
+      const needle = String(w).split('%').join('').toLowerCase()
+      return typeof v === 'string' && v.toLowerCase().includes(needle)
+    }
+    default:
+      return true
+  }
+}
+
 function problem(status: number, title: string, code: string, extra: Record<string, unknown> = {}) {
   return new Response(JSON.stringify({ type: 'about:blank', title, status, code, ...extra }), { status, headers: { 'Content-Type': 'application/problem+json' } })
 }
@@ -154,18 +190,29 @@ export function createMockFetch(): typeof fetch {
     if (seg[0] === 'tenants') return method === 'GET' ? json({ items: tenants }) : json({ tenant: { id: uid(), slug: String(body.slug), name: String(body.name) }, roles: ['owner'] })
     if (seg[0] === 'meta') return json(META)
 
+    const headers = (init?.headers ?? {}) as Record<string, string>
+    const ifMatchRaw = headers['If-Match']
+    const ifMatch = ifMatchRaw === undefined ? undefined : Number(ifMatchRaw.replace(/"/g, ''))
+
+    if (seg[0] === 'cap' && method === 'POST') {
+      const wf = META.apps[0].workflows?.deal
+      const step = wf?.transitions.find((x) => x.capability === seg[1])
+      const target = db.deal.find((r) => r.id === body.id)
+      if (!step || !target) return problem(404, 'Unknown capability or record', 'not_found')
+      if (body.version !== target.version) return problem(412, 'Precondition failed', 'record.version_conflict')
+      if (!step.from.includes(String(target.stage))) return problem(409, 'Invalid transition', 'workflow.invalid_transition')
+      Object.assign(target, { stage: step.to, version: target.version + 1, updated_at: new Date().toISOString() })
+      return json(target)
+    }
+
     const [app, model, id] = seg
     const rows = app === 'crm' ? db[model] : undefined
     if (!rows) return problem(404, 'Unknown model', 'not_found')
 
     if (!id && method === 'GET') {
       let list = [...rows]
-      const q = url.searchParams.get('q')?.toLowerCase()
-      if (q) list = list.filter((r) => Object.values(r).some((v) => typeof v === 'string' && v.toLowerCase().includes(q)))
-      for (const [k, v] of url.searchParams) {
-        const m = /^filter\[(.+)\]$/.exec(k)
-        if (m) list = list.filter((r) => String(r[m[1]]) === v)
-      }
+      const filter = url.searchParams.get('filter')
+      if (filter) list = list.filter((r) => matches(r, JSON.parse(filter)))
       const sort = url.searchParams.get('sort')
       if (sort) {
         for (const part of sort.split(',').reverse()) {
@@ -189,7 +236,7 @@ export function createMockFetch(): typeof fetch {
       const key = (init?.headers as Record<string, string> | undefined)?.['Idempotency-Key']
       if (key && idem.has(key)) return json(idem.get(key), 200)
       if (model === 'deal' && !body.title) return problem(422, 'Validation failed', 'validation', { errors: [{ path: 'fields/title', code: 'required', message: 'Title is required' }] })
-      const row: Row = { id: uid(), version: 1, created_at: new Date().toISOString(), updated_at: new Date().toISOString(), ...body }
+      const row: Row = { id: uid(), version: 1, created_at: new Date().toISOString(), updated_at: new Date().toISOString(), ...(model === 'deal' ? { stage: 'lead' } : {}), ...body }
       rows.unshift(row)
       if (key) idem.set(key, row)
       return json(row, 201)
@@ -199,16 +246,14 @@ export function createMockFetch(): typeof fetch {
     if (!row) return problem(404, 'Record not found', 'not_found')
     if (method === 'GET') return json(row)
     if (method === 'PATCH') {
-      if (body.version !== row.version) return problem(409, 'Conflict', 'version_conflict', { detail: 'The record was changed by someone else.' })
-      const { version: _v, ...patch } = body
-      void _v
-      Object.assign(row, patch, { version: row.version + 1, updated_at: new Date().toISOString() })
+      if (ifMatch !== row.version) return problem(412, 'Precondition failed', 'record.version_conflict', { detail: 'The record was changed by someone else.' })
+      Object.assign(row, body, { version: row.version + 1, updated_at: new Date().toISOString() })
       return json(row)
     }
     if (method === 'DELETE') {
-      if (Number(url.searchParams.get('version')) !== row.version) return problem(409, 'Conflict', 'version_conflict')
+      if ((ifMatch ?? Number(url.searchParams.get('version'))) !== row.version) return problem(412, 'Precondition failed', 'record.version_conflict')
       rows.splice(rows.indexOf(row), 1)
-      return new Response(null, { status: 204 })
+      return json(row)
     }
     return problem(405, 'Method not allowed', 'method_not_allowed')
   }

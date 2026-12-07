@@ -47,7 +47,7 @@ export class ApiError extends Error {
   }
 
   get isConflict(): boolean {
-    return this.status === 409
+    return this.status === 409 || this.status === 412
   }
 
   get isUnauthorized(): boolean {
@@ -103,7 +103,11 @@ export function createTransport(cfg: TransportConfig = {}): Transport {
     async call<T>(op: Operation, rawArgs: unknown, opts?: CallOptions): Promise<T> {
       const args = (rawArgs ?? {}) as CallArgs
       let path = scopePath(op.path, cfg.tenant?.())
-      path = path.replace(/\{([^}]+)\}/g, (_, name: string) => encodeURIComponent(String(args.path?.[name] ?? '')))
+      // `{slug}` is the current workspace unless the caller names another one.
+      path = path.replace(/\{([^}]+)\}/g, (_, name: string) => {
+        const v = args.path?.[name] ?? (name === 'slug' ? cfg.tenant?.() : undefined)
+        return encodeURIComponent(String(v ?? ''))
+      })
       const url = `${cfg.baseUrl ?? ''}${path}${encodeQuery(args.query, op.queryStyles)}`
 
       const headers: Record<string, string> = { Accept: 'application/json' }

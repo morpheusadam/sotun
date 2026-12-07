@@ -6,15 +6,15 @@ React 19 + Vite 8 + TypeScript 6, pnpm. No UI framework: own components, own CSS
 
 ```
 pnpm install
-pnpm gen:client      # reads openapi.sample.json by default, see below
+pnpm gen:client      # reads web/openapi.json by default, see below
 pnpm dev             # add ?mock to the URL for the built-in mock server (no backend needed)
 pnpm build           # tsc -b && vite build
 ```
 
 `scripts/gen-client.ts` (Node type stripping, no extra deps) reads an OpenAPI 3.1 JSON file or URL and writes
 `src/api/generated.ts`: schema types, `<Op>Args` / `<Op>Result`, `operations`, `createApi(runtime)`.
-Usage: `node scripts/gen-client.ts [spec-path-or-url] [out-file]`. Default input is `openapi.sample.json`;
-when M3 serves `/api/openapi.json`, run `pnpm gen:client http://localhost:PORT/api/openapi.json`.
+Usage: `node scripts/gen-client.ts [--in file] [--url spec-url] [--out file]`. Default input is `openapi.json`,
+the spec the server emits (`sotun gen openapi -o web/openapi.json`); live: `pnpm gen:client --url http://localhost:PORT/api/openapi.json`.
 
 ## Layout
 
@@ -39,7 +39,7 @@ when M3 serves `/api/openapi.json`, run `pnpm gen:client http://localhost:PORT/a
 
 ## Metadata the shell expects
 
-`GET /api/v1/t/{tenant}/meta` (the transport scopes `/api/v1/meta` under the tenant) returns
+`GET /api/v1/t/{slug}/meta` returns
 `{ apps: AppDef[] }`, see `src/meta/types.ts`. A model carries `fields` (type, label, required, enum values,
 `to` for refs, `scale`, `currency`, ...). Views are optional: for every model the kit synthesizes
 `<model>.list`, `<model>.form` and, when an enum field exists, `<model>.kanban`. An app can declare
@@ -63,8 +63,8 @@ only display and input use the chosen calendar. Apps add messages with `extendMe
 
 ## Conventions the server (M3) should follow
 
-- List: `GET /api/v1/t/{slug}/{app}/{model}` with `limit`, `cursor`, `q`, `sort` (comma list, `-` = descending), `filter[field]=value`; returns `{items, next_cursor}`.
-- Update sends `version`; a 409 means conflict (the form offers reload). Delete sends `version` as a query param.
+- List: `GET /api/v1/t/{slug}/{app}/{model}` with `limit`, `cursor`, `sort` (comma list, `-` = descending), `filter` (JSON filter; the search box becomes an `ilike` OR over the view's search fields, quick filters become `eq`); returns `{items, next_cursor}`.
+- Update PATCHes only the changed fields with `If-Match: "<version>"`; a 412 (or 409) means conflict (the form offers reload). Delete sends the same `If-Match` header. Workflow state fields are read-only: Kanban moves and state changes call the transition capability (`POST /api/v1/t/{slug}/cap/{id}`, body `{id, version}`) listed under `workflows` in the meta.
 - Decimal and money values travel as canonical strings.
 - Errors are problem+json with `errors[{path, code, message}]`; `path` last segment maps to the field.
 - Non-GET requests carry `X-Sotun: 1`.

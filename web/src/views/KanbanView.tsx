@@ -6,6 +6,7 @@ import { useI18n } from '../i18n'
 import type { FieldDef, KanbanViewDef } from '../meta/types'
 import { pickCell, useRegistry, type ViewProps } from '../registry/context'
 import { enumOptions, fieldLabel, recordLabel } from './fields'
+import { etag } from './query'
 import { PageHead, ViewTabs, fieldDefOf, formViewParam, modelName } from './shared'
 
 const NONE = '__none__'
@@ -45,7 +46,7 @@ export function KanbanView({ app, model, view: v }: ViewProps) {
         const res = await api.listRecords({ path: { app: app.app, model: model.key }, query: { limit } }, { signal })
         if (signal.aborted) return
         setCards(res.items)
-        setTruncated(res.next_cursor !== null)
+        setTruncated(!!res.next_cursor)
         setError(null)
       } catch (e) {
         if (!signal.aborted) setError(e)
@@ -90,10 +91,21 @@ export function KanbanView({ app, model, view: v }: ViewProps) {
     const nextValue = toValue(groupDef, to)
     setCards((list) => list.map((c) => (c.id === card.id ? { ...c, [view.group_by]: nextValue } : c)))
     try {
-      const updated = await api.updateRecord({
-        path: { app: app.app, model: model.key, id: card.id },
-        body: { version: card.version, [view.group_by]: nextValue },
-      })
+      // A state field driven by a workflow is read-only: move the card by calling the transition.
+      const wf = app.workflows[model.key]
+      let updated: Rec
+      if (wf && wf.field === view.group_by) {
+        const step = wf.transitions.find((x) => x.to === String(nextValue) && x.from.includes(columnId(groupDef, card[view.group_by])))
+        if (!step) throw new Error(t('kanban.noTransition', { column: String(nextValue) }))
+        await api.callCapability({ path: { id: step.capability }, body: { id: card.id, version: card.version } })
+        updated = await api.getRecord({ path: { app: app.app, model: model.key, id: card.id } })
+      } else {
+        updated = await api.updateRecord({
+          path: { app: app.app, model: model.key, id: card.id },
+          header: { 'If-Match': etag(card.version) },
+          body: { [view.group_by]: nextValue },
+        })
+      }
       setCards((list) => list.map((c) => (c.id === card.id ? updated : c)))
       const col = columns.find((c) => c.id === to)
       toast.success(t('kanban.moved', { column: typeof col?.title === 'string' ? col.title : String(nextValue) }))

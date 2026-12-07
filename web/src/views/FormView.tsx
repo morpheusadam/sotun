@@ -7,6 +7,7 @@ import { asFieldRef } from '../meta/normalize'
 import type { FormFieldRef, FormSectionDef, FormViewDef } from '../meta/types'
 import { pickWidget, useRegistry, type ViewProps } from '../registry/context'
 import { defaultValue, fieldLabel, sameValue, toFormValue, toPayloadValue, validateValue, type Values } from './fields'
+import { etag } from './query'
 import { PageHead, formViewParam, modelName } from './shared'
 
 function sectionsOf(view: FormViewDef, all: string[]): FormSectionDef[] {
@@ -136,13 +137,13 @@ export function FormView({ app, model, view: v, recordId }: ViewProps) {
         setRec(created)
         navigate(href.record(app.app, model.key, created.id, formViewParam(model, view.key)), { replace: true })
       } else if (rec) {
-        const body: { version: number; [key: string]: unknown } = { version: rec.version }
+        const body: Record<string, unknown> = {}
         for (const k of editable) if (!sameValue(values[k], baseline[k])) body[k] = toPayloadValue(model.fields[k], values[k])
-        if (Object.keys(body).length === 1) {
+        if (Object.keys(body).length === 0) {
           setSaving(false)
           return
         }
-        const updated = await api.updateRecord({ path: { app: app.app, model: model.key, id: rec.id }, body })
+        const updated = await api.updateRecord({ path: { app: app.app, model: model.key, id: rec.id }, header: { 'If-Match': etag(rec.version) }, body })
         setRec(updated)
         const next: Values = {}
         for (const [k, d] of Object.entries(model.fields)) next[k] = toFormValue(d, updated[k])
@@ -174,7 +175,7 @@ export function FormView({ app, model, view: v, recordId }: ViewProps) {
     if (!rec) return
     setDeleting(true)
     try {
-      await api.deleteRecord({ path: { app: app.app, model: model.key, id: rec.id }, query: { version: rec.version } })
+      await api.deleteRecord({ path: { app: app.app, model: model.key, id: rec.id }, header: { 'If-Match': etag(rec.version) } })
       toast.success(t('form.deleted'))
       setConfirmDelete(false)
       navigate(listHref)

@@ -93,7 +93,7 @@ export function SessionGate({ children }: { children: ReactNode }) {
         const me = await api.me({ signal: ctl.signal })
         const raw = await api.listTenants({ signal: ctl.signal })
         if (ctl.signal.aborted) return
-        const user = me.user
+        const user = (me as unknown as { user: SessionUser }).user
         const tenants = normalizeTenants(raw)
         const stored = tenantStore.get()
         const pick = tenants.find((t) => t.slug === stored) ?? (tenants.length === 1 ? tenants[0] : undefined)

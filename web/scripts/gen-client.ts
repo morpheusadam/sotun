@@ -1,9 +1,15 @@
 // Generates a typed TypeScript API client from an OpenAPI 3.1 document.
 //
-//   node scripts/gen-client.ts                         # openapi.sample.json -> src/api/generated.ts
+//   node scripts/gen-client.ts                         # openapi.json -> src/api/generated.ts
 //   node scripts/gen-client.ts --in path/to/spec.json
 //   node scripts/gen-client.ts --url http://127.0.0.1:8700/api/openapi.json
 //   node scripts/gen-client.ts --out src/api/generated.ts
+//
+// The spec is the one the server serves (`sotun gen openapi -o web/openapi.json`, or GET
+// /api/openapi.json). It has one set of REST operations per model; the client does not: they are
+// collapsed into generic record operations (`listRecords`, `getRecord`, ... take `{ app, model }`)
+// and one `callCapability` for every other capability (workflow transitions, reports, import).
+// The workspace slug is never an argument: the transport fills `{slug}` from the signed-in session.
 //
 // Erasable TypeScript only (no enums / namespaces) so Node can run it directly (type stripping).
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
@@ -46,6 +52,7 @@ interface Response {
   content?: Record<string, MediaType>
 }
 interface Operation {
+  'x-sotun-capability'?: string
   operationId?: string
   summary?: string
   description?: string
@@ -75,8 +82,97 @@ async function loadDoc(): Promise<{ doc: Doc; source: string }> {
     if (!res.ok) throw new Error(`GET ${url} -> ${res.status}`)
     return { doc: (await res.json()) as Doc, source: url }
   }
-  const file = arg('in') ?? 'openapi.sample.json'
+  const file = arg('in') ?? 'openapi.json'
   return { doc: JSON.parse(readFileSync(resolve(file), 'utf8')) as Doc, source: file }
+}
+
+const RECORD_VERBS: Array<[string, string]> = [
+  ['list', 'listRecords'],
+  ['create', 'createRecord'],
+  ['get', 'getRecord'],
+  ['update', 'updateRecord'],
+  ['delete', 'deleteRecord'],
+  ['restore', 'restoreRecord'],
+]
+const TENANT_PREFIX = /^\/api\/v1\/t\/\{slug\}\/[^/]+\/[^/]+/
+
+const pathParam = (name: string, description: string): Parameter => ({ name, in: 'path', required: true, description, schema: { type: 'string' } })
+
+/** Replace the per-model REST/capability operations with generic ones (see the header comment). */
+function collapse(doc: Doc): Doc {
+  const paths: Record<string, PathItem> = {}
+  const sample = new Map<string, { op: Operation; path: string; method: string }>()
+  let capSample: Operation | undefined
+  for (const [path, item] of Object.entries(doc.paths ?? {})) {
+    let keep: PathItem | undefined
+    for (const method of METHODS) {
+      const op = item[method] as Operation | undefined
+      if (!op || Array.isArray(op)) continue
+      const cap = op['x-sotun-capability']
+      if (path.includes('/cap/')) {
+        if (path.includes('{slug}/cap/')) capSample ??= op
+      } else if (cap) {
+        const verb = cap.split('.').pop() ?? ''
+        if (!sample.has(verb)) sample.set(verb, { op, path, method })
+      } else {
+        keep ??= {}
+        keep[method] = op
+      }
+    }
+    if (keep) paths[path] = keep
+  }
+
+  const record = (name: string, desc: string): Schema => ({ $ref: `#/components/schemas/${name}`, description: desc })
+  for (const [verb, name] of RECORD_VERBS) {
+    const s = sample.get(verb)
+    if (!s) continue
+    const path = s.path.replace(TENANT_PREFIX, '/api/v1/t/{slug}/{app}/{model}')
+    const op: Operation = JSON.parse(JSON.stringify(s.op))
+    op.operationId = name
+    delete op['x-sotun-capability']
+    op.parameters = [
+      pathParam('slug', 'Workspace slug.'),
+      pathParam('app', 'App key, e.g. `crm`.'),
+      pathParam('model', 'Model key, e.g. `deal`.'),
+      ...(op.parameters ?? []).filter((p) => p.name !== 'slug'),
+    ]
+    const ok = Object.keys(op.responses ?? {}).find((c) => /^2\d\d$/.test(c))
+    if (ok && op.responses) op.responses[ok] = { description: op.responses[ok].description, content: { 'application/json': { schema: record(verb === 'list' ? 'RecordList' : 'RecordOut', '') } } }
+    if (op.requestBody) op.requestBody = { required: op.requestBody.required, content: { 'application/json': { schema: record('RecordInput', '') } } }
+    paths[path] = { ...paths[path], [s.method]: op }
+  }
+  if (capSample) {
+    const op: Operation = JSON.parse(JSON.stringify(capSample))
+    op.operationId = 'callCapability'
+    delete op['x-sotun-capability']
+    op.summary = 'Call any capability of the workspace (workflow transition, report, import, ...)'
+    op.parameters = [pathParam('slug', 'Workspace slug.'), pathParam('id', 'Capability id, e.g. `crm.deal.win`.'), ...(op.parameters ?? []).filter((p) => p.name === 'Idempotency-Key')]
+    op.requestBody = { required: false, content: { 'application/json': { schema: { type: 'object', additionalProperties: true } } } }
+    op.responses = { '200': { description: 'The capability result', content: { 'application/json': { schema: { type: 'object', additionalProperties: true } } } } }
+    paths['/api/v1/t/{slug}/cap/{id}'] = { post: op }
+  }
+
+  const schemas = { ...(doc.components?.schemas ?? {}) }
+  schemas.RecordOut = {
+    type: 'object',
+    description: 'A record: system columns plus the model fields (money and decimal as strings).',
+    properties: {
+      id: { type: 'string', format: 'uuid' },
+      version: { type: 'integer' },
+      created_at: { type: 'string' },
+      updated_at: { type: 'string' },
+      archived_at: { type: ['string', 'null'] },
+    },
+    required: ['id', 'version'],
+    additionalProperties: true,
+  }
+  schemas.RecordList = {
+    type: 'object',
+    properties: { items: { type: 'array', items: { $ref: '#/components/schemas/RecordOut' } }, next_cursor: { type: ['string', 'null'] } },
+    required: ['items'],
+  }
+  schemas.RecordInput = { type: 'object', description: 'Field values by field key.', additionalProperties: true }
+  return { ...doc, paths, components: { ...doc.components, schemas } }
 }
 
 function pascal(s: string): string {
@@ -197,7 +293,9 @@ function group(params: Parameter[], where: string, indent: string): string | nul
 }
 
 async function main() {
-  const { doc, source } = await loadDoc()
+  const loaded = await loadDoc()
+  const source = loaded.source
+  const doc = collapse(loaded.doc)
   if (!doc.openapi?.startsWith('3.')) throw new Error('Not an OpenAPI 3.x document')
   const out: string[] = []
   out.push(`// AUTO-GENERATED by scripts/gen-client.ts from ${source}. Do not edit; run \`pnpm gen:client\`.`)
@@ -225,7 +323,9 @@ async function main() {
       if (seen.has(name)) throw new Error(`Duplicate operationId ${name}`)
       seen.add(name)
       const own = (op.parameters ?? []).map((p) => resolveParam(doc, p))
-      const params = [...shared.filter((p) => !own.some((o) => o.name === p.name && o.in === p.in)), ...own]
+      const params = [...shared.filter((p) => !own.some((o) => o.name === p.name && o.in === p.in)), ...own].filter(
+        (p) => !(p.in === 'path' && p.name === 'slug'),
+      )
       const Name = pascal(name)
 
       // args type

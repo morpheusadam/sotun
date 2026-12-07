@@ -1,4 +1,4 @@
-// Shapes of the app/model/view metadata the server delivers as JSON (GET /api/v1/meta).
+// Shapes of the app/model/view metadata the server delivers as JSON (GET /api/v1/t/{slug}/meta).
 // Models mirror models/*.yaml, views mirror views/*.yaml (see docs/ui-kit.md).
 import type { I18nText } from '../i18n'
 
@@ -140,6 +140,26 @@ export interface AppDef {
   models: Record<string, Omit<ModelDef, 'key' | 'app'> & Partial<Pick<ModelDef, 'key' | 'app'>>>
   /** Keyed by view key (`model.name`); `key` and `model` may be left out and are derived from the map key. */
   views?: Record<string, ViewInput>
+  /** Workflows keyed by model; a state field with a workflow changes only through its transitions. */
+  workflows?: Record<string, WorkflowMeta>
+}
+
+/** One transition of a model's workflow; `capability` is what the UI calls (`<app>.<model>.<name>`). */
+export interface WorkflowTransition {
+  name: string
+  title?: I18nText
+  from: string[]
+  to: string
+  capability: string
+  accept?: string[]
+}
+
+export interface WorkflowMeta {
+  /** The (read-only) state field the workflow drives. */
+  field: string
+  title?: I18nText
+  final?: string[]
+  transitions: WorkflowTransition[]
 }
 
 export interface MetaResponse {
@@ -153,6 +173,7 @@ export interface AppMeta {
   title?: I18nText
   models: Record<string, ModelDef>
   views: Record<string, ViewDef>
+  workflows: Record<string, WorkflowMeta>
   nav: Array<{ model?: string; view?: string; page?: string; title?: I18nText }>
 }
 
