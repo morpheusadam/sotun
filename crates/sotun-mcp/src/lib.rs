@@ -1,49 +1,98 @@
-//! # sotun-mcp  (M3 owns this crate; M1 ships the entry points)
+//! # sotun-mcp
 //!
-//! Hand-written MCP server (JSON-RPC 2.0; no SDK dependency, see docs/DECISIONS.md).
+//! The MCP door. Hand-written MCP server (JSON-RPC 2.0; no SDK dependency, see docs/DECISIONS.md),
+//! transport-agnostic: [`McpServer::handle_bytes`] takes one JSON-RPC message (or batch) and the
+//! [`Caller`] the door already authenticated, and returns the response to send (or `None` for
+//! notifications). Transports:
+//! - [`serve_stdio`] (`sotun mcp`): newline-delimited JSON on stdin/stdout.
+//! - Streamable HTTP: `POST /mcp` and `POST /mcp/{slug}`, mounted by sotun-server, which resolves
+//!   the principal with the same extractors as REST (API token, session, tenant membership).
+//!
 //! Mapping:
-//! - `tools/list`  -> `kernel.capabilities(Door::Mcp)`; tool name = capability id with `.`
-//!   replaced by `__` (`crm__lead__create`), `inputSchema` = descriptor `input_schema`,
-//!   annotations: `readOnlyHint` = kind Query, `destructiveHint` = tier Post/Admin,
-//!   `idempotentHint` = descriptor `idempotent`.
-//! - `tools/call`  -> `kernel.execute(Ctx::new(kernel, principal, Door::Mcp), id, args)`;
-//!   `sotun_types::Error` becomes a tool result with `isError: true` and the problem JSON as text
-//!   (so agents see `code`, `errors[].path` and `hint`).
-//! - `resources/list|read` (M3): app definitions and docs (`sotun://apps/crm/models/lead`).
-//!
-//! Transports: [`serve_stdio`] (CLI `sotun mcp --tenant <slug>`, authenticated by an API token
-//! in `SOTUN_TOKEN`) and Streamable HTTP at `POST /mcp` (M3, mounted by sotun-server).
+//! - `tools/list`  -> `kernel.capabilities(Door::Mcp)`; tool name = capability id with `.` replaced
+//!   by `__` (`crm__lead__create`), `inputSchema`/`outputSchema` = descriptor schemas, annotations
+//!   `readOnlyHint` (kind Query), `destructiveHint` (tier Post/Admin), `idempotentHint`.
+//! - `tools/call`  -> `kernel.execute(Ctx::new(kernel, principal, Door::Mcp), id, args)`: the same
+//!   door check, tenant check, authorization and handler as REST. A failure becomes a tool result
+//!   with `isError: true` and the problem JSON as text (`code`, `errors[].path`, `hint`).
+//! - `resources/*` -> app definitions (`sotun://apps/crm/models/lead`), the capability catalog
+//!   (`sotun://capabilities`) and the agent guide (`sotun://docs/agent-guide`).
+
+mod resources;
+mod rpc;
+mod stdio;
+mod tools;
+
+use std::sync::Arc;
 
 use serde_json::{Value, json};
-use sotun_kernel::{Ctx, Kernel};
-use sotun_types::{Door, Error, Principal, Result};
+use sotun_kernel::Kernel;
+use sotun_types::{Error, Principal};
 
-/// Tool name for a capability id.
-pub fn tool_name(capability_id: &str) -> String {
-    capability_id.replace('.', "__")
+pub use resources::AppCatalog;
+pub use rpc::RpcError;
+pub use stdio::{serve_io, serve_stdio};
+pub use tools::{capability_id, tool_name};
+
+/// Newest MCP revision this server speaks.
+pub const LATEST_PROTOCOL: &str = "2025-11-25";
+/// Revisions it accepts from a client (the client's choice is echoed when listed here).
+pub const SUPPORTED_PROTOCOLS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+
+/// Who is calling: built by a door from a verified credential, never from the JSON-RPC message.
+#[derive(Debug, Clone)]
+pub struct Caller {
+    pub principal: Principal,
+    /// From the `Idempotency-Key` header (HTTP); a tool call may override it with
+    /// `params._meta["sotun/idempotency_key"]`.
+    pub idempotency_key: Option<String>,
 }
 
-/// Capability id for a tool name.
-pub fn capability_id(tool: &str) -> String {
-    tool.replace("__", ".")
+impl Caller {
+    pub fn new(principal: Principal) -> Self {
+        Self { principal, idempotency_key: None }
+    }
 }
 
-/// `tools/list` result for a kernel (works today; M3 adds pagination + annotations).
+/// One MCP server per kernel; cheap to clone.
+#[derive(Clone)]
+pub struct McpServer {
+    kernel: Kernel,
+    tools: Arc<tools::ToolIndex>,
+}
+
+impl McpServer {
+    pub fn new(kernel: Kernel) -> Self {
+        let tools = Arc::new(tools::ToolIndex::build(&kernel));
+        Self { kernel, tools }
+    }
+
+    pub fn kernel(&self) -> &Kernel {
+        &self.kernel
+    }
+
+    /// Number of tools this server lists.
+    pub fn tool_count(&self) -> usize {
+        self.tools.len()
+    }
+}
+
+/// A `sotun_types::Error` as problem JSON (same shape as the REST problem+json body).
+pub fn problem(e: &Error) -> Value {
+    let mut v = json!({ "type": format!("urn:sotun:problem:{}", e.code), "status": e.status, "code": e.code });
+    if let Some(d) = &e.detail {
+        v["detail"] = json!(d);
+    }
+    if !e.errors.is_empty() {
+        v["errors"] = serde_json::to_value(&e.errors).unwrap_or(Value::Null);
+    }
+    if let Some(s) = e.retry_after_secs {
+        v["retry_after_secs"] = json!(s);
+    }
+    v
+}
+
+/// Compatibility helper: `tools/list` result for a kernel (first page, no cursor).
 pub fn list_tools(kernel: &Kernel) -> Value {
-    let tools: Vec<Value> = kernel
-        .capabilities(Door::Mcp)
-        .into_iter()
-        .map(|c| json!({ "name": tool_name(&c.id), "description": if c.description.is_empty() { &c.title } else { &c.description }, "inputSchema": c.input_schema }))
-        .collect();
-    json!({ "tools": tools })
-}
-
-/// `tools/call` (works today).
-pub async fn call_tool(kernel: &Kernel, principal: Principal, tool: &str, args: Value) -> Result<Value> {
-    kernel.execute(Ctx::new(kernel, principal, Door::Mcp), &capability_id(tool), args).await
-}
-
-/// Run the MCP stdio loop. M3.
-pub async fn serve_stdio(_kernel: Kernel, _principal: Principal) -> Result<()> {
-    Err(Error::not_implemented().detail("MCP stdio transport arrives in M3"))
+    McpServer::new(kernel.clone()).tools_list_page(None).unwrap_or_else(|_| json!({ "tools": [] }))
 }

@@ -10,7 +10,7 @@ use sotun_core::{ApiResult, Config, Json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::service::{self, AuthUser, SESSION_COOKIE, SESSION_DAYS};
+use crate::service::{self, AuthUser, AuthVia, SESSION_COOKIE, SESSION_DAYS};
 
 /// `/api/v1/auth/*`. Mount with `.merge(sotun_auth::router())` on a state that provides
 /// `PgPool` and `Config` through `FromRef`.
@@ -93,27 +93,35 @@ struct TokenIn {
     expires_in_days: Option<i64>,
 }
 
+/// Token management needs a real login (session): an API token must not mint, widen or revoke
+/// tokens, or a token pinned to one workspace could create an unpinned one.
+fn require_session(user: &AuthUser) -> sotun_types::Result<()> {
+    if user.via == AuthVia::ApiToken {
+        return Err(sotun_types::Error::forbidden("auth.session_required").detail("manage API tokens with a login session, not with an API token; run `sotun login` first"));
+    }
+    Ok(())
+}
+
 async fn create_token(State(pool): State<PgPool>, user: AuthUser, Json(i): Json<TokenIn>) -> ApiResult<Json<Value>> {
+    require_session(&user)?;
+    if i.name.trim().is_empty() {
+        return Err(sotun_types::Error::validation(vec![sotun_types::FieldError::new("/name", "auth.token_name_required", "give the token a name")]).into());
+    }
+    if let Some(d) = i.expires_in_days
+        && !(1..=3650).contains(&d)
+    {
+        return Err(sotun_types::Error::validation(vec![sotun_types::FieldError::new("/expires_in_days", "auth.token_days_range", "1 to 3650 days, or leave it out for no expiry")]).into());
+    }
     let (id, token) = service::create_api_token(&pool, user.user.id, &i.name, i.tenant_id, i.expires_in_days).await?;
     Ok(Json(json!({ "id": id, "token": token, "note": "shown once; store it now" })))
 }
 
 async fn list_tokens(State(pool): State<PgPool>, user: AuthUser) -> ApiResult<Json<Value>> {
-    let rows: Vec<(Uuid, String, String, Option<Uuid>)> = sqlx::query_as(
-        "select id, name, prefix, tenant_id from sotun.api_tokens where user_id = $1 and revoked_at is null order by created_at desc",
-    )
-    .bind(user.user.id)
-    .fetch_all(&pool)
-    .await?;
-    let items: Vec<Value> = rows.into_iter().map(|(id, name, prefix, t)| json!({"id": id, "name": name, "prefix": prefix, "tenant_id": t})).collect();
-    Ok(Json(json!({ "items": items })))
+    require_session(&user)?;
+    Ok(Json(json!({ "items": service::list_api_tokens(&pool, user.user.id).await? })))
 }
-
 async fn revoke_token(State(pool): State<PgPool>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
-    sqlx::query("update sotun.api_tokens set revoked_at = now() where id = $1 and user_id = $2")
-        .bind(id)
-        .bind(user.user.id)
-        .execute(&pool)
-        .await?;
+    require_session(&user)?;
+    service::revoke_api_token(&pool, user.user.id, id).await?;
     Ok(Json(json!({ "ok": true })))
 }

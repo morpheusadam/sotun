@@ -1,15 +1,22 @@
 //! `sotun`: the CLI door. Every command prints JSON on stdout when `--json` is given (agents),
 //! otherwise short human text. Errors are the problem JSON on stderr, exit code 1.
+//!
+//! Local mode talks to the database as the machine's operator. With `--server URL --token T` (or
+//! `SOTUN_SERVER` / `SOTUN_TOKEN`) `caps`, `call`, `login`, `token` and `mcp` go through the public
+//! HTTP API instead, as the token's user: `sotun --server URL --token T call crm.lead.create
+//! --tenant acme --data '{...}'`. For `call`, `--json '<value>'` is accepted as `--data '<value>'`.
 
 use std::path::PathBuf;
 
 mod apps_cmd;
+mod doors;
+mod remote;
 
 use clap::{Parser, Subcommand};
 use serde_json::json;
 use sotun_core::Config;
 use sotun_kernel::Ctx;
-use sotun_types::{Door, Error, Principal, Result};
+use sotun_types::{Door, Error, Result};
 
 #[derive(Parser)]
 #[command(name = "sotun", version, about = "Sotun: agent-first, model-driven business app engine")]
@@ -17,6 +24,12 @@ struct Cli {
     /// Machine-readable JSON output.
     #[arg(long, global = true)]
     json: bool,
+    /// Base URL of a running server (`http://host:8700`); switches caps/call/login/token/mcp to remote mode.
+    #[arg(long, global = true, env = "SOTUN_SERVER")]
+    server: Option<String>,
+    /// API token (`stn_...`) or session token for `--server`.
+    #[arg(long, global = true, env = "SOTUN_TOKEN", hide_env_values = true)]
+    token: Option<String>,
     #[command(subcommand)]
     cmd: Cmd,
 }
@@ -39,10 +52,35 @@ enum Cmd {
     },
     /// Check config, database reachability and loaded apps.
     Doctor,
-    /// List kernel capabilities (all doors).
+    /// List kernel capabilities (all doors locally; the HTTP ones with --server).
     Caps,
-    /// Call a capability as the local operator: `sotun call sotun.system.ping '{}'`.
-    Call { id: String, #[arg(default_value = "{}")] input: String },
+    /// Call a capability: `sotun call sotun.system.ping '{}'`. Local = operator; remote = the token's user.
+    Call {
+        id: String,
+        /// Input JSON (`-` = stdin, `@file` = file). `--data` wins when both are given.
+        #[arg(default_value = "{}")]
+        input: String,
+        #[arg(long)]
+        data: Option<String>,
+        /// Workspace slug (remote or with --token); the local operator needs the workspace uuid.
+        #[arg(long)]
+        tenant: Option<String>,
+        /// Makes a retried command safe (sent as `Idempotency-Key`).
+        #[arg(long)]
+        idempotency_key: Option<String>,
+    },
+    /// Log in to `--server` and print a session token (set SOTUN_PASSWORD or use --password-stdin).
+    Login {
+        #[arg(long)]
+        email: String,
+        #[arg(long)]
+        password_stdin: bool,
+    },
+    /// Create, list and revoke API tokens.
+    Token {
+        #[command(subcommand)]
+        cmd: doors::TokenCmd,
+    },
     /// Validate app definitions in SOTUN_APPS_DIR (or the given folder).
     Validate { dir: Option<PathBuf> },
     /// Scaffold a new app folder in SOTUN_APPS_DIR.
@@ -51,8 +89,11 @@ enum Cmd {
         #[arg(long)]
         dir: Option<PathBuf>,
     },
-    /// Generate code/artifacts from definitions: openapi, client, docs (M3/M5).
-    Gen { what: String },
+    /// Generate artifacts from definitions.
+    Gen {
+        #[command(subcommand)]
+        what: GenCmd,
+    },
     /// Print the DDL for app definitions: per workspace against the database, or `--fresh` for a new one.
     Plan {
         #[arg(long)]
@@ -60,10 +101,28 @@ enum Cmd {
         #[arg(long)]
         fresh: bool,
     },
-    /// Run the MCP server on stdio (M3).
+    /// Run the MCP server on stdio (every capability on the MCP door becomes a tool).
+    /// Local: in-process, as --token's user or the operator. With --server: a bridge to its /mcp.
     Mcp {
+        /// Workspace slug.
         #[arg(long)]
         tenant: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum GenCmd {
+    /// OpenAPI 3.1 of every HTTP capability and model route (no database needed).
+    Openapi {
+        /// Write to this file instead of stdout.
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+        /// Apps folder (default SOTUN_APPS_DIR or ./apps).
+        #[arg(long)]
+        apps: Option<PathBuf>,
+        /// `servers[0].url` (default SOTUN_PUBLIC_URL).
+        #[arg(long)]
+        server_url: Option<String>,
     },
 }
 
@@ -76,7 +135,7 @@ fn init_logs() {
 #[tokio::main]
 async fn main() {
     init_logs();
-    let cli = Cli::parse();
+    let cli = Cli::parse_from(rewrite_args(std::env::args().collect()));
     let json_out = cli.json;
     match run(cli, json_out).await {
         Ok(v) => {
@@ -95,11 +154,19 @@ async fn main() {
     }
 }
 
-fn later(m: &str) -> Result<serde_json::Value> {
-    Err(Error::not_implemented().detail(format!("arrives in {m}")))
+/// `call ... --json '{...}'` reads like `--data`: when `--json` is followed by a JSON value (not a
+/// flag), it is the input.
+fn rewrite_args(mut args: Vec<String>) -> Vec<String> {
+    for i in 1..args.len().saturating_sub(1) {
+        if args[i] == "--json" && matches!(args[i + 1].trim_start().chars().next(), Some('{' | '[')) {
+            args[i] = "--data".into();
+        }
+    }
+    args
 }
 
 async fn run(cli: Cli, json_out: bool) -> Result<serde_json::Value> {
+    let conn = doors::Conn { server: cli.server.clone(), token: cli.token.clone() };
     match cli.cmd {
         Cmd::Serve => {
             sotun_server::serve(Config::from_env()?).await?;
@@ -124,17 +191,39 @@ async fn run(cli: Cli, json_out: bool) -> Result<serde_json::Value> {
             let apps = sotun_server::load_apps(&cfg.apps_dir).map(|(a, _)| a.into_iter().map(|a| a.app).collect::<Vec<_>>());
             Ok(json!({ "bind": cfg.bind.to_string(), "env": format!("{:?}", cfg.env), "database": db, "apps_dir": cfg.apps_dir, "apps": apps.map_err(|e| serde_json::to_value(e).unwrap_or_default()) .unwrap_or_else(|e| vec![e.to_string()]) }))
         }
-        Cmd::Caps | Cmd::Call { .. } => {
+        Cmd::Caps => match conn.remote()? {
+            Some(r) => doors::remote_caps(&r).await,
+            None => {
+                let cfg = Config::from_env()?;
+                let pool = sotun_db::connect(&cfg.database_url, 2).await?;
+                let kernel = sotun_server::build_kernel(&cfg, &pool)?;
+                Ok(serde_json::to_value(kernel.capabilities(Door::Internal)).unwrap_or_default())
+            }
+        },
+        Cmd::Call { id, input, data, tenant, idempotency_key } => {
+            let input = doors::read_input(data, input)?;
+            if let Some(r) = conn.remote()? {
+                return doors::remote_call(&r, &id, tenant.as_deref(), &input, idempotency_key).await;
+            }
             let cfg = Config::from_env()?;
             let pool = sotun_db::connect(&cfg.database_url, 2).await?;
             let kernel = sotun_server::build_kernel(&cfg, &pool)?;
-            if let Cmd::Call { id, input } = cli.cmd {
-                let input: serde_json::Value = serde_json::from_str(&input).map_err(|e| Error::bad_request("cli.invalid_json").detail(e.to_string()))?;
-                let operator = Principal { operator: true, ..Principal::anonymous() };
-                return kernel.execute(Ctx::new(&kernel, operator, Door::Cli), &id, input).await;
-            }
-            Ok(serde_json::to_value(kernel.capabilities(Door::Internal)).unwrap_or_default())
+            let operator = doors::operator_principal(&cfg, tenant.as_deref()).await?;
+            let ctx = Ctx::new(&kernel, operator, Door::Cli).with_idempotency_key(idempotency_key);
+            kernel.execute(ctx, &id, input).await
         }
+        Cmd::Login { email, password_stdin } => {
+            let r = conn.remote()?.ok_or_else(|| Error::bad_request("cli.server_required").detail("login needs --server URL (or SOTUN_SERVER)"))?;
+            doors::login(&r, &email, password_stdin).await
+        }
+        Cmd::Token { cmd } => match conn.remote()? {
+            Some(r) => doors::token_remote(&r, cmd).await,
+            None => {
+                let cfg = Config::from_env()?;
+                let pool = sotun_db::connect(&cfg.database_url, 2).await?;
+                doors::token_local(&pool, cmd).await
+            }
+        },
         Cmd::Validate { dir } => {
             let dir = match dir {
                 Some(d) => d,
@@ -150,8 +239,14 @@ async fn run(cli: Cli, json_out: bool) -> Result<serde_json::Value> {
             Ok(json!({ "ok": true, "apps": apps.iter().map(|a| &a.app).collect::<Vec<_>>() }))
         }
         Cmd::New { app, dir } => apps_cmd::scaffold(&app, &apps_cmd::apps_dir(dir)),
-        Cmd::Gen { .. } => later("M3"),
+        Cmd::Gen { what: GenCmd::Openapi { output, apps, server_url } } => doors::gen_openapi(output, apps, server_url),
         Cmd::Plan { tenant, fresh } => apps_cmd::plan(tenant.as_deref(), fresh, json_out).await,
-        Cmd::Mcp { .. } => later("M3"),
+        Cmd::Mcp { tenant } => {
+            match conn.remote()? {
+                Some(r) => doors::mcp_bridge(&r, tenant.as_deref()).await?,
+                None => doors::mcp_local(&Config::from_env()?, conn.token.clone(), tenant).await?,
+            }
+            Ok(serde_json::Value::Null)
+        }
     }
 }

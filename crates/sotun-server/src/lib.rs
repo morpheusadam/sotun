@@ -14,6 +14,8 @@
 //! - `POST /api/v1/cap/{id}`                     global capability (body = input JSON)
 //! - `POST /api/v1/t/{slug}/cap/{id}`            tenant capability, principal from `TenantCtx`
 //!   Header `Idempotency-Key` is passed to the handler (`ctx.idempotency_key`).
+//! - `GET  /api/openapi.json`                    OpenAPI 3.1 generated from the registry ([`openapi`])
+//! - `POST /mcp`, `POST /mcp/{slug}`             MCP over Streamable HTTP ([`mcp_http`])
 
 use std::path::Path;
 use std::sync::Arc;
@@ -32,6 +34,8 @@ use sotun_tenancy::TenantCtx;
 use sotun_types::{Door, Principal, Result};
 use sqlx::PgPool;
 
+pub mod mcp_http;
+pub mod openapi;
 pub mod rest;
 
 #[derive(Clone)]
@@ -39,6 +43,7 @@ pub struct AppState {
     pub pool: PgPool,
     pub cfg: Config,
     pub kernel: Kernel,
+    pub mcp: sotun_mcp::McpServer,
 }
 
 impl FromRef<AppState> for PgPool {
@@ -49,6 +54,11 @@ impl FromRef<AppState> for PgPool {
 impl FromRef<AppState> for Config {
     fn from_ref(s: &AppState) -> Self {
         s.cfg.clone()
+    }
+}
+impl FromRef<AppState> for sotun_mcp::McpServer {
+    fn from_ref(s: &AppState) -> Self {
+        s.mcp.clone()
     }
 }
 impl FromRef<AppState> for Kernel {
@@ -112,7 +122,8 @@ pub fn build_kernel(cfg: &Config, pool: &PgPool) -> Result<Kernel> {
         .resource(cfg.clone())
         .resource(StoreHandle(Arc::new(store)))
         .resource(policies.clone())
-        .authorizer(policies);
+        .authorizer(policies)
+        .resource(sotun_mcp::AppCatalog(apps.clone()));
     for app in apps {
         b = b.plugin(sotun_engine::AppPlugin::new(app));
     }
@@ -123,13 +134,15 @@ pub fn router(state: AppState) -> Router {
     let api = Router::new()
         .route("/healthz", get(healthz))
         .route("/api/v1/capabilities", get(capabilities))
+        .route("/api/openapi.json", get(openapi_json))
         .route("/api/v1/cap/{id}", post(call_global))
         .route("/api/v1/t/{slug}/cap/{id}", post(call_tenant))
         .merge(sotun_auth::router())
         .merge(sotun_tenancy::router())
         .merge(sotun_notify::router())
         .merge(sotun_realtime::router())
-        .merge(rest::router());
+        .merge(rest::router())
+        .merge(mcp_http::router());
     let web = Path::new("web/dist");
     let app = if web.join("index.html").is_file() {
         api.fallback_service(tower_http::services::ServeDir::new(web).fallback(tower_http::services::ServeFile::new(web.join("index.html"))))
@@ -147,6 +160,11 @@ async fn healthz(State(pool): State<PgPool>) -> ApiResult<Json<Value>> {
 async fn capabilities(State(kernel): State<Kernel>) -> Json<Value> {
     let items: Vec<&CapabilityDescriptor> = kernel.capabilities(Door::Http);
     Json(json!({ "items": items, "apps": kernel.manifests() }))
+}
+
+/// OpenAPI 3.1 of this instance, generated from the registry. Public, like `/api/v1/capabilities`.
+async fn openapi_json(State(kernel): State<Kernel>, State(cfg): State<Config>) -> Json<Value> {
+    Json(openapi::build(&kernel, Some(&cfg.public_url)))
 }
 
 /// Empty body means `{}`; anything else must be JSON.
@@ -192,7 +210,8 @@ pub async fn serve(cfg: Config) -> Result<()> {
     let kernel = build_kernel(&cfg, &pool)?;
     tracing::info!(capabilities = kernel.capabilities(Door::Internal).len(), apps = kernel.manifests().len(), "kernel built");
     let _worker = sotun_jobs::Worker::new(pool.clone()).spawn();
-    let state = AppState { pool, cfg: cfg.clone(), kernel };
+    let mcp = sotun_mcp::McpServer::new(kernel.clone());
+    let state = AppState { pool, cfg: cfg.clone(), kernel, mcp };
     let listener = tokio::net::TcpListener::bind(cfg.bind).await.map_err(|e| sotun_types::Error::unavailable().detail(format!("bind {}: {e}", cfg.bind)))?;
     tracing::info!(bind = %cfg.bind, "sotun listening");
     axum::serve(listener, router(state))

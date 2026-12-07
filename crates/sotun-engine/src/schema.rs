@@ -165,3 +165,36 @@ pub fn delete_input() -> Value {
 pub fn restore_input() -> Value {
     json!({ "type": "object", "required": ["id"], "additionalProperties": false, "properties": { "id": uuid_schema() } })
 }
+
+/// Schema of one record as the store returns it: system columns plus the model's fields. Nothing is
+/// `required`, because field masks may hide any of them for a given caller.
+pub fn record_schema(model: &ModelDef) -> Value {
+    let mut props = Map::new();
+    props.insert("id".into(), uuid_schema());
+    props.insert("tenant_id".into(), uuid_schema());
+    props.insert("created_at".into(), json!({ "type": "string", "format": "date-time" }));
+    props.insert("created_by".into(), json!({ "type": ["string", "null"], "pattern": UUID_PATTERN }));
+    props.insert("updated_at".into(), json!({ "type": "string", "format": "date-time" }));
+    props.insert("updated_by".into(), json!({ "type": ["string", "null"], "pattern": UUID_PATTERN }));
+    props.insert("archived_at".into(), json!({ "type": ["string", "null"], "format": "date-time" }));
+    props.insert("version".into(), json!({ "type": "integer", "minimum": 1 }));
+    for (k, f) in &model.fields {
+        let s = match f.ty {
+            FieldType::One2many => json!({ "type": "array", "items": uuid_schema(), "description": "ids of the child records" }),
+            _ => field_schema(f),
+        };
+        props.insert(k.clone(), s);
+    }
+    json!({ "type": "object", "properties": props })
+}
+
+pub fn list_output(model: &ModelDef) -> Value {
+    json!({
+        "type": "object",
+        "required": ["items"],
+        "properties": {
+            "items": { "type": "array", "items": record_schema(model) },
+            "next_cursor": { "type": ["string", "null"], "description": "pass as `cursor` for the next page; null on the last page" },
+        },
+    })
+}

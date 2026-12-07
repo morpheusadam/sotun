@@ -30,6 +30,8 @@ HTTP / MCP / CLI  ->  door builds Principal (auth, tenancy)  ->  Ctx::new(&kerne
                   ->  door renders Value or Error (problem+json / JSON-RPC error / CLI JSON)
 ```
 
+Door details (MCP tools, `/api/openapi.json`, remote CLI): `doors.md`.
+
 Handlers get resources with `ctx.resource::<PgPool>()` / `ctx.resource::<Config>()` (the server
 registers both) and open a scoped transaction with `sotun_db::begin(&pool, &ctx.principal)`.
 

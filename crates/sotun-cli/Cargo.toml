@@ -21,7 +21,9 @@ sotun-store.workspace = true
 uuid.workspace = true
 sotun-mcp.workspace = true
 clap.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["net", "process"] }
+sotun-auth.workspace = true
+sotun-tenancy.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true

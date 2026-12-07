@@ -74,6 +74,7 @@ impl Plugin for AppPlugin {
                         .describe(if model.archive { "Archives the record (restorable). Returns the record as it was." } else { "Deletes the record for good. Returns the record as it was." }),
                     _ => CapabilityDescriptor::command(&id, &format!("Restore {title}"), Tier::Post, schema::restore_input()).describe("Brings an archived record back.").idempotent(),
                 };
+                let desc = CapabilityDescriptor { output_schema: if verb == "list" { schema::list_output(model) } else { schema::record_schema(model) }, ..desc };
                 let mref = ModelRef::new(app.clone(), key.clone());
                 let def = Arc::new(model.clone());
                 r.capability(desc, handler(move |ctx, input| crud::run(ctx, mref.clone(), def.clone(), verb, input)));

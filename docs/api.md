@@ -96,3 +96,5 @@ sotun migrate [--tenant <uuid>] [--allow-destructive] [--platform-only]
 
 `plan`/`migrate` find tenants by the schemas that exist (the tenants table is under RLS), so a
 tenant is created in the database on its first request; `--tenant` takes the uuid.
+
+M3 doors (MCP, `/api/openapi.json`, remote CLI, tokens): see `doors.md`.

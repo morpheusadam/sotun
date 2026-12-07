@@ -150,17 +150,45 @@ pub async fn create_api_token(pool: &PgPool, user_id: Uuid, name: &str, tenant_i
     Ok((id, format!("{API_TOKEN_PREFIX}{clear}")))
 }
 
-/// Resolve the caller from headers; `Ok(None)` when no credential was sent.
-pub async fn resolve(pool: &PgPool, parts: &Parts) -> Result<Option<AuthUser>> {
-    let (value, via) = match bearer(&parts.headers) {
-        Some(t) if t.starts_with(API_TOKEN_PREFIX) => (t[API_TOKEN_PREFIX.len()..].to_string(), AuthVia::ApiToken),
-        Some(t) => (t, AuthVia::Bearer),
-        None => match cookie_value(&parts.headers, SESSION_COOKIE) {
-            Some(c) => (c, AuthVia::Cookie),
-            None => return Ok(None),
-        },
-    };
-    let hash = hash_secret(&value).ok_or_else(Error::unauthorized)?;
+/// Active (not revoked) API tokens of a user, newest first. Never contains the secret.
+pub async fn list_api_tokens(pool: &PgPool, user_id: Uuid) -> Result<Vec<serde_json::Value>> {
+    type Row = (Uuid, String, String, Option<Uuid>, OffsetDateTime, Option<OffsetDateTime>, Option<OffsetDateTime>);
+    let rows: Vec<Row> = sqlx::query_as(
+        "select id, name, prefix, tenant_id, created_at, last_used_at, expires_at from sotun.api_tokens where user_id = $1 and revoked_at is null order by created_at desc",
+    )
+    .bind(user_id)
+    .fetch_all(pool)
+    .await?;
+    let fmt = |t: Option<OffsetDateTime>| t.and_then(|t| t.format(&time::format_description::well_known::Rfc3339).ok());
+    Ok(rows
+        .into_iter()
+        .map(|(id, name, prefix, t, created, used, exp)| serde_json::json!({ "id": id, "name": name, "prefix": prefix, "tenant_id": t, "created_at": fmt(Some(created)), "last_used_at": fmt(used), "expires_at": fmt(exp) }))
+        .collect())
+}
+
+/// Revoke one of the user's API tokens (`auth.token_not_found` when it is not theirs or already revoked).
+pub async fn revoke_api_token(pool: &PgPool, user_id: Uuid, id: Uuid) -> Result<()> {
+    let done = sqlx::query("update sotun.api_tokens set revoked_at = now() where id = $1 and user_id = $2 and revoked_at is null")
+        .bind(id)
+        .bind(user_id)
+        .execute(pool)
+        .await?;
+    if done.rows_affected() == 0 {
+        return Err(Error::not_found("auth.token_not_found"));
+    }
+    Ok(())
+}
+
+/// Active user by email (case-insensitive); used by operator tooling (`sotun token ... --user`).
+pub async fn user_by_email(pool: &PgPool, email: &str) -> Result<User> {
+    let id: Option<(Uuid,)> = sqlx::query_as("select id from sotun.users where lower(email) = $1 and disabled_at is null").bind(email.trim().to_lowercase()).fetch_optional(pool).await?;
+    let (id,) = id.ok_or_else(|| Error::not_found("auth.user_not_found"))?;
+    load_user(pool, id).await
+}
+
+/// Look up a credential value (already stripped of the `stn_` prefix for API tokens).
+async fn lookup(pool: &PgPool, value: &str, via: AuthVia) -> Result<AuthUser> {
+    let hash = hash_secret(value).ok_or_else(Error::unauthorized)?;
     let (user_id, token_tenant): (Uuid, Option<Uuid>) = if via == AuthVia::ApiToken {
         sqlx::query_as(
             "update sotun.api_tokens set last_used_at = now() where token_hash = $1 and revoked_at is null
@@ -180,11 +208,35 @@ pub async fn resolve(pool: &PgPool, parts: &Parts) -> Result<Option<AuthUser>> {
         .ok_or_else(Error::unauthorized)?;
         (uid, None)
     };
+    let user = load_user(pool, user_id).await.map_err(|_| Error::unauthorized())?;
+    Ok(AuthUser { user, via, token_tenant })
+}
+
+/// Resolve a bearer value (`stn_...` API token or session value) outside an HTTP request: used by
+/// the MCP stdio door and the CLI. Same rules as HTTP: revoked or expired tokens are 401.
+pub async fn resolve_bearer(pool: &PgPool, token: &str) -> Result<AuthUser> {
+    let token = token.trim();
+    match token.strip_prefix(API_TOKEN_PREFIX) {
+        Some(v) => lookup(pool, v, AuthVia::ApiToken).await,
+        None => lookup(pool, token, AuthVia::Bearer).await,
+    }
+}
+
+/// Resolve the caller from headers; `Ok(None)` when no credential was sent.
+pub async fn resolve(pool: &PgPool, parts: &Parts) -> Result<Option<AuthUser>> {
+    let (value, via) = match bearer(&parts.headers) {
+        Some(t) if t.starts_with(API_TOKEN_PREFIX) => (t[API_TOKEN_PREFIX.len()..].to_string(), AuthVia::ApiToken),
+        Some(t) => (t, AuthVia::Bearer),
+        None => match cookie_value(&parts.headers, SESSION_COOKIE) {
+            Some(c) => (c, AuthVia::Cookie),
+            None => return Ok(None),
+        },
+    };
     if via == AuthVia::Cookie && !matches!(parts.method, Method::GET | Method::HEAD | Method::OPTIONS) && parts.headers.get("x-sotun").is_none() {
+        // Checked before the lookup so a forged cross-site request does not even touch the session row.
         return Err(Error::forbidden("auth.csrf").detail("cookie-authenticated writes must send the X-Sotun header"));
     }
-    let user = load_user(pool, user_id).await.map_err(|_| Error::unauthorized())?;
-    Ok(Some(AuthUser { user, via, token_tenant }))
+    Ok(Some(lookup(pool, &value, via).await?))
 }
 
 impl<S> FromRequestParts<S> for AuthUser
