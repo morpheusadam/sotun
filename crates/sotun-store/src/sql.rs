@@ -32,19 +32,34 @@ pub struct Typed {
 
 impl Typed {
     pub fn null(cast: &'static str) -> Self {
-        Self { bind: Bind::Null, cast }
+        Self {
+            bind: Bind::Null,
+            cast,
+        }
     }
     pub fn text(s: &str, cast: &'static str) -> Self {
-        Self { bind: Bind::Text(s.to_string()), cast }
+        Self {
+            bind: Bind::Text(s.to_string()),
+            cast,
+        }
     }
     pub fn int(n: i64) -> Self {
-        Self { bind: Bind::I64(n), cast: "bigint" }
+        Self {
+            bind: Bind::I64(n),
+            cast: "bigint",
+        }
     }
     pub fn boolean(b: bool) -> Self {
-        Self { bind: Bind::Bool(b), cast: "boolean" }
+        Self {
+            bind: Bind::Bool(b),
+            cast: "boolean",
+        }
     }
     pub fn json(v: Value) -> Self {
-        Self { bind: Bind::Json(v), cast: "jsonb" }
+        Self {
+            bind: Bind::Json(v),
+            cast: "jsonb",
+        }
     }
     /// Escaped SQL literal, only for DDL (CHECK constraints, defaults).
     pub fn literal(&self) -> String {
@@ -99,11 +114,19 @@ pub struct Compiler<'a> {
 
 impl Compiler<'_> {
     fn col(&self, name: &str) -> String {
-        if self.alias.is_empty() { q(name) } else { format!("{}.{}", self.alias, q(name)) }
+        if self.alias.is_empty() {
+            q(name)
+        } else {
+            format!("{}.{}", self.alias, q(name))
+        }
     }
 
     fn val(&mut self, t: Typed) -> String {
-        if self.literal { t.literal() } else { push(self.binds, t) }
+        if self.literal {
+            t.literal()
+        } else {
+            push(self.binds, t)
+        }
     }
 
     pub fn compile(&mut self, f: &Filter) -> Result<String> {
@@ -112,13 +135,27 @@ impl Compiler<'_> {
 
     fn node(&mut self, f: &Filter, depth: usize) -> Result<String> {
         if depth > MAX_DEPTH {
-            return Err(Error::unprocessable("filter.too_deep").detail("the filter is nested too deeply"));
+            return Err(
+                Error::unprocessable("filter.too_deep").detail("the filter is nested too deeply")
+            );
         }
         match f {
             Filter::And(v) if v.is_empty() => Ok("true".into()),
             Filter::Or(v) if v.is_empty() => Ok("false".into()),
-            Filter::And(v) => Ok(format!("({})", v.iter().map(|x| self.node(x, depth + 1)).collect::<Result<Vec<_>>>()?.join(" and "))),
-            Filter::Or(v) => Ok(format!("({})", v.iter().map(|x| self.node(x, depth + 1)).collect::<Result<Vec<_>>>()?.join(" or "))),
+            Filter::And(v) => Ok(format!(
+                "({})",
+                v.iter()
+                    .map(|x| self.node(x, depth + 1))
+                    .collect::<Result<Vec<_>>>()?
+                    .join(" and ")
+            )),
+            Filter::Or(v) => Ok(format!(
+                "({})",
+                v.iter()
+                    .map(|x| self.node(x, depth + 1))
+                    .collect::<Result<Vec<_>>>()?
+                    .join(" or ")
+            )),
             Filter::Not(x) => Ok(format!("(not {})", self.node(x, depth + 1)?)),
             Filter::Cmp { field, op, value } => self.cmp(field, *op, value),
         }
@@ -126,24 +163,36 @@ impl Compiler<'_> {
 
     fn cmp(&mut self, field: &str, op: Op, value: &Value) -> Result<String> {
         let Some((ty, def)) = column_info(self.model, field) else {
-            let hint = suggest(field, self.model.fields.keys().map(String::as_str)).map(|d| format!("did you mean `{d}`?")).unwrap_or_else(|| "filters work on stored fields and system columns".into());
-            return Err(Error::unprocessable("filter.unknown_field").detail(format!("cannot filter on `{field}`: {hint}")));
+            let hint = suggest(field, self.model.fields.keys().map(String::as_str))
+                .map(|d| format!("did you mean `{d}`?"))
+                .unwrap_or_else(|| "filters work on stored fields and system columns".into());
+            return Err(Error::unprocessable("filter.unknown_field")
+                .detail(format!("cannot filter on `{field}`: {hint}")));
         };
         if let (Some(allowed), Some(_)) = (self.allowed, def)
             && !allowed.iter().any(|a| a == field)
         {
-            return Err(Error::forbidden("forbidden.field").detail(format!("you may not filter on `{field}`")));
+            return Err(Error::forbidden("forbidden.field")
+                .detail(format!("you may not filter on `{field}`")));
         }
         let col = self.col(field);
-        let bad = |msg: String| Error::unprocessable("filter.bad_value").detail(format!("`{field}` {}: {msg}", op.as_str()));
+        let bad = |msg: String| {
+            Error::unprocessable("filter.bad_value")
+                .detail(format!("`{field}` {}: {msg}", op.as_str()))
+        };
         match op {
             Op::IsNull => {
                 let want = value.as_bool().unwrap_or(true);
                 Ok(format!("{col} is {}null", if want { "" } else { "not " }))
             }
-            Op::Eq | Op::Ne if value.is_null() => Ok(format!("{col} is {}null", if op == Op::Eq { "" } else { "not " })),
+            Op::Eq | Op::Ne if value.is_null() => Ok(format!(
+                "{col} is {}null",
+                if op == Op::Eq { "" } else { "not " }
+            )),
             Op::Eq | Op::Ne | Op::Lt | Op::Lte | Op::Gt | Op::Gte => {
-                if matches!(op, Op::Lt | Op::Lte | Op::Gt | Op::Gte) && matches!(ty, FieldType::Bool | FieldType::Json | FieldType::File) {
+                if matches!(op, Op::Lt | Op::Lte | Op::Gt | Op::Gte)
+                    && matches!(ty, FieldType::Bool | FieldType::Json | FieldType::File)
+                {
                     return Err(bad("ordering is not defined for this field type".into()));
                 }
                 let t = filter_value(ty, def, value).map_err(bad)?;
@@ -158,7 +207,9 @@ impl Compiler<'_> {
                 })
             }
             Op::In | Op::Nin => {
-                let Some(arr) = value.as_array() else { return Err(bad("takes a list".into())) };
+                let Some(arr) = value.as_array() else {
+                    return Err(bad("takes a list".into()));
+                };
                 if arr.len() > MAX_IN {
                     return Err(bad(format!("takes at most {MAX_IN} values")));
                 }
@@ -177,7 +228,9 @@ impl Compiler<'_> {
                     (false, true, false) => "true".into(),
                     (false, true, true) => format!("{col} is not null"),
                     (false, false, false) => format!("({col} is null or {col} not in ({list}))"),
-                    (false, false, true) => format!("({col} is not null and {col} not in ({list}))"),
+                    (false, false, true) => {
+                        format!("({col} is not null and {col} not in ({list}))")
+                    }
                 })
             }
             Op::Like | Op::Ilike => {
@@ -189,7 +242,10 @@ impl Compiler<'_> {
                     return Err(bad("needs a text pattern".into()));
                 }
                 let p = self.val(t);
-                Ok(format!("{col} {} {p}", if op == Op::Like { "like" } else { "ilike" }))
+                Ok(format!(
+                    "{col} {} {p}",
+                    if op == Op::Like { "like" } else { "ilike" }
+                ))
             }
         }
     }
@@ -200,13 +256,24 @@ pub fn json_of(col: &str, ty: FieldType) -> String {
     match ty {
         FieldType::Ref | FieldType::Decimal | FieldType::Money => format!("{col}::text"),
         FieldType::Date => format!("to_char({col}, 'YYYY-MM-DD')"),
-        FieldType::Datetime => format!("to_char({col} at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')"),
+        FieldType::Datetime => {
+            format!("to_char({col} at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')")
+        }
         _ => col.to_string(),
     }
 }
 
 /// System columns in output order.
-pub const SYSTEM_COLUMNS: [&str; 8] = ["id", "tenant_id", "created_at", "created_by", "updated_at", "updated_by", "archived_at", "version"];
+pub const SYSTEM_COLUMNS: [&str; 8] = [
+    "id",
+    "tenant_id",
+    "created_at",
+    "created_by",
+    "updated_at",
+    "updated_by",
+    "archived_at",
+    "version",
+];
 
 /// Everything needed to build SQL for one model in one tenant schema.
 pub struct Shape<'a> {
@@ -231,7 +298,9 @@ impl Shape<'_> {
                 ))
             }
             FieldType::One2many => {
-                let Target::Model(t) = self.catalog.target(self.app, f)? else { return None };
+                let Target::Model(t) = self.catalog.target(self.app, f)? else {
+                    return None;
+                };
                 let inv = f.inverse.as_deref()?;
                 let tt = qt(self.schema, &self.catalog.table(&t));
                 Some(format!(
@@ -252,17 +321,25 @@ impl Shape<'_> {
             pairs.push(format!("'{c}', {}", json_of(&format!("r.{}", q(c)), ty)));
         }
         for key in fields {
-            let Some(f) = self.model.fields.get(*key) else { continue };
+            let Some(f) = self.model.fields.get(*key) else {
+                continue;
+            };
             if f.is_virtual_computed() {
                 continue;
             }
             if f.is_stored() {
-                pairs.push(format!("'{key}', {}", json_of(&format!("r.{}", q(key)), f.ty)));
+                pairs.push(format!(
+                    "'{key}', {}",
+                    json_of(&format!("r.{}", q(key)), f.ty)
+                ));
             } else if let Some(e) = self.relation_expr(key, f) {
                 pairs.push(format!("'{key}', {e}"));
             }
         }
-        let chunks: Vec<String> = pairs.chunks(40).map(|c| format!("jsonb_build_object({})", c.join(", "))).collect();
+        let chunks: Vec<String> = pairs
+            .chunks(40)
+            .map(|c| format!("jsonb_build_object({})", c.join(", ")))
+            .collect();
         chunks.join(" || ")
     }
 }
@@ -277,7 +354,11 @@ pub struct SortKey {
 
 impl SortKey {
     pub fn order_sql(&self) -> String {
-        format!("r.{} {} nulls last", q(&self.name), if self.desc { "desc" } else { "asc" })
+        format!(
+            "r.{} {} nulls last",
+            q(&self.name),
+            if self.desc { "desc" } else { "asc" }
+        )
     }
     pub fn value_expr(&self) -> String {
         json_of(&format!("r.{}", q(&self.name)), self.ty)
@@ -285,8 +366,14 @@ impl SortKey {
 }
 
 /// Keyset condition "the row sorts after the cursor", null-aware (nulls sort last).
-pub fn keyset(keys: &[SortKey], vals: &[Value], binds: &mut Vec<Typed>, model: &ModelDef) -> Result<String> {
-    let bad = || Error::bad_request("cursor.invalid").detail("the cursor does not match this query");
+pub fn keyset(
+    keys: &[SortKey],
+    vals: &[Value],
+    binds: &mut Vec<Typed>,
+    model: &ModelDef,
+) -> Result<String> {
+    let bad =
+        || Error::bad_request("cursor.invalid").detail("the cursor does not match this query");
     if keys.len() != vals.len() {
         return Err(bad());
     }
@@ -314,10 +401,18 @@ pub fn keyset(keys: &[SortKey], vals: &[Value], binds: &mut Vec<Typed>, model: &
             Some(t) => {
                 let p = push(binds, t.clone());
                 let c = col(&keys[i]);
-                ands.push(if keys[i].desc { format!("({c} < {p} or {c} is null)") } else { format!("({c} > {p} or {c} is null)") });
+                ands.push(if keys[i].desc {
+                    format!("({c} < {p} or {c} is null)")
+                } else {
+                    format!("({c} > {p} or {c} is null)")
+                });
             }
         }
         ors.push(format!("({})", ands.join(" and ")));
     }
-    Ok(if ors.is_empty() { "false".into() } else { format!("({})", ors.join(" or ")) })
+    Ok(if ors.is_empty() {
+        "false".into()
+    } else {
+        format!("({})", ors.join(" or "))
+    })
 }

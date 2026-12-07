@@ -24,8 +24,17 @@ pub struct FieldError {
 }
 
 impl FieldError {
-    pub fn new(path: impl Into<String>, code: impl Into<String>, message: impl Into<String>) -> Self {
-        Self { path: path.into(), code: code.into(), message: message.into(), hint: None }
+    pub fn new(
+        path: impl Into<String>,
+        code: impl Into<String>,
+        message: impl Into<String>,
+    ) -> Self {
+        Self {
+            path: path.into(),
+            code: code.into(),
+            message: message.into(),
+            hint: None,
+        }
     }
     pub fn hint(mut self, hint: impl Into<String>) -> Self {
         self.hint = Some(hint.into());
@@ -51,7 +60,13 @@ pub struct Error {
 
 impl Error {
     pub fn new(status: u16, code: impl Into<String>) -> Self {
-        Self { status, code: code.into(), detail: None, errors: Vec::new(), retry_after_secs: None }
+        Self {
+            status,
+            code: code.into(),
+            detail: None,
+            errors: Vec::new(),
+            retry_after_secs: None,
+        }
     }
     pub fn detail(mut self, detail: impl Into<String>) -> Self {
         self.detail = Some(detail.into());
@@ -122,10 +137,13 @@ impl From<sqlx::Error> for Error {
         if let Some(db) = e.as_database_error() {
             let state = db.code().map(|c| c.to_string()).unwrap_or_default();
             match state.as_str() {
-                "23505" => return Error::conflict("conflict.duplicate").detail(db.message().to_string()),
+                "23505" => {
+                    return Error::conflict("conflict.duplicate").detail(db.message().to_string());
+                }
                 "23503" => return Error::conflict("conflict.reference"),
                 "23514" | "23502" | "22P02" | "22001" | "22003" | "22007" | "22023" => {
-                    return Error::unprocessable("validation.db_constraint").detail(db.message().to_string());
+                    return Error::unprocessable("validation.db_constraint")
+                        .detail(db.message().to_string());
                 }
                 "42501" => return Error::forbidden("authz.denied_by_database"),
                 "40001" | "40P01" => return Error::conflict("conflict.retry"),
@@ -194,7 +212,8 @@ impl Principal {
         self.user_id.ok_or_else(Error::unauthorized)
     }
     pub fn require_tenant(&self) -> Result<Uuid> {
-        self.tenant_id.ok_or_else(|| Error::bad_request("tenant.required"))
+        self.tenant_id
+            .ok_or_else(|| Error::bad_request("tenant.required"))
     }
 }
 
@@ -204,7 +223,8 @@ pub fn is_valid_key(s: &str) -> bool {
     !b.is_empty()
         && b.len() <= 63
         && b[0].is_ascii_lowercase()
-        && b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'_')
+        && b.iter()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'_')
 }
 
 /// Workspace slug: `^[a-z0-9][a-z0-9-]{1,47}$`.
@@ -212,5 +232,6 @@ pub fn is_valid_slug(s: &str) -> bool {
     let b = s.as_bytes();
     (2..=48).contains(&b.len())
         && (b[0].is_ascii_lowercase() || b[0].is_ascii_digit())
-        && b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-')
+        && b.iter()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-')
 }

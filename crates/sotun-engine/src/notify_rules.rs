@@ -44,7 +44,12 @@ fn render(template: &str, rec: &Record) -> String {
         out.push_str(&rest[..start]);
         let after = &rest[start + 1..];
         match after.find('}') {
-            Some(end) if !after[..end].is_empty() && after[..end].chars().all(|c| c.is_ascii_alphanumeric() || c == '_') => {
+            Some(end)
+                if !after[..end].is_empty()
+                    && after[..end]
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '_') =>
+            {
                 let name = &after[..end];
                 if rec.contains_key(name) {
                     out.push_str(&text(rec.get(name)));
@@ -70,7 +75,10 @@ fn recipients(nd: &NotificationDef, rec: &Record) -> Vec<Uuid> {
     for t in &nd.to {
         let id = match Uuid::parse_str(t) {
             Ok(id) => Some(id),
-            Err(_) => rec.get(t.as_str()).and_then(Value::as_str).and_then(|s| Uuid::parse_str(s).ok()),
+            Err(_) => rec
+                .get(t.as_str())
+                .and_then(Value::as_str)
+                .and_then(|s| Uuid::parse_str(s).ok()),
         };
         if let Some(id) = id
             && !out.contains(&id)
@@ -81,7 +89,15 @@ fn recipients(nd: &NotificationDef, rec: &Record) -> Vec<Uuid> {
     out
 }
 
-async fn deliver(pool: &PgPool, tenant: Uuid, nd: &NotificationDef, user: Uuid, title: &str, body: &str, data: &Value) -> Result<()> {
+async fn deliver(
+    pool: &PgPool,
+    tenant: Uuid,
+    nd: &NotificationDef,
+    user: Uuid,
+    title: &str,
+    body: &str,
+    data: &Value,
+) -> Result<()> {
     if nd.channel == "inbox" {
         let mut tx = sotun_db::begin_scoped(pool, None, Some(tenant)).await?;
         sotun_notify::notify(&mut tx, Some(user), title, body, data.clone()).await?;
@@ -94,26 +110,59 @@ async fn deliver(pool: &PgPool, tenant: Uuid, nd: &NotificationDef, user: Uuid, 
 }
 
 /// The bus handler of one rule.
-pub async fn handle(ctx: Ctx, key: String, m: ModelRef, nd: Arc<NotificationDef>, model: Arc<ModelDef>, plan: Arc<Plan>, ev: Event) {
+pub async fn handle(
+    ctx: Ctx,
+    key: String,
+    m: ModelRef,
+    nd: Arc<NotificationDef>,
+    model: Arc<ModelDef>,
+    plan: Arc<Plan>,
+    ev: Event,
+) {
     if let Err(e) = run(&ctx, &key, &m, &nd, &model, &plan, &ev).await {
         tracing::warn!(rule = %format!("{}.{key}", m.app), event = %ev.kind, error = %e, "notification rule failed");
     }
 }
 
-async fn run(ctx: &Ctx, key: &str, m: &ModelRef, nd: &NotificationDef, model: &ModelDef, plan: &Plan, ev: &Event) -> Result<()> {
+async fn run(
+    ctx: &Ctx,
+    key: &str,
+    m: &ModelRef,
+    nd: &NotificationDef,
+    model: &ModelDef,
+    plan: &Plan,
+    ev: &Event,
+) -> Result<()> {
     let (prefix, exact) = pattern(&nd.on);
     if exact && ev.kind != prefix {
         return Ok(());
     }
-    let (Some(tenant), Some(payload)) = (ev.tenant_id, ev.payload.as_object()) else { return Ok(()) };
-    if payload.get("app").and_then(Value::as_str) != Some(m.app.as_str()) || payload.get("model").and_then(Value::as_str) != Some(nd.model.as_str()) {
+    let (Some(tenant), Some(payload)) = (ev.tenant_id, ev.payload.as_object()) else {
+        return Ok(());
+    };
+    if payload.get("app").and_then(Value::as_str) != Some(m.app.as_str())
+        || payload.get("model").and_then(Value::as_str) != Some(nd.model.as_str())
+    {
         return Ok(());
     }
-    let Some(id) = payload.get("id").and_then(Value::as_str).and_then(|s| Uuid::parse_str(s).ok()) else { return Ok(()) };
+    let Some(id) = payload
+        .get("id")
+        .and_then(Value::as_str)
+        .and_then(|s| Uuid::parse_str(s).ok())
+    else {
+        return Ok(());
+    };
 
     let store = ctx.resource::<StoreHandle>()?;
     let pool = ctx.resource::<PgPool>()?;
-    let mut rec = store.get(&system_principal(Some(tenant)), m, id, &Access::new(Door::Internal)).await?;
+    let mut rec = store
+        .get(
+            &system_principal(Some(tenant)),
+            m,
+            id,
+            &Access::new(Door::Internal),
+        )
+        .await?;
     plan.apply(model, None, None, None, &mut rec);
     if let Some(w) = &nd.when
         && !w.matches(model, &rec)
@@ -125,7 +174,11 @@ async fn run(ctx: &Ctx, key: &str, m: &ModelRef, nd: &NotificationDef, model: &M
         return Ok(());
     }
     let title = render(nd.title.get("en"), &rec);
-    let body = nd.body.as_ref().map(|b| render(b.get("en"), &rec)).unwrap_or_default();
+    let body = nd
+        .body
+        .as_ref()
+        .map(|b| render(b.get("en"), &rec))
+        .unwrap_or_default();
     let data = json!({ "app": m.app, "model": m.model, "id": id, "event": ev.kind, "rule": key });
     let mut seen: HashSet<Uuid> = HashSet::new();
     for user in to {

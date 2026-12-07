@@ -37,7 +37,10 @@ pub fn hash8(s: &str) -> String {
 
 /// Full lowercase hex SHA-256 of `s`.
 pub fn sha_hex(s: &str) -> String {
-    Sha256::digest(s.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
+    Sha256::digest(s.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 fn clip(s: &str, max: usize) -> &str {
@@ -54,7 +57,11 @@ fn clip(s: &str, max: usize) -> &str {
 /// Many-to-many join table of `field` on `<app>.<model>`.
 pub fn join_table(app: &str, model: &str, field: &str) -> String {
     let full = format!("{app}_{model}__{field}");
-    if full.len() <= 63 { full } else { format!("{}_{}", clip(&full, 54), hash8(&full)) }
+    if full.len() <= 63 {
+        full
+    } else {
+        format!("{}_{}", clip(&full, 54), hash8(&full))
+    }
 }
 
 /// Name of a managed constraint or index: `sx_<kind>_<readable>_<hash8>`, at most 63 bytes.

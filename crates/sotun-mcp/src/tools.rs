@@ -47,7 +47,11 @@ impl ToolIndex {
 }
 
 fn object_schema(v: &Value) -> Value {
-    if v.get("type").and_then(Value::as_str) == Some("object") { v.clone() } else { json!({ "type": "object" }) }
+    if v.get("type").and_then(Value::as_str) == Some("object") {
+        v.clone()
+    } else {
+        json!({ "type": "object" })
+    }
 }
 
 fn tool_json(name: &str, c: &CapabilityDescriptor) -> Value {
@@ -75,7 +79,10 @@ fn tool_json(name: &str, c: &CapabilityDescriptor) -> Value {
 impl McpServer {
     pub(crate) fn tools_list_page(&self, cursor: Option<usize>) -> Result<Value, RpcError> {
         let (slice, next) = page(&self.tools.entries, cursor)?;
-        let tools: Vec<Value> = slice.iter().filter_map(|(name, id)| self.kernel.capability(id).map(|c| tool_json(name, c))).collect();
+        let tools: Vec<Value> = slice
+            .iter()
+            .filter_map(|(name, id)| self.kernel.capability(id).map(|c| tool_json(name, c)))
+            .collect();
         let mut r = json!({ "tools": tools });
         if let Some(n) = next {
             r["nextCursor"] = json!(n);
@@ -83,9 +90,19 @@ impl McpServer {
         Ok(r)
     }
 
-    pub(crate) async fn tools_call(&self, caller: &crate::Caller, p: Map<String, Value>) -> Result<Value, RpcError> {
-        let name = p.get("name").and_then(Value::as_str).ok_or_else(|| RpcError::invalid_params("`name` (tool name) is required"))?;
-        let id = self.tools.by_name.get(name).ok_or_else(|| RpcError::invalid_params(format!("unknown tool: {name}")).data(json!({ "hint": "list tools with tools/list" })))?;
+    pub(crate) async fn tools_call(
+        &self,
+        caller: &crate::Caller,
+        p: Map<String, Value>,
+    ) -> Result<Value, RpcError> {
+        let name = p
+            .get("name")
+            .and_then(Value::as_str)
+            .ok_or_else(|| RpcError::invalid_params("`name` (tool name) is required"))?;
+        let id = self.tools.by_name.get(name).ok_or_else(|| {
+            RpcError::invalid_params(format!("unknown tool: {name}"))
+                .data(json!({ "hint": "list tools with tools/list" }))
+        })?;
         let args = match p.get("arguments") {
             None | Some(Value::Null) => json!({}),
             Some(v @ Value::Object(_)) => v.clone(),
@@ -97,17 +114,21 @@ impl McpServer {
             .and_then(Value::as_str)
             .map(str::to_string)
             .or_else(|| caller.idempotency_key.clone());
-        let ctx = Ctx::new(&self.kernel, caller.principal.clone(), Door::Mcp).with_idempotency_key(idem);
+        let ctx =
+            Ctx::new(&self.kernel, caller.principal.clone(), Door::Mcp).with_idempotency_key(idem);
         Ok(match self.kernel.execute(ctx, id, args).await {
             Ok(out) => {
                 let text = serde_json::to_string(&out).unwrap_or_default();
-                let mut r = json!({ "content": [{ "type": "text", "text": text }], "isError": false });
+                let mut r =
+                    json!({ "content": [{ "type": "text", "text": text }], "isError": false });
                 if out.is_object() {
                     r["structuredContent"] = out;
                 }
                 r
             }
-            Err(e) => json!({ "content": [{ "type": "text", "text": serde_json::to_string(&problem(&e)).unwrap_or_default() }], "isError": true }),
+            Err(e) => {
+                json!({ "content": [{ "type": "text", "text": serde_json::to_string(&problem(&e)).unwrap_or_default() }], "isError": true })
+            }
         })
     }
 }

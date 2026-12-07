@@ -51,7 +51,10 @@ impl IntoResponse for ApiError {
         let body = serde_json::to_vec(&problem).unwrap_or_else(|_| b"{}".to_vec());
         let mut res = Response::new(axum::body::Body::from(body));
         *res.status_mut() = status;
-        res.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("application/problem+json"));
+        res.headers_mut().insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/problem+json"),
+        );
         if let Some(secs) = e.retry_after_secs
             && let Ok(v) = HeaderValue::from_str(&secs.to_string())
         {
@@ -64,7 +67,11 @@ impl IntoResponse for ApiError {
 impl From<JsonRejection> for ApiError {
     fn from(r: JsonRejection) -> Self {
         let status = r.status().as_u16();
-        let code = if status == 415 { "request.unsupported_media_type" } else { "request.invalid_json" };
+        let code = if status == 415 {
+            "request.unsupported_media_type"
+        } else {
+            "request.invalid_json"
+        };
         Self(Error::new(if status == 415 { 415 } else { 400 }, code).detail(r.body_text()))
     }
 }

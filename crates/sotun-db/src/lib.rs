@@ -27,10 +27,13 @@ pub async fn connect(url: &str, max_connections: u32) -> Result<PgPool> {
 
 /// Apply pending migrations. Call with the owner pool (`SOTUN_OWNER_DATABASE_URL`).
 pub async fn migrate(owner_pool: &PgPool) -> Result<()> {
-    sqlx::migrate!("../../migrations").run(owner_pool).await.map_err(|e| {
-        tracing::error!(error = %e, "migration failed");
-        sotun_types::Error::internal().detail(format!("migration failed: {e}"))
-    })
+    sqlx::migrate!("../../migrations")
+        .run(owner_pool)
+        .await
+        .map_err(|e| {
+            tracing::error!(error = %e, "migration failed");
+            sotun_types::Error::internal().detail(format!("migration failed: {e}"))
+        })
 }
 
 /// A transaction carrying the RLS scope. Drop without `commit` = rollback.
@@ -61,7 +64,11 @@ impl Tx {
 }
 
 async fn set(conn: &mut PgConnection, key: &str, value: &str) -> Result<()> {
-    sqlx::query("select set_config($1, $2, true)").bind(key).bind(value).execute(conn).await?;
+    sqlx::query("select set_config($1, $2, true)")
+        .bind(key)
+        .bind(value)
+        .execute(conn)
+        .await?;
     Ok(())
 }
 
@@ -70,14 +77,24 @@ pub async fn begin(pool: &PgPool, p: &Principal) -> Result<Tx> {
     begin_scoped(pool, p.user_id, p.tenant_id).await
 }
 
-pub async fn begin_scoped(pool: &PgPool, user_id: Option<Uuid>, tenant_id: Option<Uuid>) -> Result<Tx> {
+pub async fn begin_scoped(
+    pool: &PgPool,
+    user_id: Option<Uuid>,
+    tenant_id: Option<Uuid>,
+) -> Result<Tx> {
     let mut inner = pool.begin().await?;
-    sqlx::query("select set_config('sotun.user_id', $1, true), set_config('sotun.tenant_id', $2, true)")
-        .bind(user_id.map(|u| u.to_string()).unwrap_or_default())
-        .bind(tenant_id.map(|t| t.to_string()).unwrap_or_default())
-        .execute(&mut *inner)
-        .await?;
-    Ok(Tx { inner, user_id, tenant_id })
+    sqlx::query(
+        "select set_config('sotun.user_id', $1, true), set_config('sotun.tenant_id', $2, true)",
+    )
+    .bind(user_id.map(|u| u.to_string()).unwrap_or_default())
+    .bind(tenant_id.map(|t| t.to_string()).unwrap_or_default())
+    .execute(&mut *inner)
+    .await?;
+    Ok(Tx {
+        inner,
+        user_id,
+        tenant_id,
+    })
 }
 
 /// Liveness probe used by `/healthz`.

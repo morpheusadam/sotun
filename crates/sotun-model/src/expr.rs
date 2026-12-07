@@ -92,7 +92,10 @@ impl fmt::Display for ExprError {
 impl std::error::Error for ExprError {}
 
 fn err<T>(pos: usize, msg: impl Into<String>) -> Result<T, ExprError> {
-    Err(ExprError { pos, msg: msg.into() })
+    Err(ExprError {
+        pos,
+        msg: msg.into(),
+    })
 }
 
 /// Evaluation could not run because a field the expression reads is not in the record (it was
@@ -223,10 +226,17 @@ fn lex(src: &str) -> Result<Vec<(Tok, usize)>, ExprError> {
         let at = i;
         if c.is_whitespace() {
             i += 1;
-        } else if c.is_ascii_digit() || (c == '.' && chars.get(i + 1).is_some_and(|d| d.is_ascii_digit())) {
+        } else if c.is_ascii_digit()
+            || (c == '.' && chars.get(i + 1).is_some_and(|d| d.is_ascii_digit()))
+        {
             let mut j = i;
             let mut dots = 0;
-            while j < chars.len() && (chars[j].is_ascii_digit() || (chars[j] == '.' && dots == 0 && chars.get(j + 1).is_some_and(|d| d.is_ascii_digit()))) {
+            while j < chars.len()
+                && (chars[j].is_ascii_digit()
+                    || (chars[j] == '.'
+                        && dots == 0
+                        && chars.get(j + 1).is_some_and(|d| d.is_ascii_digit())))
+            {
                 if chars[j] == '.' {
                     dots += 1;
                 }
@@ -338,7 +348,11 @@ impl Parser {
 
     fn enter(&mut self) -> Result<(), ExprError> {
         self.depth += 1;
-        if self.depth > MAX_DEPTH { err(self.pos(), "the expression is nested too deeply") } else { Ok(()) }
+        if self.depth > MAX_DEPTH {
+            err(self.pos(), "the expression is nested too deeply")
+        } else {
+            Ok(())
+        }
     }
 
     fn or(&mut self) -> Result<Node, ExprError> {
@@ -389,7 +403,10 @@ impl Parser {
         self.bump();
         let r = self.add()?;
         if matches!(self.peek(), Tok::Op("==" | "!=" | "<" | "<=" | ">" | ">=")) {
-            return err(self.pos(), "comparisons cannot be chained; join them with `and`");
+            return err(
+                self.pos(),
+                "comparisons cannot be chained; join them with `and`",
+            );
         }
         Ok(Node::Bin(op, Box::new(l), Box::new(r), at))
     }
@@ -456,7 +473,9 @@ impl Parser {
                 "true" => Ok(Node::Lit(Val::Bool(true))),
                 "false" => Ok(Node::Lit(Val::Bool(false))),
                 "null" => Ok(Node::Lit(Val::Null)),
-                "and" | "or" | "not" => err(at, format!("`{name}` is an operator and needs operands")),
+                "and" | "or" | "not" => {
+                    err(at, format!("`{name}` is an operator and needs operands"))
+                }
                 _ if *self.peek() == Tok::LParen => self.call(name, at),
                 _ => Ok(Node::Field(name, at)),
             },
@@ -470,7 +489,9 @@ impl Parser {
     fn call(&mut self, name: String, at: usize) -> Result<Node, ExprError> {
         let Some(&(_, func, min, max)) = FUNCS.iter().find(|f| f.0 == name) else {
             let names = function_names();
-            let hint = crate::util::suggest(&name, names.iter().copied()).map(|s| format!("; did you mean `{s}`?")).unwrap_or_default();
+            let hint = crate::util::suggest(&name, names.iter().copied())
+                .map(|s| format!("; did you mean `{s}`?"))
+                .unwrap_or_default();
             return err(at, format!("unknown function `{name}`{hint}"));
         };
         self.bump(); // (
@@ -491,8 +512,15 @@ impl Parser {
         self.depth -= 1;
         self.bump(); // )
         if args.len() < min || args.len() > max {
-            let want = if min == max { format!("{min}") } else { format!("{min} to {max}") };
-            return err(at, format!("`{name}` takes {want} argument(s), got {}", args.len()));
+            let want = if min == max {
+                format!("{min}")
+            } else {
+                format!("{min} to {max}")
+            };
+            return err(
+                at,
+                format!("`{name}` takes {want} argument(s), got {}", args.len()),
+            );
         }
         Ok(Node::Call(func, args, at))
     }
@@ -525,9 +553,16 @@ fn collect(n: &Node, refs: &mut Vec<String>, now: &mut bool) {
 impl Expr {
     pub fn parse(src: &str) -> Result<Expr, ExprError> {
         if src.chars().count() > MAX_EXPR_LEN {
-            return err(0, format!("the expression is longer than {MAX_EXPR_LEN} characters"));
+            return err(
+                0,
+                format!("the expression is longer than {MAX_EXPR_LEN} characters"),
+            );
         }
-        let mut p = Parser { toks: lex(src)?, i: 0, depth: 0 };
+        let mut p = Parser {
+            toks: lex(src)?,
+            i: 0,
+            depth: 0,
+        };
         let root = p.or()?;
         if *p.peek() != Tok::End {
             return err(p.pos(), "unexpected text after the end of the expression");
@@ -535,7 +570,12 @@ impl Expr {
         let mut refs = vec![];
         let mut uses_now = false;
         collect(&root, &mut refs, &mut uses_now);
-        Ok(Expr { src: src.to_string(), root, refs, uses_now })
+        Ok(Expr {
+            src: src.to_string(),
+            root,
+            refs,
+            uses_now,
+        })
     }
 
     pub fn source(&self) -> &str {
@@ -581,8 +621,15 @@ pub fn field_ty(model: &ModelDef, name: &str) -> Result<Ty, String> {
         None => match model.fields.get(name) {
             Some(f) => f.ty,
             None => {
-                let known: Vec<&str> = model.fields.keys().map(|s| s.as_str()).chain(crate::types::RESERVED.iter().copied()).collect();
-                let hint = crate::util::suggest(name, known.iter().copied()).map(|s| format!("; did you mean `{s}`?")).unwrap_or_default();
+                let known: Vec<&str> = model
+                    .fields
+                    .keys()
+                    .map(|s| s.as_str())
+                    .chain(crate::types::RESERVED.iter().copied())
+                    .collect();
+                let hint = crate::util::suggest(name, known.iter().copied())
+                    .map(|s| format!("; did you mean `{s}`?"))
+                    .unwrap_or_default();
                 return Err(format!("the model has no field `{name}`{hint}"));
             }
         },
@@ -592,9 +639,18 @@ pub fn field_ty(model: &ModelDef, name: &str) -> Result<Ty, String> {
         FieldType::Bool => Ty::Bool,
         FieldType::Date => Ty::Date,
         FieldType::Datetime => Ty::Time,
-        FieldType::String | FieldType::Text | FieldType::Email | FieldType::Phone | FieldType::Url | FieldType::Enum | FieldType::Ref => Ty::Str,
+        FieldType::String
+        | FieldType::Text
+        | FieldType::Email
+        | FieldType::Phone
+        | FieldType::Url
+        | FieldType::Enum
+        | FieldType::Ref => Ty::Str,
         FieldType::Json | FieldType::File | FieldType::One2many | FieldType::Many2many => {
-            return Err(format!("`{name}` is {} and cannot be used in an expression", ty.as_str()));
+            return Err(format!(
+                "`{name}` is {} and cannot be used in an expression",
+                ty.as_str()
+            ));
         }
     })
 }
@@ -609,7 +665,12 @@ pub fn assignable(field: FieldType, ty: Ty) -> bool {
         FieldType::Bool => ty == Ty::Bool,
         FieldType::Date => matches!(ty, Ty::Date | Ty::Time),
         FieldType::Datetime => matches!(ty, Ty::Date | Ty::Time),
-        FieldType::String | FieldType::Text | FieldType::Email | FieldType::Phone | FieldType::Url | FieldType::Enum => ty == Ty::Str,
+        FieldType::String
+        | FieldType::Text
+        | FieldType::Email
+        | FieldType::Phone
+        | FieldType::Url
+        | FieldType::Enum => ty == Ty::Str,
         _ => false,
     }
 }
@@ -640,7 +701,10 @@ fn infer(n: &Node, m: &ModelDef) -> Result<Ty, ExprError> {
                 }
                 Bin::Eq | Bin::Ne | Bin::Lt | Bin::Lte | Bin::Gt | Bin::Gte => {
                     if !comparable(ta, tb) {
-                        return err(*at, format!("cannot compare {} with {}", ta.name(), tb.name()));
+                        return err(
+                            *at,
+                            format!("cannot compare {} with {}", ta.name(), tb.name()),
+                        );
                     }
                     if !matches!(op, Bin::Eq | Bin::Ne) && (ta == Ty::Bool || tb == Ty::Bool) {
                         return err(*at, "bool values can only be compared with `==` and `!=`");
@@ -665,7 +729,11 @@ fn infer(n: &Node, m: &ModelDef) -> Result<Ty, ExprError> {
         }
         Node::Call(f, args, at) => {
             let t: Vec<Ty> = args.iter().map(|a| infer(a, m)).collect::<Result<_, _>>()?;
-            let name = FUNCS.iter().find(|x| x.1 == *f).map(|x| x.0).unwrap_or("function");
+            let name = FUNCS
+                .iter()
+                .find(|x| x.1 == *f)
+                .map(|x| x.0)
+                .unwrap_or("function");
             let ctx = format!("`{name}`");
             match f {
                 Func::Round => {
@@ -675,29 +743,42 @@ fn infer(n: &Node, m: &ModelDef) -> Result<Ty, ExprError> {
                     }
                     Ok(Ty::Num)
                 }
-                Func::Floor | Func::Ceil | Func::Abs => expect(t[0], &[Ty::Num], *at, &ctx).map(|_| Ty::Num),
+                Func::Floor | Func::Ceil | Func::Abs => {
+                    expect(t[0], &[Ty::Num], *at, &ctx).map(|_| Ty::Num)
+                }
                 Func::Min | Func::Max => {
                     let mut u = Ty::Null;
                     for x in &t {
                         expect(*x, &[Ty::Num, Ty::Str, Ty::Date, Ty::Time], *at, &ctx)?;
-                        u = unify(u, *x).ok_or_else(|| ExprError { pos: *at, msg: format!("{ctx} arguments must be the same kind of value") })?;
+                        u = unify(u, *x).ok_or_else(|| ExprError {
+                            pos: *at,
+                            msg: format!("{ctx} arguments must be the same kind of value"),
+                        })?;
                     }
                     Ok(u)
                 }
                 Func::Coalesce => {
                     let mut u = Ty::Null;
                     for x in &t {
-                        u = unify(u, *x).ok_or_else(|| ExprError { pos: *at, msg: format!("{ctx} arguments must be the same kind of value") })?;
+                        u = unify(u, *x).ok_or_else(|| ExprError {
+                            pos: *at,
+                            msg: format!("{ctx} arguments must be the same kind of value"),
+                        })?;
                     }
                     Ok(u)
                 }
                 Func::If => {
                     expect(t[0], &[Ty::Bool], *at, "the condition of `if`")?;
-                    unify(t[1], t[2]).ok_or_else(|| ExprError { pos: *at, msg: "both branches of `if` must be the same kind of value".into() })
+                    unify(t[1], t[2]).ok_or_else(|| ExprError {
+                        pos: *at,
+                        msg: "both branches of `if` must be the same kind of value".into(),
+                    })
                 }
                 Func::Concat => Ok(Ty::Str),
                 Func::Len => expect(t[0], &[Ty::Str], *at, &ctx).map(|_| Ty::Num),
-                Func::Upper | Func::Lower | Func::Trim => expect(t[0], &[Ty::Str], *at, &ctx).map(|_| Ty::Str),
+                Func::Upper | Func::Lower | Func::Trim => {
+                    expect(t[0], &[Ty::Str], *at, &ctx).map(|_| Ty::Str)
+                }
                 Func::Today => Ok(Ty::Date),
                 Func::Now => Ok(Ty::Time),
                 Func::User => Ok(Ty::Str),
@@ -706,7 +787,9 @@ fn infer(n: &Node, m: &ModelDef) -> Result<Ty, ExprError> {
                     expect(t[1], &[Ty::Date, Ty::Time], *at, &ctx)?;
                     Ok(Ty::Num)
                 }
-                Func::Year | Func::Month | Func::Day => expect(t[0], &[Ty::Date, Ty::Time], *at, &ctx).map(|_| Ty::Num),
+                Func::Year | Func::Month | Func::Day => {
+                    expect(t[0], &[Ty::Date, Ty::Time], *at, &ctx).map(|_| Ty::Num)
+                }
             }
         }
     }
@@ -717,11 +800,17 @@ fn expect(got: Ty, want: &[Ty], at: usize, what: &str) -> Result<(), ExprError> 
         return Ok(());
     }
     let names: Vec<&str> = want.iter().map(|t| t.name()).collect();
-    err(at, format!("{what} needs {}, got {}", names.join(" or "), got.name()))
+    err(
+        at,
+        format!("{what} needs {}, got {}", names.join(" or "), got.name()),
+    )
 }
 
 fn comparable(a: Ty, b: Ty) -> bool {
-    a == Ty::Null || b == Ty::Null || a == b || matches!((a, b), (Ty::Date, Ty::Time) | (Ty::Time, Ty::Date))
+    a == Ty::Null
+        || b == Ty::Null
+        || a == b
+        || matches!((a, b), (Ty::Date, Ty::Time) | (Ty::Time, Ty::Date))
 }
 
 fn unify(a: Ty, b: Ty) -> Option<Ty> {
@@ -754,7 +843,9 @@ pub fn format_date(d: Date) -> String {
 
 /// Format as RFC 3339 in UTC.
 pub fn format_time(t: OffsetDateTime) -> String {
-    t.to_offset(time::UtcOffset::UTC).format(&Rfc3339).unwrap_or_default()
+    t.to_offset(time::UtcOffset::UTC)
+        .format(&Rfc3339)
+        .unwrap_or_default()
 }
 
 fn midnight(d: Date) -> OffsetDateTime {
@@ -774,7 +865,9 @@ fn json_num(n: &serde_json::Number) -> Option<Decimal> {
         return Some(Decimal::from(i));
     }
     let s = n.to_string();
-    Decimal::from_str(&s).ok().or_else(|| Decimal::from_scientific(&s).ok())
+    Decimal::from_str(&s)
+        .ok()
+        .or_else(|| Decimal::from_scientific(&s).ok())
 }
 
 /// Convert a stored JSON value of a field of type `ty` to an expression value.
@@ -785,14 +878,27 @@ pub fn from_json(v: &Value, ty: FieldType) -> Val {
     match ty {
         FieldType::Int | FieldType::Decimal | FieldType::Money => match v {
             Value::Number(n) => json_num(n).map(Val::Num).unwrap_or(Val::Null),
-            Value::String(s) => Decimal::from_str(s.trim()).map(Val::Num).unwrap_or(Val::Null),
+            Value::String(s) => Decimal::from_str(s.trim())
+                .map(Val::Num)
+                .unwrap_or(Val::Null),
             _ => Val::Null,
         },
         FieldType::Bool => v.as_bool().map(Val::Bool).unwrap_or(Val::Null),
-        FieldType::Date => v.as_str().and_then(parse_date).map(Val::Date).unwrap_or(Val::Null),
-        FieldType::Datetime => v.as_str().and_then(|s| OffsetDateTime::parse(s, &Rfc3339).ok()).map(Val::Time).unwrap_or(Val::Null),
+        FieldType::Date => v
+            .as_str()
+            .and_then(parse_date)
+            .map(Val::Date)
+            .unwrap_or(Val::Null),
+        FieldType::Datetime => v
+            .as_str()
+            .and_then(|s| OffsetDateTime::parse(s, &Rfc3339).ok())
+            .map(Val::Time)
+            .unwrap_or(Val::Null),
         FieldType::Json | FieldType::File | FieldType::One2many | FieldType::Many2many => Val::Null,
-        _ => v.as_str().map(|s| Val::Str(s.to_string())).unwrap_or(Val::Null),
+        _ => v
+            .as_str()
+            .map(|s| Val::Str(s.to_string()))
+            .unwrap_or(Val::Null),
     }
 }
 
@@ -800,7 +906,11 @@ pub fn from_json(v: &Value, ty: FieldType) -> Val {
 pub fn to_json(v: &Val, f: &FieldDef) -> Value {
     match (v, f.ty) {
         (Val::Null, _) => Value::Null,
-        (Val::Num(d), FieldType::Int) => d.round_dp_with_strategy(0, RoundingStrategy::MidpointAwayFromZero).to_i64().map(Value::from).unwrap_or(Value::Null),
+        (Val::Num(d), FieldType::Int) => d
+            .round_dp_with_strategy(0, RoundingStrategy::MidpointAwayFromZero)
+            .to_i64()
+            .map(Value::from)
+            .unwrap_or(Value::Null),
         (Val::Num(d), FieldType::Decimal | FieldType::Money) => {
             let scale = f.effective_scale() as u32;
             let mut r = d.round_dp_with_strategy(scale, RoundingStrategy::MidpointAwayFromZero);
@@ -809,7 +919,9 @@ pub fn to_json(v: &Val, f: &FieldDef) -> Value {
         }
         (Val::Bool(b), FieldType::Bool) => Value::Bool(*b),
         (Val::Date(d), FieldType::Date) => Value::String(format_date(*d)),
-        (Val::Time(t), FieldType::Date) => Value::String(format_date(t.to_offset(time::UtcOffset::UTC).date())),
+        (Val::Time(t), FieldType::Date) => {
+            Value::String(format_date(t.to_offset(time::UtcOffset::UTC).date()))
+        }
         (Val::Date(d), FieldType::Datetime) => Value::String(format_time(midnight(*d))),
         (Val::Time(t), FieldType::Datetime) => Value::String(format_time(*t)),
         (Val::Str(s), t) if t.is_textual() => Value::String(s.clone()),
@@ -836,7 +948,9 @@ pub(crate) fn cmp_vals(a: &Val, b: &Val) -> Option<Ordering> {
         (Val::Str(x), Val::Str(y)) => Some(x.cmp(y)),
         (Val::Bool(x), Val::Bool(y)) => Some(x.cmp(y)),
         (Val::Date(x), Val::Date(y)) => Some(x.cmp(y)),
-        (Val::Time(_) | Val::Date(_), Val::Time(_) | Val::Date(_)) => Some(as_time(a)?.cmp(&as_time(b)?)),
+        (Val::Time(_) | Val::Date(_), Val::Time(_) | Val::Date(_)) => {
+            Some(as_time(a)?.cmp(&as_time(b)?))
+        }
         _ => None,
     }
 }
@@ -851,7 +965,9 @@ fn eval(n: &Node, cx: &EvalCtx) -> Result<Val, Missing> {
         Node::Field(name, _) => match cx.rec.get(name) {
             None => return Err(Missing(name.clone())),
             Some(v) => {
-                let ty = system_column_type(name).or_else(|| cx.model.fields.get(name).map(|f| f.ty)).unwrap_or(FieldType::String);
+                let ty = system_column_type(name)
+                    .or_else(|| cx.model.fields.get(name).map(|f| f.ty))
+                    .unwrap_or(FieldType::String);
                 from_json(v, ty)
             }
         },
@@ -863,11 +979,19 @@ fn eval(n: &Node, cx: &EvalCtx) -> Result<Val, Missing> {
         Node::Bin(op, a, b, _) => match op {
             Bin::Or => {
                 let l = eval(a, cx)?;
-                if truthy(&l) { Val::Bool(true) } else { Val::Bool(truthy(&eval(b, cx)?)) }
+                if truthy(&l) {
+                    Val::Bool(true)
+                } else {
+                    Val::Bool(truthy(&eval(b, cx)?))
+                }
             }
             Bin::And => {
                 let l = eval(a, cx)?;
-                if !truthy(&l) { Val::Bool(false) } else { Val::Bool(truthy(&eval(b, cx)?)) }
+                if !truthy(&l) {
+                    Val::Bool(false)
+                } else {
+                    Val::Bool(truthy(&eval(b, cx)?))
+                }
             }
             _ => binary(*op, eval(a, cx)?, eval(b, cx)?),
         },
@@ -895,15 +1019,23 @@ fn binary(op: Bin, l: Val, r: Val) -> Val {
         }
         Bin::Add | Bin::Sub => match (&l, &r) {
             (Val::Num(x), Val::Num(y)) => {
-                let v = if op == Bin::Add { x.checked_add(*y) } else { x.checked_sub(*y) };
+                let v = if op == Bin::Add {
+                    x.checked_add(*y)
+                } else {
+                    x.checked_sub(*y)
+                };
                 v.map(Val::Num).unwrap_or(Val::Null)
             }
             (Val::Date(d), Val::Num(n)) => {
                 let days = n.trunc().to_i64().unwrap_or(0);
                 let days = if op == Bin::Add { days } else { -days };
-                d.checked_add(time::Duration::days(days)).map(Val::Date).unwrap_or(Val::Null)
+                d.checked_add(time::Duration::days(days))
+                    .map(Val::Date)
+                    .unwrap_or(Val::Null)
             }
-            (Val::Date(x), Val::Date(y)) if op == Bin::Sub => Val::Num(Decimal::from((*x - *y).whole_days())),
+            (Val::Date(x), Val::Date(y)) if op == Bin::Sub => {
+                Val::Num(Decimal::from((*x - *y).whole_days()))
+            }
             _ => Val::Null,
         },
         Bin::Mul | Bin::Div | Bin::Rem => match (&l, &r) {
@@ -966,7 +1098,12 @@ fn call(f: Func, args: &[Node], cx: &EvalCtx) -> Result<Val, Missing> {
                 best = match best {
                     None => Some(x),
                     Some(b) => match cmp_vals(x, b) {
-                        Some(o) if (f == Func::Min && o == Ordering::Less) || (f == Func::Max && o == Ordering::Greater) => Some(x),
+                        Some(o)
+                            if (f == Func::Min && o == Ordering::Less)
+                                || (f == Func::Max && o == Ordering::Greater) =>
+                        {
+                            Some(x)
+                        }
                         Some(_) => Some(b),
                         None => return Ok(Val::Null),
                     },
@@ -984,7 +1121,10 @@ fn call(f: Func, args: &[Node], cx: &EvalCtx) -> Result<Val, Missing> {
         Func::Trim => str1(&v[0], |s| s.trim().to_string()),
         Func::Today => Val::Date(cx.now.to_offset(time::UtcOffset::UTC).date()),
         Func::Now => Val::Time(cx.now),
-        Func::User => cx.user.map(|u| Val::Str(u.to_string())).unwrap_or(Val::Null),
+        Func::User => cx
+            .user
+            .map(|u| Val::Str(u.to_string()))
+            .unwrap_or(Val::Null),
         Func::DaysBetween => match (as_time(&v[0]), as_time(&v[1])) {
             (Some(a), Some(b)) => Val::Num(Decimal::from((b - a).whole_days())),
             _ => Val::Null,

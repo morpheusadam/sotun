@@ -19,7 +19,11 @@ use sotun_kernel::Ctx;
 use sotun_types::{Door, Error, Result};
 
 #[derive(Parser)]
-#[command(name = "sotun", version, about = "Sotun: agent-first, model-driven business app engine")]
+#[command(
+    name = "sotun",
+    version,
+    about = "Sotun: agent-first, model-driven business app engine"
+)]
 struct Cli {
     /// Machine-readable JSON output.
     #[arg(long, global = true)]
@@ -128,8 +132,12 @@ enum GenCmd {
 
 fn init_logs() {
     use tracing_subscriber::EnvFilter;
-    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info,sqlx=warn,tower_http=info"));
-    let _ = tracing_subscriber::fmt().with_env_filter(filter).with_writer(std::io::stderr).try_init();
+    let filter = EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| EnvFilter::new("info,sqlx=warn,tower_http=info"));
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_writer(std::io::stderr)
+        .try_init();
 }
 
 #[tokio::main]
@@ -148,7 +156,10 @@ async fn main() {
             }
         }
         Err(e) => {
-            eprintln!("{}", serde_json::to_string_pretty(&e).unwrap_or_else(|_| e.to_string()));
+            eprintln!(
+                "{}",
+                serde_json::to_string_pretty(&e).unwrap_or_else(|_| e.to_string())
+            );
             std::process::exit(1);
         }
     }
@@ -158,7 +169,8 @@ async fn main() {
 /// flag), it is the input.
 fn rewrite_args(mut args: Vec<String>) -> Vec<String> {
     for i in 1..args.len().saturating_sub(1) {
-        if args[i] == "--json" && matches!(args[i + 1].trim_start().chars().next(), Some('{' | '[')) {
+        if args[i] == "--json" && matches!(args[i + 1].trim_start().chars().next(), Some('{' | '['))
+        {
             args[i] = "--data".into();
         }
     }
@@ -166,13 +178,20 @@ fn rewrite_args(mut args: Vec<String>) -> Vec<String> {
 }
 
 async fn run(cli: Cli, json_out: bool) -> Result<serde_json::Value> {
-    let conn = doors::Conn { server: cli.server.clone(), token: cli.token.clone() };
+    let conn = doors::Conn {
+        server: cli.server.clone(),
+        token: cli.token.clone(),
+    };
     match cli.cmd {
         Cmd::Serve => {
             sotun_server::serve(Config::from_env()?).await?;
             Ok(serde_json::Value::Null)
         }
-        Cmd::Migrate { tenant, allow_destructive, platform_only } => {
+        Cmd::Migrate {
+            tenant,
+            allow_destructive,
+            platform_only,
+        } => {
             let cfg = Config::from_env()?;
             let pool = sotun_db::connect(&cfg.owner_database_url, 2).await?;
             sotun_db::migrate(&pool).await?;
@@ -185,11 +204,17 @@ async fn run(cli: Cli, json_out: bool) -> Result<serde_json::Value> {
         Cmd::Doctor => {
             let cfg = Config::from_env()?;
             let db = match sotun_db::connect(&cfg.database_url, 1).await {
-                Ok(p) => sotun_db::ping(&p).await.map(|_| "ok".to_string()).unwrap_or_else(|e| e.to_string()),
+                Ok(p) => sotun_db::ping(&p)
+                    .await
+                    .map(|_| "ok".to_string())
+                    .unwrap_or_else(|e| e.to_string()),
                 Err(e) => e.to_string(),
             };
-            let apps = sotun_server::load_apps(&cfg.apps_dir).map(|(a, _)| a.into_iter().map(|a| a.app).collect::<Vec<_>>());
-            Ok(json!({ "bind": cfg.bind.to_string(), "env": format!("{:?}", cfg.env), "database": db, "apps_dir": cfg.apps_dir, "apps": apps.map_err(|e| serde_json::to_value(e).unwrap_or_default()) .unwrap_or_else(|e| vec![e.to_string()]) }))
+            let apps = sotun_server::load_apps(&cfg.apps_dir)
+                .map(|(a, _)| a.into_iter().map(|a| a.app).collect::<Vec<_>>());
+            Ok(
+                json!({ "bind": cfg.bind.to_string(), "env": format!("{:?}", cfg.env), "database": db, "apps_dir": cfg.apps_dir, "apps": apps.map_err(|e| serde_json::to_value(e).unwrap_or_default()) .unwrap_or_else(|e| vec![e.to_string()]) }),
+            )
         }
         Cmd::Caps => match conn.remote()? {
             Some(r) => doors::remote_caps(&r).await,
@@ -200,10 +225,17 @@ async fn run(cli: Cli, json_out: bool) -> Result<serde_json::Value> {
                 Ok(serde_json::to_value(kernel.capabilities(Door::Internal)).unwrap_or_default())
             }
         },
-        Cmd::Call { id, input, data, tenant, idempotency_key } => {
+        Cmd::Call {
+            id,
+            input,
+            data,
+            tenant,
+            idempotency_key,
+        } => {
             let input = doors::read_input(data, input)?;
             if let Some(r) = conn.remote()? {
-                return doors::remote_call(&r, &id, tenant.as_deref(), &input, idempotency_key).await;
+                return doors::remote_call(&r, &id, tenant.as_deref(), &input, idempotency_key)
+                    .await;
             }
             let cfg = Config::from_env()?;
             let pool = sotun_db::connect(&cfg.database_url, 2).await?;
@@ -212,8 +244,14 @@ async fn run(cli: Cli, json_out: bool) -> Result<serde_json::Value> {
             let ctx = Ctx::new(&kernel, operator, Door::Cli).with_idempotency_key(idempotency_key);
             kernel.execute(ctx, &id, input).await
         }
-        Cmd::Login { email, password_stdin } => {
-            let r = conn.remote()?.ok_or_else(|| Error::bad_request("cli.server_required").detail("login needs --server URL (or SOTUN_SERVER)"))?;
+        Cmd::Login {
+            email,
+            password_stdin,
+        } => {
+            let r = conn.remote()?.ok_or_else(|| {
+                Error::bad_request("cli.server_required")
+                    .detail("login needs --server URL (or SOTUN_SERVER)")
+            })?;
             doors::login(&r, &email, password_stdin).await
         }
         Cmd::Token { cmd } => match conn.remote()? {
@@ -227,7 +265,9 @@ async fn run(cli: Cli, json_out: bool) -> Result<serde_json::Value> {
         Cmd::Validate { dir } => {
             let dir = match dir {
                 Some(d) => d,
-                None => Config::from_env().map(|c| c.apps_dir).unwrap_or_else(|_| PathBuf::from("apps")),
+                None => Config::from_env()
+                    .map(|c| c.apps_dir)
+                    .unwrap_or_else(|_| PathBuf::from("apps")),
             };
             let (apps, _) = if dir.join("app.yaml").is_file() {
                 let app = sotun_model::load_app(&dir)?;
@@ -239,7 +279,14 @@ async fn run(cli: Cli, json_out: bool) -> Result<serde_json::Value> {
             Ok(json!({ "ok": true, "apps": apps.iter().map(|a| &a.app).collect::<Vec<_>>() }))
         }
         Cmd::New { app, dir } => apps_cmd::scaffold(&app, &apps_cmd::apps_dir(dir)),
-        Cmd::Gen { what: GenCmd::Openapi { output, apps, server_url } } => doors::gen_openapi(output, apps, server_url),
+        Cmd::Gen {
+            what:
+                GenCmd::Openapi {
+                    output,
+                    apps,
+                    server_url,
+                },
+        } => doors::gen_openapi(output, apps, server_url),
         Cmd::Plan { tenant, fresh } => apps_cmd::plan(tenant.as_deref(), fresh, json_out).await,
         Cmd::Mcp { tenant } => {
             match conn.remote()? {

@@ -31,7 +31,16 @@ fn empty(v: Option<&Value>) -> bool {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub async fn run(ctx: Ctx, m: ModelRef, model: Arc<ModelDef>, plan: Arc<Plan>, wf: Arc<WorkflowDef>, name: String, t: Arc<TransitionDef>, input: Value) -> Result<Value> {
+pub async fn run(
+    ctx: Ctx,
+    m: ModelRef,
+    model: Arc<ModelDef>,
+    plan: Arc<Plan>,
+    wf: Arc<WorkflowDef>,
+    name: String,
+    t: Arc<TransitionDef>,
+    input: Value,
+) -> Result<Value> {
     let store = ctx.resource::<StoreHandle>()?;
     let cap = format!("{}.{}.{name}", m.app, m.model);
     let a: Access = access_for(&ctx, &cap, &model)?;
@@ -45,14 +54,29 @@ pub async fn run(ctx: Ctx, m: ModelRef, model: Arc<ModelDef>, plan: Arc<Plan>, w
     let accepted: Record = match o.get("fields") {
         None | Some(Value::Null) => Record::new(),
         Some(Value::Object(f)) => f.clone(),
-        Some(_) => return Err(Error::validation(vec![FieldError::new("/fields", "validation.type", "`fields` must be an object of field values")])),
+        Some(_) => {
+            return Err(Error::validation(vec![FieldError::new(
+                "/fields",
+                "validation.type",
+                "`fields` must be an object of field values",
+            )]));
+        }
     };
     let errs: Vec<FieldError> = accepted
         .keys()
         .filter(|k| !t.accept.contains(k))
         .map(|k| {
-            let hint = if t.accept.is_empty() { "this transition takes no fields".to_string() } else { format!("fields it accepts: {}", t.accept.join(", ")) };
-            FieldError::new(format!("/fields/{k}"), "workflow.field_not_accepted", format!("`{k}` cannot be set by `{name}`")).hint(hint)
+            let hint = if t.accept.is_empty() {
+                "this transition takes no fields".to_string()
+            } else {
+                format!("fields it accepts: {}", t.accept.join(", "))
+            };
+            FieldError::new(
+                format!("/fields/{k}"),
+                "workflow.field_not_accepted",
+                format!("`{k}` cannot be set by `{name}`"),
+            )
+            .hint(hint)
         })
         .collect();
     if !errs.is_empty() {
@@ -70,33 +94,62 @@ pub async fn run(ctx: Ctx, m: ModelRef, model: Arc<ModelDef>, plan: Arc<Plan>, w
     ia.request_id = a.request_id.clone();
     let mut rec = store.get(p, &m, id, &ia).await?;
     if !empty(rec.get("archived_at")) {
-        return Err(Error::conflict("workflow.archived").detail("the record is archived; restore it first"));
+        return Err(
+            Error::conflict("workflow.archived").detail("the record is archived; restore it first")
+        );
     }
     let version = match o.get("version") {
         None | Some(Value::Null) => rec.get("version").and_then(Value::as_i64).unwrap_or(1),
-        Some(v) => v.as_i64().filter(|n| *n >= 1).ok_or_else(|| Error::validation(vec![FieldError::new("/version", "validation.type", "`version` must be a positive integer")]))?,
+        Some(v) => v.as_i64().filter(|n| *n >= 1).ok_or_else(|| {
+            Error::validation(vec![FieldError::new(
+                "/version",
+                "validation.type",
+                "`version` must be a positive integer",
+            )])
+        })?,
     };
     plan.apply(&model, user.as_deref(), None, None, &mut rec);
 
     // state
-    let from = rec.get(&wf.field).and_then(Value::as_str).unwrap_or_default().to_string();
+    let from = rec
+        .get(&wf.field)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
     if wf.final_states.contains(&from) {
-        return Err(Error::conflict("workflow.final_state").detail(format!("the record is `{from}`, a final state")));
+        return Err(Error::conflict("workflow.final_state")
+            .detail(format!("the record is `{from}`, a final state")));
     }
     if !t.from.contains(&from) {
-        return Err(Error::conflict("workflow.invalid_transition").detail(format!("`{name}` moves records from {} but this one is `{from}`", t.from.states().join(" or "))));
+        return Err(
+            Error::conflict("workflow.invalid_transition").detail(format!(
+                "`{name}` moves records from {} but this one is `{from}`",
+                t.from.states().join(" or ")
+            )),
+        );
     }
 
     // roles
-    if !(p.operator || (p.tenant_id.is_some() && p.is_tenant_admin())) && !t.roles.is_empty() && !t.roles.iter().any(|r| p.has_role(r)) {
-        return Err(Error::forbidden("workflow.role_required").detail(format!("`{name}` needs one of the roles: {}", t.roles.join(", "))));
+    if !(p.operator || (p.tenant_id.is_some() && p.is_tenant_admin()))
+        && !t.roles.is_empty()
+        && !t.roles.iter().any(|r| p.has_role(r))
+    {
+        return Err(Error::forbidden("workflow.role_required").detail(format!(
+            "`{name}` needs one of the roles: {}",
+            t.roles.join(", ")
+        )));
     }
 
     // guard
     if let Some(g) = &t.guard
         && !substitute(g, p).matches(&model, &rec)
     {
-        let msg = t.guard_message.as_ref().map(|m| m.get("en").to_string()).filter(|s| !s.is_empty()).unwrap_or_else(|| format!("the condition for `{name}` is not met"));
+        let msg = t
+            .guard_message
+            .as_ref()
+            .map(|m| m.get("en").to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| format!("the condition for `{name}` is not met"));
         return Err(Error::conflict("workflow.guard_failed").detail(msg));
     }
 
@@ -111,14 +164,30 @@ pub async fn run(ctx: Ctx, m: ModelRef, model: Arc<ModelDef>, plan: Arc<Plan>, w
         engine.push(k.clone());
     }
     for (k, v) in &t.set {
-        let Some(def) = model.fields.get(k) else { continue };
+        let Some(def) = model.fields.get(k) else {
+            continue;
+        };
         let value = match v {
             Value::String(s) if s.starts_with('=') => match Expr::parse(&s[1..]) {
                 Ok(e) => {
                     plan.apply(&model, user.as_deref(), None, None, &mut scratch);
-                    e.eval_for(&EvalCtx { rec: &scratch, model: &model, user: user.as_deref(), now }, def).unwrap_or(Value::Null)
+                    e.eval_for(
+                        &EvalCtx {
+                            rec: &scratch,
+                            model: &model,
+                            user: user.as_deref(),
+                            now,
+                        },
+                        def,
+                    )
+                    .unwrap_or(Value::Null)
                 }
-                Err(e) => return Err(Error::internal().detail(format!("transition `{name}`: bad expression in set `{k}`: {}", e.msg))),
+                Err(e) => {
+                    return Err(Error::internal().detail(format!(
+                        "transition `{name}`: bad expression in set `{k}`: {}",
+                        e.msg
+                    )));
+                }
             },
             other => other.clone(),
         };
@@ -135,7 +204,14 @@ pub async fn run(ctx: Ctx, m: ModelRef, model: Arc<ModelDef>, plan: Arc<Plan>, w
         .require
         .iter()
         .filter(|f| empty(scratch.get(*f)))
-        .map(|f| FieldError::new(format!("/fields/{f}"), "workflow.required", format!("`{f}` must be set before `{name}`")).hint("send it in `fields`, or set it on the record first"))
+        .map(|f| {
+            FieldError::new(
+                format!("/fields/{f}"),
+                "workflow.required",
+                format!("`{f}` must be set before `{name}`"),
+            )
+            .hint("send it in `fields`, or set it on the record first")
+        })
         .collect();
     if !errs.is_empty() {
         return Err(Error::validation(errs));

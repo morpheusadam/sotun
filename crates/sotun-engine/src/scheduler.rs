@@ -52,8 +52,15 @@ fn entries(apps: &[AppDef]) -> Vec<Entry> {
                 continue;
             }
             match Cron::parse(&def.schedule) {
-                Ok(cron) => out.push(Entry { app: app.app.clone(), key: key.clone(), def: def.clone(), cron }),
-                Err(e) => tracing::warn!(app = %app.app, job = %key, error = %e, "scheduled job skipped: bad schedule"),
+                Ok(cron) => out.push(Entry {
+                    app: app.app.clone(),
+                    key: key.clone(),
+                    def: def.clone(),
+                    cron,
+                }),
+                Err(e) => {
+                    tracing::warn!(app = %app.app, job = %key, error = %e, "scheduled job skipped: bad schedule")
+                }
             }
         }
     }
@@ -63,7 +70,10 @@ fn entries(apps: &[AppDef]) -> Vec<Entry> {
 async fn queue(pool: &PgPool, tenant: Uuid, e: &Entry, slot: &str) -> Result<bool> {
     let mut tx = sotun_db::begin_scoped(pool, None, Some(tenant)).await?;
     let lock = format!("{RUN_KIND}:{tenant}:{}:{}:{slot}", e.app, e.key);
-    sqlx::query("select pg_advisory_xact_lock(hashtextextended($1, 0))").bind(&lock).execute(tx.conn()).await?;
+    sqlx::query("select pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(&lock)
+        .execute(tx.conn())
+        .await?;
     let exists: bool = sqlx::query_scalar(
         "select exists(select 1 from sotun.jobs where kind = $1 and tenant_id = $2 and payload->>'app' = $3 and payload->>'job' = $4 and payload->>'slot' = $5)",
     )
@@ -75,7 +85,13 @@ async fn queue(pool: &PgPool, tenant: Uuid, e: &Entry, slot: &str) -> Result<boo
     .fetch_one(tx.conn())
     .await?;
     if !exists {
-        enqueue_tx(&mut tx, RUN_KIND, json!({ "app": e.app, "job": e.key, "slot": slot }), None).await?;
+        enqueue_tx(
+            &mut tx,
+            RUN_KIND,
+            json!({ "app": e.app, "job": e.key, "slot": slot }),
+            None,
+        )
+        .await?;
     }
     tx.commit().await?;
     Ok(!exists)
@@ -83,7 +99,15 @@ async fn queue(pool: &PgPool, tenant: Uuid, e: &Entry, slot: &str) -> Result<boo
 
 async fn tick(pool: &PgPool, store: &StoreHandle, entries: &[Entry]) {
     let now = OffsetDateTime::now_utc();
-    let due: Vec<(&Entry, String)> = entries.iter().filter_map(|e| e.cron.latest_slot(now, LOOKBACK_MIN).and_then(|s| s.format(&Rfc3339).ok()).map(|s| (e, s))).collect();
+    let due: Vec<(&Entry, String)> = entries
+        .iter()
+        .filter_map(|e| {
+            e.cron
+                .latest_slot(now, LOOKBACK_MIN)
+                .and_then(|s| s.format(&Rfc3339).ok())
+                .map(|s| (e, s))
+        })
+        .collect();
     if due.is_empty() {
         return;
     }
@@ -97,17 +121,31 @@ async fn tick(pool: &PgPool, store: &StoreHandle, entries: &[Entry]) {
     for tenant in tenants {
         for (e, slot) in &due {
             match queue(pool, tenant, e, slot).await {
-                Ok(true) => tracing::info!(app = %e.app, job = %e.key, %tenant, slot = %slot, "scheduled job queued"),
+                Ok(true) => {
+                    tracing::info!(app = %e.app, job = %e.key, %tenant, slot = %slot, "scheduled job queued")
+                }
                 Ok(false) => {}
-                Err(err) => tracing::warn!(app = %e.app, job = %e.key, %tenant, error = %err, "scheduler: cannot queue job"),
+                Err(err) => {
+                    tracing::warn!(app = %e.app, job = %e.key, %tenant, error = %err, "scheduler: cannot queue job")
+                }
             }
         }
     }
 }
 
 /// Run one queued `engine.job.run`.
-async fn run_job(kernel: Kernel, defs: Arc<HashMap<(String, String), JobDef>>, job: Job) -> Result<()> {
-    let name = |k: &str| job.payload.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
+async fn run_job(
+    kernel: Kernel,
+    defs: Arc<HashMap<(String, String), JobDef>>,
+    job: Job,
+) -> Result<()> {
+    let name = |k: &str| {
+        job.payload
+            .get(k)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string()
+    };
     let (app, key) = (name("app"), name("job"));
     let Some(def) = defs.get(&(app.clone(), key.clone())) else {
         // the definition was removed or disabled since the run was queued: nothing to do
@@ -115,21 +153,37 @@ async fn run_job(kernel: Kernel, defs: Arc<HashMap<(String, String), JobDef>>, j
         return Ok(());
     };
     let ctx = Ctx::new(&kernel, system_principal(job.tenant_id), Door::Internal);
-    kernel.execute(ctx, &def.capability, def.input.clone()).await.map(|_| ())
+    kernel
+        .execute(ctx, &def.capability, def.input.clone())
+        .await
+        .map(|_| ())
 }
 
 /// Send one queued notification.
 async fn deliver_job(notifiers: Arc<HashMap<String, Arc<dyn Notifier>>>, job: Job) -> Result<()> {
     let p = &job.payload;
-    let s = |k: &str| p.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
-    let uuid = |k: &str| p.get(k).and_then(Value::as_str).and_then(|v| Uuid::parse_str(v).ok());
+    let s = |k: &str| {
+        p.get(k)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string()
+    };
+    let uuid = |k: &str| {
+        p.get(k)
+            .and_then(Value::as_str)
+            .and_then(|v| Uuid::parse_str(v).ok())
+    };
     let channel = s("channel");
     let Some(notifier) = notifiers.get(&channel) else {
-        return Err(Error::internal().detail(format!("no notifier is registered for channel `{channel}`")));
+        return Err(
+            Error::internal().detail(format!("no notifier is registered for channel `{channel}`"))
+        );
     };
     let n = Notification {
         id: Uuid::now_v7(),
-        tenant_id: uuid("tenant_id").or(job.tenant_id).ok_or_else(|| Error::internal().detail("a queued notification has no tenant"))?,
+        tenant_id: uuid("tenant_id")
+            .or(job.tenant_id)
+            .ok_or_else(|| Error::internal().detail("a queued notification has no tenant"))?,
         user_id: uuid("user_id"),
         channel,
         title: s("title"),
@@ -143,15 +197,36 @@ async fn deliver_job(notifiers: Arc<HashMap<String, Arc<dyn Notifier>>>, job: Jo
 
 /// Start the job worker (with the engine's handlers added) and the cron scheduler. Returns the
 /// task handles; they run until the process exits.
-pub fn spawn_background(kernel: &Kernel, pool: &PgPool, apps: Vec<AppDef>, notifiers: Vec<Arc<dyn Notifier>>, worker: Worker) -> Vec<JoinHandle<()>> {
+pub fn spawn_background(
+    kernel: &Kernel,
+    pool: &PgPool,
+    apps: Vec<AppDef>,
+    notifiers: Vec<Arc<dyn Notifier>>,
+    worker: Worker,
+) -> Vec<JoinHandle<()>> {
     let list = entries(&apps);
-    let defs: Arc<HashMap<(String, String), JobDef>> = Arc::new(list.iter().map(|e| ((e.app.clone(), e.key.clone()), e.def.clone())).collect());
-    let by_channel: Arc<HashMap<String, Arc<dyn Notifier>>> = Arc::new(notifiers.into_iter().map(|n| (n.channel().to_string(), n)).collect());
+    let defs: Arc<HashMap<(String, String), JobDef>> = Arc::new(
+        list.iter()
+            .map(|e| ((e.app.clone(), e.key.clone()), e.def.clone()))
+            .collect(),
+    );
+    let by_channel: Arc<HashMap<String, Arc<dyn Notifier>>> = Arc::new(
+        notifiers
+            .into_iter()
+            .map(|n| (n.channel().to_string(), n))
+            .collect(),
+    );
 
     let k = kernel.clone();
     let worker = worker
-        .handle(RUN_KIND, job_handler(move |_pool, job| run_job(k.clone(), defs.clone(), job)))
-        .handle(DELIVER_KIND, job_handler(move |_pool, job| deliver_job(by_channel.clone(), job)));
+        .handle(
+            RUN_KIND,
+            job_handler(move |_pool, job| run_job(k.clone(), defs.clone(), job)),
+        )
+        .handle(
+            DELIVER_KIND,
+            job_handler(move |_pool, job| deliver_job(by_channel.clone(), job)),
+        );
     let mut handles = vec![worker.spawn()];
 
     if !list.is_empty() {

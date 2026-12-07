@@ -42,7 +42,13 @@ where
 }
 
 /// Enqueue on the pool (own transaction).
-pub async fn enqueue(pool: &PgPool, tenant_id: Option<Uuid>, kind: &str, payload: Value, run_at: Option<OffsetDateTime>) -> Result<Uuid> {
+pub async fn enqueue(
+    pool: &PgPool,
+    tenant_id: Option<Uuid>,
+    kind: &str,
+    payload: Value,
+    run_at: Option<OffsetDateTime>,
+) -> Result<Uuid> {
     let mut tx = sotun_db::begin_scoped(pool, None, tenant_id).await?;
     let id = enqueue_tx(&mut tx, kind, payload, run_at).await?;
     tx.commit().await?;
@@ -50,7 +56,12 @@ pub async fn enqueue(pool: &PgPool, tenant_id: Option<Uuid>, kind: &str, payload
 }
 
 /// Enqueue inside an existing scoped transaction (tenant taken from the transaction scope).
-pub async fn enqueue_tx(tx: &mut sotun_db::Tx, kind: &str, payload: Value, run_at: Option<OffsetDateTime>) -> Result<Uuid> {
+pub async fn enqueue_tx(
+    tx: &mut sotun_db::Tx,
+    kind: &str,
+    payload: Value,
+    run_at: Option<OffsetDateTime>,
+) -> Result<Uuid> {
     let id = Uuid::now_v7();
     sqlx::query("insert into sotun.jobs (id, tenant_id, kind, payload, run_at) values ($1, $2, $3, $4, coalesce($5, now()))")
         .bind(id)
@@ -71,7 +82,11 @@ pub struct Worker {
 
 impl Worker {
     pub fn new(pool: PgPool) -> Self {
-        Self { pool, handlers: HashMap::new(), poll: Duration::from_secs(2) }
+        Self {
+            pool,
+            handlers: HashMap::new(),
+            poll: Duration::from_secs(2),
+        }
     }
     pub fn handle(mut self, kind: &str, h: JobHandler) -> Self {
         self.handlers.insert(kind.to_string(), h);
@@ -98,7 +113,11 @@ impl Worker {
         .fetch_optional(&self.pool)
         .await?;
         let Some(job) = job else { return Ok(false) };
-        let h = self.handlers.get(&job.kind).cloned().ok_or_else(Error::internal)?;
+        let h = self
+            .handlers
+            .get(&job.kind)
+            .cloned()
+            .ok_or_else(Error::internal)?;
         let (id, attempts, max) = (job.id, job.attempts, job.max_attempts);
         let outcome = h(self.pool.clone(), job).await;
         match outcome {

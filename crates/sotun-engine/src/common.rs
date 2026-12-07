@@ -24,10 +24,15 @@ pub fn substitute(f: &Filter, p: &Principal) -> Filter {
 
 /// Emit `<kind>` for the caller's tenant.
 pub fn emit_kind(ctx: &Ctx, kind: String, payload: Value) {
-    ctx.kernel().emit(ctx, Event::new(kind, ctx.principal.tenant_id, payload));
+    ctx.kernel()
+        .emit(ctx, Event::new(kind, ctx.principal.tenant_id, payload));
 }
 
 /// An operator principal for background work in one tenant (event handlers, jobs).
 pub fn system_principal(tenant_id: Option<Uuid>) -> Principal {
-    Principal { tenant_id, operator: true, ..Principal::default() }
+    Principal {
+        tenant_id,
+        operator: true,
+        ..Principal::default()
+    }
 }

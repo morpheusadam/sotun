@@ -3,7 +3,8 @@
 use serde_json::{Map, Value, json};
 use sotun_model::{FieldDef, FieldType, ModelDef, TransitionDef};
 
-const UUID_PATTERN: &str = "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$";
+const UUID_PATTERN: &str =
+    "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$";
 
 /// Schema of one writable field value.
 pub fn field_schema(f: &FieldDef) -> Value {
@@ -12,7 +13,11 @@ pub fn field_schema(f: &FieldDef) -> Value {
         s.insert(k.into(), v);
     };
     match f.ty {
-        FieldType::String | FieldType::Text | FieldType::Email | FieldType::Phone | FieldType::Url => {
+        FieldType::String
+        | FieldType::Text
+        | FieldType::Email
+        | FieldType::Phone
+        | FieldType::Url => {
             set("type", json!("string"));
             if let Some(m) = f.max {
                 set("maxLength", json!(m));
@@ -40,7 +45,10 @@ pub fn field_schema(f: &FieldDef) -> Value {
         FieldType::Decimal | FieldType::Money => {
             set("type", json!("string"));
             set("pattern", json!("^-?[0-9]+(\\.[0-9]+)?$"));
-            set("description", json!("decimal number as a string, never a float"));
+            set(
+                "description",
+                json!("decimal number as a string, never a float"),
+            );
         }
         FieldType::Bool => set("type", json!("boolean")),
         FieldType::Date => {
@@ -61,9 +69,15 @@ pub fn field_schema(f: &FieldDef) -> Value {
         }
         FieldType::Many2many => {
             set("type", json!("array"));
-            set("items", json!({ "type": "string", "pattern": UUID_PATTERN }));
+            set(
+                "items",
+                json!({ "type": "string", "pattern": UUID_PATTERN }),
+            );
             set("maxItems", json!(1000));
-            set("description", json!("ids of the linked records; replaces the whole set"));
+            set(
+                "description",
+                json!("ids of the linked records; replaces the whole set"),
+            );
         }
         FieldType::One2many => {}
         FieldType::Json => {}
@@ -75,7 +89,10 @@ pub fn field_schema(f: &FieldDef) -> Value {
         }
     }
     if !f.required
-        && !matches!(f.ty, FieldType::Many2many | FieldType::Bool | FieldType::Json)
+        && !matches!(
+            f.ty,
+            FieldType::Many2many | FieldType::Bool | FieldType::Json
+        )
         && let Some(Value::String(t)) = s.get("type").cloned()
     {
         s.insert("type".into(), json!([t, "null"]));
@@ -129,7 +146,13 @@ pub fn create_input(model: &ModelDef) -> Value {
     let required: Vec<&String> = model
         .fields
         .iter()
-        .filter(|(_, f)| f.required && f.default.is_none() && f.compute.is_none() && !f.readonly && f.ty != FieldType::One2many)
+        .filter(|(_, f)| {
+            f.required
+                && f.default.is_none()
+                && f.compute.is_none()
+                && !f.readonly
+                && f.ty != FieldType::One2many
+        })
         .map(|(k, _)| k)
         .collect();
     json!({
@@ -172,15 +195,32 @@ pub fn record_schema(model: &ModelDef) -> Value {
     let mut props = Map::new();
     props.insert("id".into(), uuid_schema());
     props.insert("tenant_id".into(), uuid_schema());
-    props.insert("created_at".into(), json!({ "type": "string", "format": "date-time" }));
-    props.insert("created_by".into(), json!({ "type": ["string", "null"], "pattern": UUID_PATTERN }));
-    props.insert("updated_at".into(), json!({ "type": "string", "format": "date-time" }));
-    props.insert("updated_by".into(), json!({ "type": ["string", "null"], "pattern": UUID_PATTERN }));
-    props.insert("archived_at".into(), json!({ "type": ["string", "null"], "format": "date-time" }));
+    props.insert(
+        "created_at".into(),
+        json!({ "type": "string", "format": "date-time" }),
+    );
+    props.insert(
+        "created_by".into(),
+        json!({ "type": ["string", "null"], "pattern": UUID_PATTERN }),
+    );
+    props.insert(
+        "updated_at".into(),
+        json!({ "type": "string", "format": "date-time" }),
+    );
+    props.insert(
+        "updated_by".into(),
+        json!({ "type": ["string", "null"], "pattern": UUID_PATTERN }),
+    );
+    props.insert(
+        "archived_at".into(),
+        json!({ "type": ["string", "null"], "format": "date-time" }),
+    );
     props.insert("version".into(), json!({ "type": "integer", "minimum": 1 }));
     for (k, f) in &model.fields {
         let s = match f.ty {
-            FieldType::One2many => json!({ "type": "array", "items": uuid_schema(), "description": "ids of the child records" }),
+            FieldType::One2many => {
+                json!({ "type": "array", "items": uuid_schema(), "description": "ids of the child records" })
+            }
             _ => field_schema(f),
         };
         props.insert(k.clone(), s);
@@ -207,7 +247,10 @@ pub fn transition_input(model: &ModelDef, t: &TransitionDef) -> Value {
     props.insert("version".into(), json!({ "type": "integer", "minimum": 1, "description": "the `version` you read; optional, default: the current one" }));
     if !t.accept.is_empty() {
         let all = writable(model);
-        let accepted: Map<String, Value> = all.into_iter().filter(|(k, _)| t.accept.contains(k)).collect();
+        let accepted: Map<String, Value> = all
+            .into_iter()
+            .filter(|(k, _)| t.accept.contains(k))
+            .collect();
         props.insert("fields".into(), json!({ "type": "object", "additionalProperties": false, "properties": accepted, "description": "values to set together with the transition" }));
     }
     json!({ "type": "object", "required": ["id"], "additionalProperties": false, "properties": props })
@@ -269,7 +312,12 @@ pub fn export_output() -> Value {
 }
 
 pub fn import_input(model: &ModelDef) -> Value {
-    let keys: Vec<&String> = model.fields.iter().filter(|(_, f)| f.unique && f.compute.is_none()).map(|(k, _)| k).collect();
+    let keys: Vec<&String> = model
+        .fields
+        .iter()
+        .filter(|(_, f)| f.unique && f.compute.is_none())
+        .map(|(k, _)| k)
+        .collect();
     json!({
         "type": "object",
         "required": ["format", "data"],

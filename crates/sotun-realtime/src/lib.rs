@@ -41,7 +41,15 @@ async fn events(
     Query(q): Query<EventsQ>,
 ) -> Sse<impl Stream<Item = Result<SseEvent, Infallible>>> {
     let tenant = ctx.tenant.id;
-    let prefixes: Vec<String> = q.kinds.map(|k| k.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()).unwrap_or_default();
+    let prefixes: Vec<String> = q
+        .kinds
+        .map(|k| {
+            k.split(',')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
     let stream = BroadcastStream::new(kernel.subscribe()).filter_map(move |r| {
         let prefixes = prefixes.clone();
         async move {
@@ -53,7 +61,10 @@ async fn events(
                 return None;
             }
             let data = serde_json::to_string(&ev).ok()?;
-            Some(Ok(SseEvent::default().event(ev.kind.clone()).id(ev.id.to_string()).data(data)))
+            Some(Ok(SseEvent::default()
+                .event(ev.kind.clone())
+                .id(ev.id.to_string())
+                .data(data)))
         }
     });
     Sse::new(stream).keep_alive(KeepAlive::new().interval(Duration::from_secs(15)))

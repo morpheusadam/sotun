@@ -40,7 +40,14 @@ impl Format {
         match s {
             "csv" => Ok(Format::Csv),
             "json" => Ok(Format::Json),
-            other => Err(Error::validation(vec![FieldError::new("/format", "validation.enum", format!("unknown format `{other}`")).hint("use `csv` or `json`")])),
+            other => Err(Error::validation(vec![
+                FieldError::new(
+                    "/format",
+                    "validation.enum",
+                    format!("unknown format `{other}`"),
+                )
+                .hint("use `csv` or `json`"),
+            ])),
         }
     }
 
@@ -113,10 +120,14 @@ fn cell(v: &Value) -> String {
                 s.clone()
             }
         }
-        Value::Array(a) => a.iter().map(|x| match x {
-            Value::String(s) => s.clone(),
-            other => other.to_string(),
-        }).collect::<Vec<_>>().join(";"),
+        Value::Array(a) => a
+            .iter()
+            .map(|x| match x {
+                Value::String(s) => s.clone(),
+                other => other.to_string(),
+            })
+            .collect::<Vec<_>>()
+            .join(";"),
         Value::Object(_) => v.to_string(),
     }
 }
@@ -124,10 +135,14 @@ fn cell(v: &Value) -> String {
 /// Render rows as CSV with a header row.
 pub fn write_csv(columns: &[String], rows: &[Record]) -> Result<String> {
     let mut w = csv::Writer::from_writer(vec![]);
-    let internal = |e: &dyn std::fmt::Display| Error::internal().detail(format!("csv write failed: {e}"));
+    let internal =
+        |e: &dyn std::fmt::Display| Error::internal().detail(format!("csv write failed: {e}"));
     w.write_record(columns).map_err(|e| internal(&e))?;
     for r in rows {
-        let line: Vec<String> = columns.iter().map(|c| r.get(c).map(cell).unwrap_or_default()).collect();
+        let line: Vec<String> = columns
+            .iter()
+            .map(|c| r.get(c).map(cell).unwrap_or_default())
+            .collect();
         w.write_record(&line).map_err(|e| internal(&e))?;
     }
     let bytes = w.into_inner().map_err(|e| internal(&e.to_string()))?;
@@ -150,17 +165,31 @@ fn classify(model: &ModelDef, names: &[String]) -> Result<Vec<Kind>> {
     let mut errs: Vec<FieldError> = vec![];
     let mut seen: HashSet<&str> = HashSet::new();
     let mut kinds = vec![];
-    let known: Vec<&str> = model.fields.iter().filter(|(_, f)| is_writable(f)).map(|(k, _)| k.as_str()).chain(std::iter::once("id")).collect();
+    let known: Vec<&str> = model
+        .fields
+        .iter()
+        .filter(|(_, f)| is_writable(f))
+        .map(|(k, _)| k.as_str())
+        .chain(std::iter::once("id"))
+        .collect();
     for n in names {
         if !seen.insert(n.as_str()) {
-            errs.push(FieldError::new(format!("/columns/{n}"), "import.duplicate_column", format!("column `{n}` appears twice")));
+            errs.push(FieldError::new(
+                format!("/columns/{n}"),
+                "import.duplicate_column",
+                format!("column `{n}` appears twice"),
+            ));
             kinds.push(Kind::Ignore);
             continue;
         }
         if n == "id" {
             kinds.push(Kind::Keep);
         } else if let Some(f) = model.fields.get(n) {
-            kinds.push(if is_writable(f) { Kind::Keep } else { Kind::Ignore });
+            kinds.push(if is_writable(f) {
+                Kind::Keep
+            } else {
+                Kind::Ignore
+            });
         } else if system_column_type(n).is_some() {
             kinds.push(Kind::Ignore);
         } else {
@@ -168,11 +197,22 @@ fn classify(model: &ModelDef, names: &[String]) -> Result<Vec<Kind>> {
                 Some(d) => format!("did you mean `{d}`?"),
                 None => format!("columns of this model: {}", known.join(", ")),
             };
-            errs.push(FieldError::new(format!("/columns/{n}"), "import.unknown_column", format!("the model has no writable field `{n}`")).hint(hint));
+            errs.push(
+                FieldError::new(
+                    format!("/columns/{n}"),
+                    "import.unknown_column",
+                    format!("the model has no writable field `{n}`"),
+                )
+                .hint(hint),
+            );
             kinds.push(Kind::Ignore);
         }
     }
-    if errs.is_empty() { Ok(kinds) } else { Err(Error::validation(errs)) }
+    if errs.is_empty() {
+        Ok(kinds)
+    } else {
+        Err(Error::validation(errs))
+    }
 }
 
 fn bad(col: &str, msg: impl Into<String>) -> FieldError {
@@ -185,27 +225,50 @@ fn is_decimal(s: &str) -> bool {
         Some((i, f)) => (i, Some(f)),
         None => (t, None),
     };
-    !int.is_empty() && int.bytes().all(|b| b.is_ascii_digit()) && frac.is_none_or(|f| !f.is_empty() && f.bytes().all(|b| b.is_ascii_digit()))
+    !int.is_empty()
+        && int.bytes().all(|b| b.is_ascii_digit())
+        && frac.is_none_or(|f| !f.is_empty() && f.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// One CSV cell (already known to be non-empty) to a JSON value for field `f`.
-fn coerce_cell(col: &str, f: Option<&FieldDef>, raw: &str) -> std::result::Result<Value, FieldError> {
+fn coerce_cell(
+    col: &str,
+    f: Option<&FieldDef>,
+    raw: &str,
+) -> std::result::Result<Value, FieldError> {
     let Some(f) = f else {
         // the `id` column
-        return Uuid::parse_str(raw.trim()).map(|u| Value::String(u.to_string())).map_err(|_| bad(col, "expected a UUID"));
+        return Uuid::parse_str(raw.trim())
+            .map(|u| Value::String(u.to_string()))
+            .map_err(|_| bad(col, "expected a UUID"));
     };
     let t = raw.trim();
     match f.ty {
-        FieldType::String | FieldType::Text | FieldType::Email | FieldType::Phone | FieldType::Url | FieldType::Enum => {
+        FieldType::String
+        | FieldType::Text
+        | FieldType::Email
+        | FieldType::Phone
+        | FieldType::Url
+        | FieldType::Enum => {
             let s = match raw.strip_prefix('\'') {
                 Some(rest) if rest.starts_with(['=', '@', '+', '-', '\t', '\r']) => rest,
                 _ => raw,
             };
             Ok(Value::String(s.to_string()))
         }
-        FieldType::Int => t.parse::<i64>().map(|n| Value::Number(n.into())).map_err(|_| bad(col, format!("`{t}` is not a whole number"))),
+        FieldType::Int => t
+            .parse::<i64>()
+            .map(|n| Value::Number(n.into()))
+            .map_err(|_| bad(col, format!("`{t}` is not a whole number"))),
         FieldType::Decimal | FieldType::Money => {
-            if is_decimal(t) { Ok(Value::String(t.to_string())) } else { Err(bad(col, format!("`{t}` is not a decimal number (use a dot, no thousands separators)"))) }
+            if is_decimal(t) {
+                Ok(Value::String(t.to_string()))
+            } else {
+                Err(bad(
+                    col,
+                    format!("`{t}` is not a decimal number (use a dot, no thousands separators)"),
+                ))
+            }
         }
         FieldType::Bool => match t.to_ascii_lowercase().as_str() {
             "true" | "yes" | "1" => Ok(Value::Bool(true)),
@@ -213,45 +276,95 @@ fn coerce_cell(col: &str, f: Option<&FieldDef>, raw: &str) -> std::result::Resul
             _ => Err(bad(col, format!("`{t}` is not true/false"))),
         },
         FieldType::Date | FieldType::Datetime => Ok(Value::String(t.to_string())),
-        FieldType::Ref | FieldType::File => Uuid::parse_str(t).map(|u| Value::String(u.to_string())).map_err(|_| bad(col, "expected a UUID")),
+        FieldType::Ref | FieldType::File => Uuid::parse_str(t)
+            .map(|u| Value::String(u.to_string()))
+            .map_err(|_| bad(col, "expected a UUID")),
         FieldType::Many2many => {
             let mut out = vec![];
             for part in t.split(';').map(str::trim).filter(|p| !p.is_empty()) {
                 match Uuid::parse_str(part) {
                     Ok(u) => out.push(Value::String(u.to_string())),
-                    Err(_) => return Err(bad(col, format!("`{part}` is not a UUID (separate ids with `;`)"))),
+                    Err(_) => {
+                        return Err(bad(
+                            col,
+                            format!("`{part}` is not a UUID (separate ids with `;`)"),
+                        ));
+                    }
                 }
             }
             Ok(Value::Array(out))
         }
-        FieldType::Json => serde_json::from_str(t).map_err(|e| bad(col, format!("not valid JSON: {e}"))),
+        FieldType::Json => {
+            serde_json::from_str(t).map_err(|e| bad(col, format!("not valid JSON: {e}")))
+        }
         FieldType::One2many => Err(bad(col, "one-to-many fields cannot be imported")),
     }
 }
 
 fn parse_csv(model: &ModelDef, data: &str) -> Result<Parsed> {
     let data = data.strip_prefix('\u{feff}').unwrap_or(data);
-    let mut rdr = csv::ReaderBuilder::new().has_headers(true).flexible(true).trim(csv::Trim::Headers).from_reader(data.as_bytes());
-    let headers: Vec<String> = rdr.headers().map_err(|e| file_error("/data", "import.bad_csv", format!("cannot read the header row: {e}")))?.iter().map(String::from).collect();
+    let mut rdr = csv::ReaderBuilder::new()
+        .has_headers(true)
+        .flexible(true)
+        .trim(csv::Trim::Headers)
+        .from_reader(data.as_bytes());
+    let headers: Vec<String> = rdr
+        .headers()
+        .map_err(|e| {
+            file_error(
+                "/data",
+                "import.bad_csv",
+                format!("cannot read the header row: {e}"),
+            )
+        })?
+        .iter()
+        .map(String::from)
+        .collect();
     if headers.is_empty() || headers.iter().all(|h| h.is_empty()) {
-        return Err(file_error("/data", "import.empty", "the file has no header row"));
+        return Err(file_error(
+            "/data",
+            "import.empty",
+            "the file has no header row",
+        ));
     }
     let kinds = classify(model, &headers)?;
     let mut rows = vec![];
     for (i, rec) in rdr.records().enumerate() {
         let row = i + 2;
         if rows.len() >= MAX_IMPORT_ROWS {
-            return Err(file_error("/data", "import.too_many_rows", format!("at most {MAX_IMPORT_ROWS} rows per import; split the file")));
+            return Err(file_error(
+                "/data",
+                "import.too_many_rows",
+                format!("at most {MAX_IMPORT_ROWS} rows per import; split the file"),
+            ));
         }
         let rec = match rec {
             Ok(r) => r,
             Err(e) => {
-                rows.push(ImportRow { row, fields: Err(vec![FieldError::new("", "import.bad_row", format!("cannot read the row: {e}"))]) });
+                rows.push(ImportRow {
+                    row,
+                    fields: Err(vec![FieldError::new(
+                        "",
+                        "import.bad_row",
+                        format!("cannot read the row: {e}"),
+                    )]),
+                });
                 continue;
             }
         };
         if rec.len() > headers.len() {
-            rows.push(ImportRow { row, fields: Err(vec![FieldError::new("", "import.bad_row", format!("the row has {} cells but the header has {}", rec.len(), headers.len()))]) });
+            rows.push(ImportRow {
+                row,
+                fields: Err(vec![FieldError::new(
+                    "",
+                    "import.bad_row",
+                    format!(
+                        "the row has {} cells but the header has {}",
+                        rec.len(),
+                        headers.len()
+                    ),
+                )]),
+            });
             continue;
         }
         let (mut out, mut errs) = (Record::new(), vec![]);
@@ -271,25 +384,59 @@ fn parse_csv(model: &ModelDef, data: &str) -> Result<Parsed> {
                 Err(e) => errs.push(e),
             }
         }
-        rows.push(ImportRow { row, fields: if errs.is_empty() { Ok(out) } else { Err(errs) } });
+        rows.push(ImportRow {
+            row,
+            fields: if errs.is_empty() { Ok(out) } else { Err(errs) },
+        });
     }
-    let columns = headers.iter().zip(&kinds).filter(|(_, k)| matches!(k, Kind::Keep)).map(|(h, _)| h.clone()).collect();
-    let ignored_columns = headers.iter().zip(&kinds).filter(|(_, k)| matches!(k, Kind::Ignore)).map(|(h, _)| h.clone()).collect();
-    Ok(Parsed { columns, ignored_columns, rows })
+    let columns = headers
+        .iter()
+        .zip(&kinds)
+        .filter(|(_, k)| matches!(k, Kind::Keep))
+        .map(|(h, _)| h.clone())
+        .collect();
+    let ignored_columns = headers
+        .iter()
+        .zip(&kinds)
+        .filter(|(_, k)| matches!(k, Kind::Ignore))
+        .map(|(h, _)| h.clone())
+        .collect();
+    Ok(Parsed {
+        columns,
+        ignored_columns,
+        rows,
+    })
 }
 
 fn parse_json(model: &ModelDef, data: &str) -> Result<Parsed> {
-    let v: Value = serde_json::from_str(data).map_err(|e| file_error("/data", "import.bad_json", format!("not valid JSON: {e}")))?;
+    let v: Value = serde_json::from_str(data)
+        .map_err(|e| file_error("/data", "import.bad_json", format!("not valid JSON: {e}")))?;
     let items = match v {
         Value::Array(a) => a,
         Value::Object(mut o) => match o.remove("items") {
             Some(Value::Array(a)) => a,
-            _ => return Err(file_error("/data", "import.bad_json", "expected an array of objects or { \"items\": [...] }")),
+            _ => {
+                return Err(file_error(
+                    "/data",
+                    "import.bad_json",
+                    "expected an array of objects or { \"items\": [...] }",
+                ));
+            }
         },
-        _ => return Err(file_error("/data", "import.bad_json", "expected an array of objects or { \"items\": [...] }")),
+        _ => {
+            return Err(file_error(
+                "/data",
+                "import.bad_json",
+                "expected an array of objects or { \"items\": [...] }",
+            ));
+        }
     };
     if items.len() > MAX_IMPORT_ROWS {
-        return Err(file_error("/data", "import.too_many_rows", format!("at most {MAX_IMPORT_ROWS} rows per import; split the file")));
+        return Err(file_error(
+            "/data",
+            "import.too_many_rows",
+            format!("at most {MAX_IMPORT_ROWS} rows per import; split the file"),
+        ));
     }
     let mut names: Vec<String> = vec![];
     for it in &items {
@@ -302,7 +449,12 @@ fn parse_json(model: &ModelDef, data: &str) -> Result<Parsed> {
         }
     }
     let kinds = classify(model, &names)?;
-    let keep: HashSet<&str> = names.iter().zip(&kinds).filter(|(_, k)| matches!(k, Kind::Keep)).map(|(n, _)| n.as_str()).collect();
+    let keep: HashSet<&str> = names
+        .iter()
+        .zip(&kinds)
+        .filter(|(_, k)| matches!(k, Kind::Keep))
+        .map(|(n, _)| n.as_str())
+        .collect();
     let rows = items
         .iter()
         .enumerate()
@@ -310,7 +462,11 @@ fn parse_json(model: &ModelDef, data: &str) -> Result<Parsed> {
             row: i + 1,
             fields: match it {
                 Value::Object(o) => {
-                    let mut out: Record = o.iter().filter(|(k, _)| keep.contains(k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect();
+                    let mut out: Record = o
+                        .iter()
+                        .filter(|(k, _)| keep.contains(k.as_str()))
+                        .map(|(k, v)| (k.clone(), v.clone()))
+                        .collect();
                     // a numeric id or empty id is a mistake worth saying early
                     match out.get("id") {
                         None | Some(Value::Null) => {
@@ -321,19 +477,44 @@ fn parse_json(model: &ModelDef, data: &str) -> Result<Parsed> {
                         Some(_) => Err(vec![bad("id", "expected a UUID")]),
                     }
                 }
-                _ => Err(vec![FieldError::new("", "import.bad_row", "each item must be a JSON object")]),
+                _ => Err(vec![FieldError::new(
+                    "",
+                    "import.bad_row",
+                    "each item must be a JSON object",
+                )]),
             },
         })
         .collect();
-    let columns = names.iter().zip(&kinds).filter(|(_, k)| matches!(k, Kind::Keep)).map(|(n, _)| n.clone()).collect();
-    let ignored_columns = names.iter().zip(&kinds).filter(|(_, k)| matches!(k, Kind::Ignore)).map(|(n, _)| n.clone()).collect();
-    Ok(Parsed { columns, ignored_columns, rows })
+    let columns = names
+        .iter()
+        .zip(&kinds)
+        .filter(|(_, k)| matches!(k, Kind::Keep))
+        .map(|(n, _)| n.clone())
+        .collect();
+    let ignored_columns = names
+        .iter()
+        .zip(&kinds)
+        .filter(|(_, k)| matches!(k, Kind::Ignore))
+        .map(|(n, _)| n.clone())
+        .collect();
+    Ok(Parsed {
+        columns,
+        ignored_columns,
+        rows,
+    })
 }
 
 /// Read an import file for `model`.
 pub fn parse(model: &ModelDef, format: Format, data: &str) -> Result<Parsed> {
     if data.len() > MAX_IMPORT_BYTES {
-        return Err(file_error("/data", "import.too_large", format!("the import data is larger than {} MiB", MAX_IMPORT_BYTES / 1024 / 1024)));
+        return Err(file_error(
+            "/data",
+            "import.too_large",
+            format!(
+                "the import data is larger than {} MiB",
+                MAX_IMPORT_BYTES / 1024 / 1024
+            ),
+        ));
     }
     match format {
         Format::Csv => parse_csv(model, data),

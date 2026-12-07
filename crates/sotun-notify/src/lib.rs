@@ -57,7 +57,13 @@ impl Notifier for LogNotifier {
 }
 
 /// Insert an inbox notification in the tenant of the transaction scope.
-pub async fn notify(tx: &mut sotun_db::Tx, user_id: Option<Uuid>, title: &str, body: &str, data: Value) -> Result<Uuid> {
+pub async fn notify(
+    tx: &mut sotun_db::Tx,
+    user_id: Option<Uuid>,
+    title: &str,
+    body: &str,
+    data: Value,
+) -> Result<Uuid> {
     let id = Uuid::now_v7();
     sqlx::query("insert into sotun.notifications (id, tenant_id, user_id, title, body, data) values ($1, sotun.tid(), $2, $3, $4, $5)")
         .bind(id)
@@ -86,7 +92,11 @@ struct ListQ {
     unread: bool,
 }
 
-async fn list(State(pool): State<PgPool>, ctx: TenantCtx, q: axum::extract::Query<ListQ>) -> ApiResult<Json<Value>> {
+async fn list(
+    State(pool): State<PgPool>,
+    ctx: TenantCtx,
+    q: axum::extract::Query<ListQ>,
+) -> ApiResult<Json<Value>> {
     let mut tx = sotun_db::begin(&pool, &ctx.principal).await?;
     let items: Vec<Notification> = sqlx::query_as(
         "select id, tenant_id, user_id, channel, title, body, data, read_at, created_at from sotun.notifications
@@ -99,9 +109,16 @@ async fn list(State(pool): State<PgPool>, ctx: TenantCtx, q: axum::extract::Quer
     Ok(Json(json!({ "items": items })))
 }
 
-async fn mark_read(State(pool): State<PgPool>, ctx: TenantCtx, Path((_, id)): Path<(String, Uuid)>) -> ApiResult<Json<Value>> {
+async fn mark_read(
+    State(pool): State<PgPool>,
+    ctx: TenantCtx,
+    Path((_, id)): Path<(String, Uuid)>,
+) -> ApiResult<Json<Value>> {
     let mut tx = sotun_db::begin(&pool, &ctx.principal).await?;
-    sqlx::query("update sotun.notifications set read_at = coalesce(read_at, now()) where id = $1").bind(id).execute(tx.conn()).await?;
+    sqlx::query("update sotun.notifications set read_at = coalesce(read_at, now()) where id = $1")
+        .bind(id)
+        .execute(tx.conn())
+        .await?;
     tx.commit().await?;
     Ok(Json(json!({ "ok": true })))
 }

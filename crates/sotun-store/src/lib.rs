@@ -59,7 +59,14 @@ pub struct Access {
 impl Access {
     /// Unrestricted access through `door`.
     pub fn new(door: Door) -> Self {
-        Self { scope: None, read: None, write: None, door, request_id: None, engine_fields: vec![] }
+        Self {
+            scope: None,
+            read: None,
+            write: None,
+            door,
+            request_id: None,
+            engine_fields: vec![],
+        }
     }
 }
 
@@ -89,24 +96,69 @@ pub struct Page {
 
 /// Records of tenant model tables. Every call is one transaction scoped to the principal's tenant.
 pub trait RecordStore: Send + Sync {
-    fn list<'a>(&'a self, p: &'a Principal, m: &'a ModelRef, q: &'a Query, a: &'a Access) -> BoxFuture<'a, Result<Page>>;
+    fn list<'a>(
+        &'a self,
+        p: &'a Principal,
+        m: &'a ModelRef,
+        q: &'a Query,
+        a: &'a Access,
+    ) -> BoxFuture<'a, Result<Page>>;
 
-    fn get<'a>(&'a self, p: &'a Principal, m: &'a ModelRef, id: Uuid, a: &'a Access) -> BoxFuture<'a, Result<Record>>;
+    fn get<'a>(
+        &'a self,
+        p: &'a Principal,
+        m: &'a ModelRef,
+        id: Uuid,
+        a: &'a Access,
+    ) -> BoxFuture<'a, Result<Record>>;
 
-    fn create<'a>(&'a self, p: &'a Principal, m: &'a ModelRef, input: &'a Record, a: &'a Access) -> BoxFuture<'a, Result<Record>>;
+    fn create<'a>(
+        &'a self,
+        p: &'a Principal,
+        m: &'a ModelRef,
+        input: &'a Record,
+        a: &'a Access,
+    ) -> BoxFuture<'a, Result<Record>>;
 
     /// Patch the fields in `patch`. `version` is the version the caller read; a different current
     /// version fails with 412 `record.version_conflict`.
-    fn update<'a>(&'a self, p: &'a Principal, m: &'a ModelRef, id: Uuid, version: i64, patch: &'a Record, a: &'a Access) -> BoxFuture<'a, Result<Record>>;
+    fn update<'a>(
+        &'a self,
+        p: &'a Principal,
+        m: &'a ModelRef,
+        id: Uuid,
+        version: i64,
+        patch: &'a Record,
+        a: &'a Access,
+    ) -> BoxFuture<'a, Result<Record>>;
 
     /// Archive (models with `archive: true`) or remove the record; returns the image before.
-    fn delete<'a>(&'a self, p: &'a Principal, m: &'a ModelRef, id: Uuid, version: i64, a: &'a Access) -> BoxFuture<'a, Result<Record>>;
+    fn delete<'a>(
+        &'a self,
+        p: &'a Principal,
+        m: &'a ModelRef,
+        id: Uuid,
+        version: i64,
+        a: &'a Access,
+    ) -> BoxFuture<'a, Result<Record>>;
 
     /// Bring an archived record back.
-    fn restore<'a>(&'a self, p: &'a Principal, m: &'a ModelRef, id: Uuid, a: &'a Access) -> BoxFuture<'a, Result<Record>>;
+    fn restore<'a>(
+        &'a self,
+        p: &'a Principal,
+        m: &'a ModelRef,
+        id: Uuid,
+        a: &'a Access,
+    ) -> BoxFuture<'a, Result<Record>>;
 
     /// Group and aggregate (reports). Scope and the read allow-list apply like in `list`.
-    fn aggregate<'a>(&'a self, p: &'a Principal, m: &'a ModelRef, spec: &'a AggregateSpec, a: &'a Access) -> BoxFuture<'a, Result<AggregateResult>>;
+    fn aggregate<'a>(
+        &'a self,
+        p: &'a Principal,
+        m: &'a ModelRef,
+        spec: &'a AggregateSpec,
+        a: &'a Access,
+    ) -> BoxFuture<'a, Result<AggregateResult>>;
 
     /// Tenants that have records (used by the job scheduler). Stores without a tenant list return none.
     fn tenants(&self) -> BoxFuture<'_, Result<Vec<Uuid>>> {

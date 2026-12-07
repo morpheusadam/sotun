@@ -53,7 +53,10 @@ impl AggregateResult {
     /// The whole result as one JSON object `{rows, totals}` (`totals` omitted when absent).
     pub fn to_json(&self) -> Value {
         let mut o = serde_json::Map::new();
-        o.insert("rows".into(), Value::Array(self.rows.iter().cloned().map(Value::Object).collect()));
+        o.insert(
+            "rows".into(),
+            Value::Array(self.rows.iter().cloned().map(Value::Object).collect()),
+        );
         if let Some(t) = &self.totals {
             o.insert("totals".into(), Value::Object(t.clone()));
         }

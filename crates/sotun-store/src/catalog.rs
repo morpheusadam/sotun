@@ -14,7 +14,10 @@ pub struct ModelRef {
 
 impl ModelRef {
     pub fn new(app: impl Into<String>, model: impl Into<String>) -> Self {
-        Self { app: app.into(), model: model.into() }
+        Self {
+            app: app.into(),
+            model: model.into(),
+        }
     }
     /// `app.model`.
     pub fn label(&self) -> String {
@@ -40,8 +43,16 @@ pub struct Catalog {
 impl Catalog {
     pub fn new(apps: Vec<AppDef>) -> Self {
         let order = dependency_order(&apps);
-        let by_key = apps.iter().enumerate().map(|(i, a)| (a.app.clone(), i)).collect();
-        Self { apps, order, by_key }
+        let by_key = apps
+            .iter()
+            .enumerate()
+            .map(|(i, a)| (a.app.clone(), i))
+            .collect();
+        Self {
+            apps,
+            order,
+            by_key,
+        }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -59,8 +70,13 @@ impl Catalog {
 
     /// Resolve `<app>.<model>` or fail with a 404 `model.not_found`.
     pub fn model(&self, m: &ModelRef) -> Result<(&AppDef, &ModelDef)> {
-        let app = self.app(&m.app).ok_or_else(|| Error::not_found("model.not_found").detail(format!("no app `{}` is loaded", m.app)))?;
-        let model = app.model(&m.model).ok_or_else(|| Error::not_found("model.not_found").detail(format!("app `{}` has no model `{}`", m.app, m.model)))?;
+        let app = self.app(&m.app).ok_or_else(|| {
+            Error::not_found("model.not_found").detail(format!("no app `{}` is loaded", m.app))
+        })?;
+        let model = app.model(&m.model).ok_or_else(|| {
+            Error::not_found("model.not_found")
+                .detail(format!("app `{}` has no model `{}`", m.app, m.model))
+        })?;
         Ok((app, model))
     }
 
@@ -83,7 +99,10 @@ impl Catalog {
 }
 
 /// Type of a column the store can read, filter and sort on: a stored field or a system column.
-pub fn column_info<'a>(model: &'a ModelDef, name: &str) -> Option<(FieldType, Option<&'a FieldDef>)> {
+pub fn column_info<'a>(
+    model: &'a ModelDef,
+    name: &str,
+) -> Option<(FieldType, Option<&'a FieldDef>)> {
     if let Some(t) = sotun_model::system_column_type(name) {
         return Some((t, None));
     }

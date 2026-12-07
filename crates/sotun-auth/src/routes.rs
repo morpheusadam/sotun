@@ -1,8 +1,8 @@
+use axum::Router;
 use axum::extract::{FromRef, Path, State};
 use axum::http::{HeaderMap, HeaderValue, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
-use axum::Router;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sotun_core::secret::{clear_cookie, cookie_value, set_cookie};
@@ -44,34 +44,68 @@ struct LoginIn {
 }
 
 fn client_meta(h: &HeaderMap) -> (Option<String>, Option<String>) {
-    let ip = h.get("x-forwarded-for").and_then(|v| v.to_str().ok()).map(|s| s.split(',').next().unwrap_or("").trim().to_string());
-    let ua = h.get(header::USER_AGENT).and_then(|v| v.to_str().ok()).map(|s| s.chars().take(300).collect());
+    let ip = h
+        .get("x-forwarded-for")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.split(',').next().unwrap_or("").trim().to_string());
+    let ua = h
+        .get(header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.chars().take(300).collect());
     (ip, ua)
 }
 
 fn with_session(cfg: &Config, token: &str, body: Value) -> Response {
     let mut res = Json(body).into_response();
-    if let Ok(v) = HeaderValue::from_str(&set_cookie(SESSION_COOKIE, token, SESSION_DAYS * 86400, cfg.secure_cookies())) {
+    if let Ok(v) = HeaderValue::from_str(&set_cookie(
+        SESSION_COOKIE,
+        token,
+        SESSION_DAYS * 86400,
+        cfg.secure_cookies(),
+    )) {
         res.headers_mut().insert(header::SET_COOKIE, v);
     }
     res
 }
 
-async fn signup(State(pool): State<PgPool>, State(cfg): State<Config>, headers: HeaderMap, Json(i): Json<SignupIn>) -> ApiResult<Response> {
+async fn signup(
+    State(pool): State<PgPool>,
+    State(cfg): State<Config>,
+    headers: HeaderMap,
+    Json(i): Json<SignupIn>,
+) -> ApiResult<Response> {
     let user = service::signup(&pool, &i.email, &i.password, &i.display_name).await?;
     let (ip, ua) = client_meta(&headers);
     let token = service::open_session(&pool, user.id, ip, ua).await?;
-    Ok(with_session(&cfg, &token, json!({ "user": user, "token": token })))
+    Ok(with_session(
+        &cfg,
+        &token,
+        json!({ "user": user, "token": token }),
+    ))
 }
 
-async fn login(State(pool): State<PgPool>, State(cfg): State<Config>, headers: HeaderMap, Json(i): Json<LoginIn>) -> ApiResult<Response> {
+async fn login(
+    State(pool): State<PgPool>,
+    State(cfg): State<Config>,
+    headers: HeaderMap,
+    Json(i): Json<LoginIn>,
+) -> ApiResult<Response> {
     let (ip, ua) = client_meta(&headers);
     let (token, user) = service::login(&pool, &i.email, &i.password, ip, ua).await?;
-    Ok(with_session(&cfg, &token, json!({ "user": user, "token": token })))
+    Ok(with_session(
+        &cfg,
+        &token,
+        json!({ "user": user, "token": token }),
+    ))
 }
 
-async fn logout(State(pool): State<PgPool>, State(cfg): State<Config>, headers: HeaderMap) -> ApiResult<Response> {
-    let value = sotun_core::secret::bearer(&headers).or_else(|| cookie_value(&headers, SESSION_COOKIE));
+async fn logout(
+    State(pool): State<PgPool>,
+    State(cfg): State<Config>,
+    headers: HeaderMap,
+) -> ApiResult<Response> {
+    let value =
+        sotun_core::secret::bearer(&headers).or_else(|| cookie_value(&headers, SESSION_COOKIE));
     if let Some(v) = value {
         service::logout(&pool, &v).await?;
     }
@@ -102,25 +136,53 @@ fn require_session(user: &AuthUser) -> sotun_types::Result<()> {
     Ok(())
 }
 
-async fn create_token(State(pool): State<PgPool>, user: AuthUser, Json(i): Json<TokenIn>) -> ApiResult<Json<Value>> {
+async fn create_token(
+    State(pool): State<PgPool>,
+    user: AuthUser,
+    Json(i): Json<TokenIn>,
+) -> ApiResult<Json<Value>> {
     require_session(&user)?;
     if i.name.trim().is_empty() {
-        return Err(sotun_types::Error::validation(vec![sotun_types::FieldError::new("/name", "auth.token_name_required", "give the token a name")]).into());
+        return Err(
+            sotun_types::Error::validation(vec![sotun_types::FieldError::new(
+                "/name",
+                "auth.token_name_required",
+                "give the token a name",
+            )])
+            .into(),
+        );
     }
     if let Some(d) = i.expires_in_days
         && !(1..=3650).contains(&d)
     {
-        return Err(sotun_types::Error::validation(vec![sotun_types::FieldError::new("/expires_in_days", "auth.token_days_range", "1 to 3650 days, or leave it out for no expiry")]).into());
+        return Err(
+            sotun_types::Error::validation(vec![sotun_types::FieldError::new(
+                "/expires_in_days",
+                "auth.token_days_range",
+                "1 to 3650 days, or leave it out for no expiry",
+            )])
+            .into(),
+        );
     }
-    let (id, token) = service::create_api_token(&pool, user.user.id, &i.name, i.tenant_id, i.expires_in_days).await?;
-    Ok(Json(json!({ "id": id, "token": token, "note": "shown once; store it now" })))
+    let (id, token) =
+        service::create_api_token(&pool, user.user.id, &i.name, i.tenant_id, i.expires_in_days)
+            .await?;
+    Ok(Json(
+        json!({ "id": id, "token": token, "note": "shown once; store it now" }),
+    ))
 }
 
 async fn list_tokens(State(pool): State<PgPool>, user: AuthUser) -> ApiResult<Json<Value>> {
     require_session(&user)?;
-    Ok(Json(json!({ "items": service::list_api_tokens(&pool, user.user.id).await? })))
+    Ok(Json(
+        json!({ "items": service::list_api_tokens(&pool, user.user.id).await? }),
+    ))
 }
-async fn revoke_token(State(pool): State<PgPool>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
+async fn revoke_token(
+    State(pool): State<PgPool>,
+    user: AuthUser,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<Value>> {
     require_session(&user)?;
     service::revoke_api_token(&pool, user.user.id, id).await?;
     Ok(Json(json!({ "ok": true })))

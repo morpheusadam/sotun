@@ -22,7 +22,10 @@ use crate::coerce::prepare;
 use crate::ddl::{self, Live, LiveCol, LiveTable, Plan, StepKind};
 use crate::names::{hash8, join_table, q, qt, schema_name, tenant_of_schema};
 use crate::sql::{Compiler, Shape, SortKey, Typed, apply, keyset, push};
-use crate::{Access, AggregateResult, AggregateSpec, DEFAULT_LIMIT, MAX_LIMIT, Page, Query, Record, RecordStore};
+use crate::{
+    Access, AggregateResult, AggregateSpec, DEFAULT_LIMIT, MAX_LIMIT, Page, Query, Record,
+    RecordStore,
+};
 
 mod aggregate;
 
@@ -40,7 +43,14 @@ pub struct PgStore {
 impl PgStore {
     /// `pool`: runtime role (RLS-bound). `owner_url`: owner role, used lazily and only for DDL.
     pub fn new(pool: PgPool, owner_url: Option<String>, apps: Vec<AppDef>) -> Self {
-        Self { pool, owner_url, owner: OnceCell::new(), catalog: Catalog::new(apps), ready: RwLock::new(HashSet::new()), gate: Mutex::new(()) }
+        Self {
+            pool,
+            owner_url,
+            owner: OnceCell::new(),
+            catalog: Catalog::new(apps),
+            ready: RwLock::new(HashSet::new()),
+            gate: Mutex::new(()),
+        }
     }
 
     pub fn catalog(&self) -> &Catalog {
@@ -50,10 +60,11 @@ impl PgStore {
     async fn owner(&self) -> Result<&PgPool> {
         self.owner
             .get_or_try_init(|| async {
-                let url = self
-                    .owner_url
-                    .as_deref()
-                    .ok_or_else(|| Error::new(500, "store.owner_unavailable").detail("no owner database url is configured, so tenant tables cannot be created"))?;
+                let url = self.owner_url.as_deref().ok_or_else(|| {
+                    Error::new(500, "store.owner_unavailable").detail(
+                        "no owner database url is configured, so tenant tables cannot be created",
+                    )
+                })?;
                 sotun_db::connect(url, 2).await
             })
             .await
@@ -63,7 +74,11 @@ impl PgStore {
     pub async fn tenant_schemas(&self) -> Result<Vec<Uuid>> {
         let pool = self.owner().await?;
         let rows = sqlx::query("select nspname::text as n from pg_namespace where nspname ~ '^t_[0-9a-f]{32}$' order by 1").fetch_all(pool).await?;
-        Ok(rows.iter().filter_map(|r| r.try_get::<String, _>("n").ok()).filter_map(|n| tenant_of_schema(&n)).collect())
+        Ok(rows
+            .iter()
+            .filter_map(|r| r.try_get::<String, _>("n").ok())
+            .filter_map(|n| tenant_of_schema(&n))
+            .collect())
     }
 
     /// The statements `migrate_tenant` would run, without running them.
@@ -75,22 +90,44 @@ impl PgStore {
     /// `allow_destructive`; otherwise they stay in the returned plan, unexecuted.
     pub async fn migrate_tenant(&self, tenant: Uuid, allow_destructive: bool) -> Result<Plan> {
         let plan = self.apply_plan(tenant, allow_destructive, false).await?;
-        self.ready.write().unwrap_or_else(|e| e.into_inner()).insert(tenant);
+        self.ready
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(tenant);
         Ok(plan)
     }
 
-    async fn apply_plan(&self, tenant: Uuid, allow_destructive: bool, dry_run: bool) -> Result<Plan> {
+    async fn apply_plan(
+        &self,
+        tenant: Uuid,
+        allow_destructive: bool,
+        dry_run: bool,
+    ) -> Result<Plan> {
         let schema = schema_name(tenant);
         let specs = ddl::specs(&self.catalog, &schema)?;
         let pool = self.owner().await?;
         let mut tx = pool.begin().await?;
-        sqlx::query("select pg_advisory_xact_lock(hashtextextended($1, 0))").bind(format!("sotun:{schema}")).execute(&mut *tx).await?;
-        sqlx::query("select set_config('sotun.tenant_id', $1, true)").bind(tenant.to_string()).execute(&mut *tx).await?;
-        let fail = |what: &str, e: sqlx::Error| Error::new(500, "store.migrate_failed").detail(format!("{what}: {e}"));
+        sqlx::query("select pg_advisory_xact_lock(hashtextextended($1, 0))")
+            .bind(format!("sotun:{schema}"))
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("select set_config('sotun.tenant_id', $1, true)")
+            .bind(tenant.to_string())
+            .execute(&mut *tx)
+            .await?;
+        let fail = |what: &str, e: sqlx::Error| {
+            Error::new(500, "store.migrate_failed").detail(format!("{what}: {e}"))
+        };
         for (what, sql) in [
             ("lock timeout", "set local lock_timeout = '15s'".to_string()),
-            ("create schema", format!("create schema if not exists {}", q(&schema))),
-            ("grant schema usage", format!("grant usage on schema {} to sotun_app", q(&schema))),
+            (
+                "create schema",
+                format!("create schema if not exists {}", q(&schema)),
+            ),
+            (
+                "grant schema usage",
+                format!("grant usage on schema {} to sotun_app", q(&schema)),
+            ),
             (
                 "create migrations table",
                 format!(
@@ -99,9 +136,18 @@ impl PgStore {
                     qt(&schema, "sotun_migrations")
                 ),
             ),
-            ("grant migrations table", format!("grant select on {} to sotun_app", qt(&schema, "sotun_migrations"))),
+            (
+                "grant migrations table",
+                format!(
+                    "grant select on {} to sotun_app",
+                    qt(&schema, "sotun_migrations")
+                ),
+            ),
         ] {
-            sqlx::query(AssertSqlSafe(sql)).execute(&mut *tx).await.map_err(|e| fail(what, e))?;
+            sqlx::query(AssertSqlSafe(sql))
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| fail(what, e))?;
         }
 
         let live = read_live(&mut tx, &schema).await?;
@@ -110,7 +156,12 @@ impl PgStore {
         if !plan.probes.is_empty() {
             let mut nonempty: HashMap<String, bool> = HashMap::new();
             for t in &plan.probes {
-                let row = sqlx::query(AssertSqlSafe(format!("select exists(select 1 from {}) as e", qt(&schema, t)))).fetch_one(&mut *tx).await?;
+                let row = sqlx::query(AssertSqlSafe(format!(
+                    "select exists(select 1 from {}) as e",
+                    qt(&schema, t)
+                )))
+                .fetch_one(&mut *tx)
+                .await?;
                 nonempty.insert(t.clone(), row.try_get::<bool, _>("e")?);
             }
             plan = ddl::plan(&schema, &specs, &live, &manifests, &nonempty);
@@ -137,11 +188,16 @@ impl PgStore {
             if dry_run {
                 continue;
             }
-            sqlx::query(AssertSqlSafe(s.sql.clone())).execute(&mut *tx).await.map_err(|e| fail(&s.summary, e))?;
+            sqlx::query(AssertSqlSafe(s.sql.clone()))
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| fail(&s.summary, e))?;
             if !touched.contains(&s.app) {
                 touched.push(s.app.clone());
             }
-            done.entry(s.app.clone()).or_default().push(s.summary.clone());
+            done.entry(s.app.clone())
+                .or_default()
+                .push(s.summary.clone());
         }
         if dry_run {
             tx.rollback().await?;
@@ -149,15 +205,26 @@ impl PgStore {
         }
         for app in &touched {
             let mut tables = plan.manifest.get(app).cloned().unwrap_or_default();
-            tables.extend(kept.iter().filter(|(a, _)| a == app).map(|(_, t)| t.clone()));
-            let version = self.catalog.app(app).map(|a| a.version.clone()).unwrap_or_default();
-            sqlx::query(AssertSqlSafe(format!("insert into {} (app, fingerprint, version, summary) values ($1, $2, $3, $4)", qt(&schema, "sotun_migrations"))))
-                .bind(app)
-                .bind(&plan.fingerprint)
-                .bind(version)
-                .bind(json!({ "tables": tables, "steps": done.get(app) }))
-                .execute(&mut *tx)
-                .await?;
+            tables.extend(
+                kept.iter()
+                    .filter(|(a, _)| a == app)
+                    .map(|(_, t)| t.clone()),
+            );
+            let version = self
+                .catalog
+                .app(app)
+                .map(|a| a.version.clone())
+                .unwrap_or_default();
+            sqlx::query(AssertSqlSafe(format!(
+                "insert into {} (app, fingerprint, version, summary) values ($1, $2, $3, $4)",
+                qt(&schema, "sotun_migrations")
+            )))
+            .bind(app)
+            .bind(&plan.fingerprint)
+            .bind(version)
+            .bind(json!({ "tables": tables, "steps": done.get(app) }))
+            .execute(&mut *tx)
+            .await?;
         }
         tx.commit().await?;
         if !touched.is_empty() {
@@ -170,7 +237,12 @@ impl PgStore {
     async fn ensure(&self, p: &Principal) -> Result<(Uuid, String)> {
         let tenant = p.require_tenant()?;
         let schema = schema_name(tenant);
-        let is_ready = |s: &Self| s.ready.read().unwrap_or_else(|e| e.into_inner()).contains(&tenant);
+        let is_ready = |s: &Self| {
+            s.ready
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .contains(&tenant)
+        };
         if is_ready(self) {
             return Ok((tenant, schema));
         }
@@ -180,7 +252,10 @@ impl PgStore {
         }
         if !p.operator {
             let mut tx = sotun_db::begin(&self.pool, p).await?;
-            let row = sqlx::query("select exists(select 1 from sotun.tenants where id = $1) as e").bind(tenant).fetch_one(tx.conn()).await?;
+            let row = sqlx::query("select exists(select 1 from sotun.tenants where id = $1) as e")
+                .bind(tenant)
+                .fetch_one(tx.conn())
+                .await?;
             if !row.try_get::<bool, _>("e")? {
                 return Err(Error::not_found("tenant.not_found"));
             }
@@ -191,13 +266,20 @@ impl PgStore {
 
     async fn begin(&self, p: &Principal) -> Result<Tx> {
         let mut tx = sotun_db::begin(&self.pool, p).await?;
-        tx.set_local("statement_timeout", STATEMENT_TIMEOUT_MS).await?;
+        tx.set_local("statement_timeout", STATEMENT_TIMEOUT_MS)
+            .await?;
         Ok(tx)
     }
 
     fn shape<'a>(&'a self, m: &'a ModelRef, schema: &'a str) -> Result<Shape<'a>> {
         let (app, model) = self.catalog.model(m)?;
-        Ok(Shape { catalog: &self.catalog, schema, app, model_key: &m.model, model })
+        Ok(Shape {
+            catalog: &self.catalog,
+            schema,
+            app,
+            model_key: &m.model,
+            model,
+        })
     }
 }
 
@@ -218,7 +300,14 @@ async fn read_live(conn: &mut PgConnection, schema: &str) -> Result<Live> {
     for r in &rows {
         let t: String = r.try_get("t")?;
         let c: String = r.try_get("c")?;
-        live.tables.entry(t).or_default().cols.insert(c, LiveCol { ty: r.try_get("ty")?, not_null: r.try_get("nn")?, default: r.try_get("def")? });
+        live.tables.entry(t).or_default().cols.insert(
+            c,
+            LiveCol {
+                ty: r.try_get("ty")?,
+                not_null: r.try_get("nn")?,
+                default: r.try_get("def")?,
+            },
+        );
     }
     let rows = sqlx::query(
         "select c.relname::text as t, c.relrowsecurity as rls, c.relforcerowsecurity as forced, \
@@ -247,7 +336,11 @@ async fn read_live(conn: &mut PgConnection, schema: &str) -> Result<Live> {
     .await?;
     for r in &rows {
         let t: String = r.try_get("t")?;
-        live.tables.entry(t).or_default().constraints.insert(r.try_get("n")?);
+        live.tables
+            .entry(t)
+            .or_default()
+            .constraints
+            .insert(r.try_get("n")?);
     }
     let rows = sqlx::query("select tablename::text as t, indexname::text as n from pg_indexes where schemaname::text = $1 and left(indexname, 3) = 'sx_'")
         .bind(schema)
@@ -255,19 +348,37 @@ async fn read_live(conn: &mut PgConnection, schema: &str) -> Result<Live> {
         .await?;
     for r in &rows {
         let t: String = r.try_get("t")?;
-        live.tables.entry(t).or_default().indexes.insert(r.try_get("n")?);
+        live.tables
+            .entry(t)
+            .or_default()
+            .indexes
+            .insert(r.try_get("n")?);
     }
     Ok(live)
 }
 
-async fn read_manifests(conn: &mut PgConnection, schema: &str) -> Result<HashMap<String, Vec<String>>> {
-    let sql = format!("select distinct on (app) app, summary from {} order by app, id desc", qt(schema, "sotun_migrations"));
+async fn read_manifests(
+    conn: &mut PgConnection,
+    schema: &str,
+) -> Result<HashMap<String, Vec<String>>> {
+    let sql = format!(
+        "select distinct on (app) app, summary from {} order by app, id desc",
+        qt(schema, "sotun_migrations")
+    );
     let rows = sqlx::query(AssertSqlSafe(sql)).fetch_all(conn).await?;
     let mut out = HashMap::new();
     for r in &rows {
         let app: String = r.try_get("app")?;
         let summary: Value = r.try_get("summary")?;
-        let tables = summary.get("tables").and_then(Value::as_array).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+        let tables = summary
+            .get("tables")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| x.as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default();
         out.insert(app, tables);
     }
     Ok(out)
@@ -280,7 +391,12 @@ fn readable(a: &Access, name: &str) -> bool {
 }
 
 /// User fields to put in the output record, in definition order.
-fn out_fields<'m>(model: &'m ModelDef, a: &Access, requested: Option<&[String]>, all_relations: bool) -> Result<Vec<&'m str>> {
+fn out_fields<'m>(
+    model: &'m ModelDef,
+    a: &Access,
+    requested: Option<&[String]>,
+    all_relations: bool,
+) -> Result<Vec<&'m str>> {
     let mut out: Vec<&str> = vec![];
     if let Some(list) = requested {
         for name in list {
@@ -292,10 +408,12 @@ fn out_fields<'m>(model: &'m ModelDef, a: &Access, requested: Option<&[String]>,
                     Some(d) => format!("did you mean `{d}`?"),
                     None => "check the field names of the model".to_string(),
                 };
-                return Err(Error::bad_request("query.unknown_field").detail(format!("the model has no field `{name}`; {hint}")));
+                return Err(Error::bad_request("query.unknown_field")
+                    .detail(format!("the model has no field `{name}`; {hint}")));
             };
             if !readable(a, name) {
-                return Err(Error::forbidden("forbidden.field").detail(format!("you may not read `{name}`")));
+                return Err(Error::forbidden("forbidden.field")
+                    .detail(format!("you may not read `{name}`")));
             }
             if !f.is_virtual_computed() && !out.contains(&k.as_str()) {
                 out.push(k);
@@ -324,7 +442,16 @@ fn rec_of(row: &PgRow) -> Result<Record> {
 fn scope_sql(model: &ModelDef, a: &Access, binds: &mut Vec<Typed>) -> Result<Option<String>> {
     match &a.scope {
         None => Ok(None),
-        Some(f) => Ok(Some(Compiler { model, literal: false, alias: "r", allowed: None, binds }.compile(f)?)),
+        Some(f) => Ok(Some(
+            Compiler {
+                model,
+                literal: false,
+                alias: "r",
+                allowed: None,
+                binds,
+            }
+            .compile(f)?,
+        )),
     }
 }
 
@@ -351,38 +478,62 @@ fn resolve_sort(model: &ModelDef, a: &Access, requested: &[String]) -> Result<Ve
                 Some(d) => format!("; did you mean `{d}`?"),
                 None => String::new(),
             };
-            return Err(Error::bad_request("sort.unknown_field").detail(format!("cannot sort by `{name}`{hint}")));
+            return Err(Error::bad_request("sort.unknown_field")
+                .detail(format!("cannot sort by `{name}`{hint}")));
         };
         if matches!(ty, FieldType::Json | FieldType::File) {
-            return Err(Error::bad_request("sort.invalid").detail(format!("`{name}` holds JSON and cannot be sorted")));
+            return Err(Error::bad_request("sort.invalid")
+                .detail(format!("`{name}` holds JSON and cannot be sorted")));
         }
         if def.is_some() && !readable(a, name) {
-            return Err(Error::forbidden("forbidden.field").detail(format!("you may not sort by `{name}`")));
+            return Err(
+                Error::forbidden("forbidden.field").detail(format!("you may not sort by `{name}`"))
+            );
         }
         if keys.iter().any(|k| k.name == name) {
             continue;
         }
-        keys.push(SortKey { name: name.to_string(), desc, ty });
+        keys.push(SortKey {
+            name: name.to_string(),
+            desc,
+            ty,
+        });
     }
     if !keys.iter().any(|k| k.name == "id") {
-        let ty = column_info(model, "id").map(|x| x.0).unwrap_or(FieldType::Ref);
-        keys.push(SortKey { name: "id".into(), desc: false, ty });
+        let ty = column_info(model, "id")
+            .map(|x| x.0)
+            .unwrap_or(FieldType::Ref);
+        keys.push(SortKey {
+            name: "id".into(),
+            desc: false,
+            ty,
+        });
     }
     Ok(keys)
 }
 
 fn sort_sig(keys: &[SortKey]) -> String {
-    hash8(&keys.iter().map(|k| format!("{}{}", if k.desc { "-" } else { "" }, k.name)).collect::<Vec<_>>().join(","))
+    hash8(
+        &keys
+            .iter()
+            .map(|k| format!("{}{}", if k.desc { "-" } else { "" }, k.name))
+            .collect::<Vec<_>>()
+            .join(","),
+    )
 }
 
 fn decode_cursor(c: &str, sig: &str) -> Result<Vec<Value>> {
-    let bad = || Error::bad_request("cursor.invalid").detail("the cursor does not belong to this query");
+    let bad =
+        || Error::bad_request("cursor.invalid").detail("the cursor does not belong to this query");
     let raw = URL_SAFE_NO_PAD.decode(c).map_err(|_| bad())?;
     let v: Value = serde_json::from_slice(&raw).map_err(|_| bad())?;
     if v.get("s").and_then(Value::as_str) != Some(sig) {
         return Err(bad());
     }
-    v.get("v").and_then(Value::as_array).cloned().ok_or_else(bad)
+    v.get("v")
+        .and_then(Value::as_array)
+        .cloned()
+        .ok_or_else(bad)
 }
 
 fn encode_cursor(sig: &str, vals: Value) -> String {
@@ -390,20 +541,39 @@ fn encode_cursor(sig: &str, vals: Value) -> String {
 }
 
 /// One record by id, inside the caller's scope, as the output record.
-async fn read_one(tx: &mut Tx, shape: &Shape<'_>, id: Uuid, a: &Access, fields: &[&str]) -> Result<Option<Record>> {
+async fn read_one(
+    tx: &mut Tx,
+    shape: &Shape<'_>,
+    id: Uuid,
+    a: &Access,
+    fields: &[&str],
+) -> Result<Option<Record>> {
     let mut binds: Vec<Typed> = vec![];
     let idp = uid(&mut binds, id);
     let mut wh = format!("r.\"id\" = {idp}");
     if let Some(s) = scope_sql(shape.model, a, &mut binds)? {
         wh.push_str(&format!(" and ({s})"));
     }
-    let sql = format!("select {} as rec from {} r where {wh}", shape.record_expr(fields), shape.table());
-    let row = apply(sqlx::query(AssertSqlSafe(sql)), &binds).fetch_optional(tx.conn()).await?;
+    let sql = format!(
+        "select {} as rec from {} r where {wh}",
+        shape.record_expr(fields),
+        shape.table()
+    );
+    let row = apply(sqlx::query(AssertSqlSafe(sql)), &binds)
+        .fetch_optional(tx.conn())
+        .await?;
     row.as_ref().map(rec_of).transpose()
 }
 
 /// Why a conditional write touched no row.
-async fn miss(tx: &mut Tx, shape: &Shape<'_>, id: Uuid, a: &Access, version: Option<i64>, want_archived: Option<bool>) -> Error {
+async fn miss(
+    tx: &mut Tx,
+    shape: &Shape<'_>,
+    id: Uuid,
+    a: &Access,
+    version: Option<i64>,
+    want_archived: Option<bool>,
+) -> Error {
     let mut binds: Vec<Typed> = vec![];
     let idp = uid(&mut binds, id);
     let mut wh = format!("r.\"id\" = {idp}");
@@ -412,15 +582,26 @@ async fn miss(tx: &mut Tx, shape: &Shape<'_>, id: Uuid, a: &Access, version: Opt
         Ok(None) => {}
         Err(e) => return e,
     }
-    let sql = format!("select r.\"version\" as v, (r.\"archived_at\" is not null) as arch from {} r where {wh}", shape.table());
-    let row = match apply(sqlx::query(AssertSqlSafe(sql)), &binds).fetch_optional(tx.conn()).await {
+    let sql = format!(
+        "select r.\"version\" as v, (r.\"archived_at\" is not null) as arch from {} r where {wh}",
+        shape.table()
+    );
+    let row = match apply(sqlx::query(AssertSqlSafe(sql)), &binds)
+        .fetch_optional(tx.conn())
+        .await
+    {
         Ok(r) => r,
         Err(e) => return e.into(),
     };
-    let Some(row) = row else { return Error::not_found("record.not_found") };
-    let (Ok(v), Ok(arch)) = (row.try_get::<i64, _>("v"), row.try_get::<bool, _>("arch")) else { return Error::internal() };
+    let Some(row) = row else {
+        return Error::not_found("record.not_found");
+    };
+    let (Ok(v), Ok(arch)) = (row.try_get::<i64, _>("v"), row.try_get::<bool, _>("arch")) else {
+        return Error::internal();
+    };
     if arch && want_archived == Some(false) {
-        return Error::conflict("record.archived").detail("the record is archived; restore it first");
+        return Error::conflict("record.archived")
+            .detail("the record is archived; restore it first");
     }
     if !arch && want_archived == Some(true) {
         return Error::conflict("record.not_archived").detail("the record is not archived");
@@ -428,27 +609,66 @@ async fn miss(tx: &mut Tx, shape: &Shape<'_>, id: Uuid, a: &Access, version: Opt
     if let Some(want) = version
         && want != v
     {
-        return Error::precondition_failed("record.version_conflict").detail(format!("the record is at version {v}, you sent {want}; reload it and apply your change again"));
+        return Error::precondition_failed("record.version_conflict").detail(format!(
+            "the record is at version {v}, you sent {want}; reload it and apply your change again"
+        ));
     }
-    Error::conflict("record.retry").detail("the record changed while it was being written; try again")
+    Error::conflict("record.retry")
+        .detail("the record changed while it was being written; try again")
 }
 
-async fn write_m2m(tx: &mut Tx, shape: &Shape<'_>, id: Uuid, field: &str, ids: &[Uuid]) -> Result<()> {
-    let j = qt(shape.schema, &join_table(&shape.app.app, shape.model_key, field));
-    sqlx::query(AssertSqlSafe(format!("delete from {j} where \"left_id\" = $1"))).bind(id).execute(tx.conn()).await?;
+async fn write_m2m(
+    tx: &mut Tx,
+    shape: &Shape<'_>,
+    id: Uuid,
+    field: &str,
+    ids: &[Uuid],
+) -> Result<()> {
+    let j = qt(
+        shape.schema,
+        &join_table(&shape.app.app, shape.model_key, field),
+    );
+    sqlx::query(AssertSqlSafe(format!(
+        "delete from {j} where \"left_id\" = $1"
+    )))
+    .bind(id)
+    .execute(tx.conn())
+    .await?;
     if !ids.is_empty() {
-        sqlx::query(AssertSqlSafe(format!("insert into {j} (\"left_id\", \"right_id\") select $1, x from unnest($2::uuid[]) x"))).bind(id).bind(ids.to_vec()).execute(tx.conn()).await?;
+        sqlx::query(AssertSqlSafe(format!(
+            "insert into {j} (\"left_id\", \"right_id\") select $1, x from unnest($2::uuid[]) x"
+        )))
+        .bind(id)
+        .bind(ids.to_vec())
+        .execute(tx.conn())
+        .await?;
     }
     Ok(())
 }
 
-async fn audit(tx: &mut Tx, m: &ModelRef, model: &ModelDef, a: &Access, verb: &str, id: Uuid, names: &[String]) -> Result<()> {
+async fn audit(
+    tx: &mut Tx,
+    m: &ModelRef,
+    model: &ModelDef,
+    a: &Access,
+    verb: &str,
+    id: Uuid,
+    names: &[String],
+) -> Result<()> {
     if !model.audit {
         return Ok(());
     }
     let action = format!("{}.{}.{verb}", m.app, m.model);
     let target = format!("{}.{}:{id}", m.app, m.model);
-    sotun_db::audit(tx, a.door, &action, Some(&target), json!({ "fields": names }), a.request_id.as_deref()).await
+    sotun_db::audit(
+        tx,
+        a.door,
+        &action,
+        Some(&target),
+        json!({ "fields": names }),
+        a.request_id.as_deref(),
+    )
+    .await
 }
 
 fn out_of_scope() -> Error {
@@ -476,16 +696,35 @@ impl PgStore {
             conds.push(format!("({s})"));
         }
         if let Some(f) = &q.filter {
-            let s = Compiler { model, literal: false, alias: "r", allowed: a.read.as_deref(), binds: &mut binds }.compile(f)?;
+            let s = Compiler {
+                model,
+                literal: false,
+                alias: "r",
+                allowed: a.read.as_deref(),
+                binds: &mut binds,
+            }
+            .compile(f)?;
             conds.push(format!("({s})"));
         }
         if let Some(c) = &q.cursor {
             let vals = decode_cursor(c, &sig)?;
             conds.push(keyset(&keys, &vals, &mut binds, model)?);
         }
-        let wh = if conds.is_empty() { String::new() } else { format!(" where {}", conds.join(" and ")) };
-        let order = keys.iter().map(SortKey::order_sql).collect::<Vec<_>>().join(", ");
-        let cur = keys.iter().map(SortKey::value_expr).collect::<Vec<_>>().join(", ");
+        let wh = if conds.is_empty() {
+            String::new()
+        } else {
+            format!(" where {}", conds.join(" and "))
+        };
+        let order = keys
+            .iter()
+            .map(SortKey::order_sql)
+            .collect::<Vec<_>>()
+            .join(", ");
+        let cur = keys
+            .iter()
+            .map(SortKey::value_expr)
+            .collect::<Vec<_>>()
+            .join(", ");
         let sql = format!(
             "select {} as rec, jsonb_build_array({cur}) as cur from {} r{wh} order by {order} limit {}",
             shape.record_expr(&fields),
@@ -493,7 +732,9 @@ impl PgStore {
             limit + 1
         );
         let mut tx = self.begin(p).await?;
-        let rows = apply(sqlx::query(AssertSqlSafe(sql)), &binds).fetch_all(tx.conn()).await?;
+        let rows = apply(sqlx::query(AssertSqlSafe(sql)), &binds)
+            .fetch_all(tx.conn())
+            .await?;
         let mut items: Vec<Record> = Vec::with_capacity(rows.len().min(limit));
         let mut next_cursor = None;
         for (i, row) in rows.iter().enumerate() {
@@ -513,10 +754,18 @@ impl PgStore {
         let shape = self.shape(m, &schema)?;
         let fields = out_fields(shape.model, a, None, true)?;
         let mut tx = self.begin(p).await?;
-        read_one(&mut tx, &shape, id, a, &fields).await?.ok_or_else(|| Error::not_found("record.not_found"))
+        read_one(&mut tx, &shape, id, a, &fields)
+            .await?
+            .ok_or_else(|| Error::not_found("record.not_found"))
     }
 
-    async fn create_impl(&self, p: &Principal, m: &ModelRef, input: &Record, a: &Access) -> Result<Record> {
+    async fn create_impl(
+        &self,
+        p: &Principal,
+        m: &ModelRef,
+        input: &Record,
+        a: &Access,
+    ) -> Result<Record> {
         let (_, schema) = self.ensure(p).await?;
         let shape = self.shape(m, &schema)?;
         let model = shape.model;
@@ -530,25 +779,43 @@ impl PgStore {
             cols.push(q(&c));
             vals.push(push(&mut binds, t));
         }
-        let sql = format!("insert into {} ({}) values ({})", shape.table(), cols.join(", "), vals.join(", "));
+        let sql = format!(
+            "insert into {} ({}) values ({})",
+            shape.table(),
+            cols.join(", "),
+            vals.join(", ")
+        );
         let mut tx = self.begin(p).await?;
-        apply(sqlx::query(AssertSqlSafe(sql)), &binds).execute(tx.conn()).await?;
+        apply(sqlx::query(AssertSqlSafe(sql)), &binds)
+            .execute(tx.conn())
+            .await?;
         for (field, ids) in &prep.m2m {
             write_m2m(&mut tx, &shape, id, field, ids).await?;
         }
-        let rec = read_one(&mut tx, &shape, id, a, &fields).await?.ok_or_else(out_of_scope)?;
+        let rec = read_one(&mut tx, &shape, id, a, &fields)
+            .await?
+            .ok_or_else(out_of_scope)?;
         audit(&mut tx, m, model, a, "create", id, &prep.names).await?;
         tx.commit().await?;
         Ok(rec)
     }
 
-    async fn update_impl(&self, p: &Principal, m: &ModelRef, id: Uuid, version: i64, patch: &Record, a: &Access) -> Result<Record> {
+    async fn update_impl(
+        &self,
+        p: &Principal,
+        m: &ModelRef,
+        id: Uuid,
+        version: i64,
+        patch: &Record,
+        a: &Access,
+    ) -> Result<Record> {
         let (_, schema) = self.ensure(p).await?;
         let shape = self.shape(m, &schema)?;
         let model = shape.model;
         let prep = prepare(model, patch, false, a.write.as_deref(), &a.engine_fields)?;
         if prep.cols.is_empty() && prep.m2m.is_empty() {
-            return Err(Error::unprocessable("validation.empty").detail("the patch has no fields to change"));
+            return Err(Error::unprocessable("validation.empty")
+                .detail("the patch has no fields to change"));
         }
         let fields = out_fields(model, a, None, true)?;
         let mut binds: Vec<Typed> = vec![];
@@ -562,32 +829,50 @@ impl PgStore {
         sets.push("\"updated_by\" = sotun.uid()".into());
         let idp = uid(&mut binds, id);
         let vp = push(&mut binds, Typed::int(version));
-        let mut wh = format!("r.\"id\" = {idp} and r.\"version\" = {vp} and r.\"archived_at\" is null");
+        let mut wh =
+            format!("r.\"id\" = {idp} and r.\"version\" = {vp} and r.\"archived_at\" is null");
         if let Some(s) = scope_sql(model, a, &mut binds)? {
             wh.push_str(&format!(" and ({s})"));
         }
-        let sql = format!("update {} as r set {} where {wh}", shape.table(), sets.join(", "));
+        let sql = format!(
+            "update {} as r set {} where {wh}",
+            shape.table(),
+            sets.join(", ")
+        );
         let mut tx = self.begin(p).await?;
-        let done = apply(sqlx::query(AssertSqlSafe(sql)), &binds).execute(tx.conn()).await?;
+        let done = apply(sqlx::query(AssertSqlSafe(sql)), &binds)
+            .execute(tx.conn())
+            .await?;
         if done.rows_affected() == 0 {
             return Err(miss(&mut tx, &shape, id, a, Some(version), Some(false)).await);
         }
         for (field, ids) in &prep.m2m {
             write_m2m(&mut tx, &shape, id, field, ids).await?;
         }
-        let rec = read_one(&mut tx, &shape, id, a, &fields).await?.ok_or_else(out_of_scope)?;
+        let rec = read_one(&mut tx, &shape, id, a, &fields)
+            .await?
+            .ok_or_else(out_of_scope)?;
         audit(&mut tx, m, model, a, "update", id, &prep.names).await?;
         tx.commit().await?;
         Ok(rec)
     }
 
-    async fn delete_impl(&self, p: &Principal, m: &ModelRef, id: Uuid, version: i64, a: &Access) -> Result<Record> {
+    async fn delete_impl(
+        &self,
+        p: &Principal,
+        m: &ModelRef,
+        id: Uuid,
+        version: i64,
+        a: &Access,
+    ) -> Result<Record> {
         let (_, schema) = self.ensure(p).await?;
         let shape = self.shape(m, &schema)?;
         let model = shape.model;
         let fields = out_fields(model, a, None, true)?;
         let mut tx = self.begin(p).await?;
-        let before = read_one(&mut tx, &shape, id, a, &fields).await?.ok_or_else(|| Error::not_found("record.not_found"))?;
+        let before = read_one(&mut tx, &shape, id, a, &fields)
+            .await?
+            .ok_or_else(|| Error::not_found("record.not_found"))?;
         let mut binds: Vec<Typed> = vec![];
         let idp = uid(&mut binds, id);
         let vp = push(&mut binds, Typed::int(version));
@@ -599,25 +884,47 @@ impl PgStore {
             wh.push_str(&format!(" and ({s})"));
         }
         let sql = if model.archive {
-            format!("update {} as r set \"archived_at\" = now(), \"version\" = r.\"version\" + 1, \"updated_at\" = now(), \"updated_by\" = sotun.uid() where {wh}", shape.table())
+            format!(
+                "update {} as r set \"archived_at\" = now(), \"version\" = r.\"version\" + 1, \"updated_at\" = now(), \"updated_by\" = sotun.uid() where {wh}",
+                shape.table()
+            )
         } else {
             format!("delete from {} as r where {wh}", shape.table())
         };
-        let done = apply(sqlx::query(AssertSqlSafe(sql)), &binds).execute(tx.conn()).await?;
+        let done = apply(sqlx::query(AssertSqlSafe(sql)), &binds)
+            .execute(tx.conn())
+            .await?;
         if done.rows_affected() == 0 {
-            return Err(miss(&mut tx, &shape, id, a, Some(version), model.archive.then_some(false)).await);
+            return Err(miss(
+                &mut tx,
+                &shape,
+                id,
+                a,
+                Some(version),
+                model.archive.then_some(false),
+            )
+            .await);
         }
         audit(&mut tx, m, model, a, "delete", id, &[]).await?;
         tx.commit().await?;
         Ok(before)
     }
 
-    async fn restore_impl(&self, p: &Principal, m: &ModelRef, id: Uuid, a: &Access) -> Result<Record> {
+    async fn restore_impl(
+        &self,
+        p: &Principal,
+        m: &ModelRef,
+        id: Uuid,
+        a: &Access,
+    ) -> Result<Record> {
         let (_, schema) = self.ensure(p).await?;
         let shape = self.shape(m, &schema)?;
         let model = shape.model;
         if !model.archive {
-            return Err(Error::unprocessable("model.not_archivable").detail(format!("`{}` does not archive records, so there is nothing to restore", m.label())));
+            return Err(Error::unprocessable("model.not_archivable").detail(format!(
+                "`{}` does not archive records, so there is nothing to restore",
+                m.label()
+            )));
         }
         let fields = out_fields(model, a, None, true)?;
         let mut binds: Vec<Typed> = vec![];
@@ -626,13 +933,20 @@ impl PgStore {
         if let Some(s) = scope_sql(model, a, &mut binds)? {
             wh.push_str(&format!(" and ({s})"));
         }
-        let sql = format!("update {} as r set \"archived_at\" = null, \"version\" = r.\"version\" + 1, \"updated_at\" = now(), \"updated_by\" = sotun.uid() where {wh}", shape.table());
+        let sql = format!(
+            "update {} as r set \"archived_at\" = null, \"version\" = r.\"version\" + 1, \"updated_at\" = now(), \"updated_by\" = sotun.uid() where {wh}",
+            shape.table()
+        );
         let mut tx = self.begin(p).await?;
-        let done = apply(sqlx::query(AssertSqlSafe(sql)), &binds).execute(tx.conn()).await?;
+        let done = apply(sqlx::query(AssertSqlSafe(sql)), &binds)
+            .execute(tx.conn())
+            .await?;
         if done.rows_affected() == 0 {
             return Err(miss(&mut tx, &shape, id, a, None, Some(true)).await);
         }
-        let rec = read_one(&mut tx, &shape, id, a, &fields).await?.ok_or_else(out_of_scope)?;
+        let rec = read_one(&mut tx, &shape, id, a, &fields)
+            .await?
+            .ok_or_else(out_of_scope)?;
         audit(&mut tx, m, model, a, "restore", id, &[]).await?;
         tx.commit().await?;
         Ok(rec)
@@ -640,25 +954,70 @@ impl PgStore {
 }
 
 impl RecordStore for PgStore {
-    fn list<'a>(&'a self, p: &'a Principal, m: &'a ModelRef, q: &'a Query, a: &'a Access) -> BoxFuture<'a, Result<Page>> {
+    fn list<'a>(
+        &'a self,
+        p: &'a Principal,
+        m: &'a ModelRef,
+        q: &'a Query,
+        a: &'a Access,
+    ) -> BoxFuture<'a, Result<Page>> {
         Box::pin(self.list_impl(p, m, q, a))
     }
-    fn get<'a>(&'a self, p: &'a Principal, m: &'a ModelRef, id: Uuid, a: &'a Access) -> BoxFuture<'a, Result<Record>> {
+    fn get<'a>(
+        &'a self,
+        p: &'a Principal,
+        m: &'a ModelRef,
+        id: Uuid,
+        a: &'a Access,
+    ) -> BoxFuture<'a, Result<Record>> {
         Box::pin(self.get_impl(p, m, id, a))
     }
-    fn create<'a>(&'a self, p: &'a Principal, m: &'a ModelRef, input: &'a Record, a: &'a Access) -> BoxFuture<'a, Result<Record>> {
+    fn create<'a>(
+        &'a self,
+        p: &'a Principal,
+        m: &'a ModelRef,
+        input: &'a Record,
+        a: &'a Access,
+    ) -> BoxFuture<'a, Result<Record>> {
         Box::pin(self.create_impl(p, m, input, a))
     }
-    fn update<'a>(&'a self, p: &'a Principal, m: &'a ModelRef, id: Uuid, version: i64, patch: &'a Record, a: &'a Access) -> BoxFuture<'a, Result<Record>> {
+    fn update<'a>(
+        &'a self,
+        p: &'a Principal,
+        m: &'a ModelRef,
+        id: Uuid,
+        version: i64,
+        patch: &'a Record,
+        a: &'a Access,
+    ) -> BoxFuture<'a, Result<Record>> {
         Box::pin(self.update_impl(p, m, id, version, patch, a))
     }
-    fn delete<'a>(&'a self, p: &'a Principal, m: &'a ModelRef, id: Uuid, version: i64, a: &'a Access) -> BoxFuture<'a, Result<Record>> {
+    fn delete<'a>(
+        &'a self,
+        p: &'a Principal,
+        m: &'a ModelRef,
+        id: Uuid,
+        version: i64,
+        a: &'a Access,
+    ) -> BoxFuture<'a, Result<Record>> {
         Box::pin(self.delete_impl(p, m, id, version, a))
     }
-    fn restore<'a>(&'a self, p: &'a Principal, m: &'a ModelRef, id: Uuid, a: &'a Access) -> BoxFuture<'a, Result<Record>> {
+    fn restore<'a>(
+        &'a self,
+        p: &'a Principal,
+        m: &'a ModelRef,
+        id: Uuid,
+        a: &'a Access,
+    ) -> BoxFuture<'a, Result<Record>> {
         Box::pin(self.restore_impl(p, m, id, a))
     }
-    fn aggregate<'a>(&'a self, p: &'a Principal, m: &'a ModelRef, spec: &'a AggregateSpec, a: &'a Access) -> BoxFuture<'a, Result<AggregateResult>> {
+    fn aggregate<'a>(
+        &'a self,
+        p: &'a Principal,
+        m: &'a ModelRef,
+        spec: &'a AggregateSpec,
+        a: &'a Access,
+    ) -> BoxFuture<'a, Result<AggregateResult>> {
         Box::pin(self.aggregate_impl(p, m, spec, a))
     }
     fn tenants(&self) -> BoxFuture<'_, Result<Vec<Uuid>>> {

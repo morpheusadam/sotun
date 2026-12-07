@@ -78,7 +78,9 @@ const COMMON: &[&str] = &[
 pub fn validate(password: &str) -> Result<()> {
     let len = password.chars().count();
     if !(MIN_LEN..=MAX_LEN).contains(&len) {
-        return Err(Error::unprocessable(WEAK_CODE).detail(format!("password must be {MIN_LEN} to {MAX_LEN} characters")));
+        return Err(Error::unprocessable(WEAK_CODE).detail(format!(
+            "password must be {MIN_LEN} to {MAX_LEN} characters"
+        )));
     }
     let lower = password.to_lowercase();
     let mut chars = lower.chars();
@@ -94,15 +96,20 @@ pub fn validate(password: &str) -> Result<()> {
 
 /// argon2id PHC string with a fresh random salt.
 pub fn hash(password: &str) -> Result<String> {
-    Argon2::default().hash_password(password.as_bytes()).map(|h| h.to_string()).map_err(|e| {
-        tracing::error!(error = %e, "argon2 hashing failed");
-        Error::internal()
-    })
+    Argon2::default()
+        .hash_password(password.as_bytes())
+        .map(|h| h.to_string())
+        .map_err(|e| {
+            tracing::error!(error = %e, "argon2 hashing failed");
+            Error::internal()
+        })
 }
 
 /// Verify against a PHC string; any parse or mismatch error is `false`.
 pub fn verify(password: &str, phc: &str) -> bool {
-    Argon2::default().verify_password(password.as_bytes(), phc).is_ok()
+    Argon2::default()
+        .verify_password(password.as_bytes(), phc)
+        .is_ok()
 }
 
 /// Hash of a random value nobody knows; login verifies against it for unknown emails so known

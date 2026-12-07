@@ -50,7 +50,10 @@ pub struct Caller {
 
 impl Caller {
     pub fn new(principal: Principal) -> Self {
-        Self { principal, idempotency_key: None }
+        Self {
+            principal,
+            idempotency_key: None,
+        }
     }
 }
 
@@ -94,5 +97,7 @@ pub fn problem(e: &Error) -> Value {
 
 /// Compatibility helper: `tools/list` result for a kernel (first page, no cursor).
 pub fn list_tools(kernel: &Kernel) -> Value {
-    McpServer::new(kernel.clone()).tools_list_page(None).unwrap_or_else(|_| json!({ "tools": [] }))
+    McpServer::new(kernel.clone())
+        .tools_list_page(None)
+        .unwrap_or_else(|_| json!({ "tools": [] }))
 }

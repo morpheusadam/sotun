@@ -27,7 +27,10 @@ pub struct Conn {
 
 impl Conn {
     pub fn remote(&self) -> Result<Option<Remote>> {
-        self.server.as_deref().map(|s| Remote::new(s, self.token.clone())).transpose()
+        self.server
+            .as_deref()
+            .map(|s| Remote::new(s, self.token.clone()))
+            .transpose()
     }
 }
 
@@ -37,10 +40,16 @@ fn bad(code: &str, detail: impl Into<String>) -> Error {
 
 /// A value that ends up inside a URL path: letters, digits and `. _ -` only.
 fn segment<'a>(s: &'a str, what: &str) -> Result<&'a str> {
-    if !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')) {
+    if !s.is_empty()
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+    {
         Ok(s)
     } else {
-        Err(bad("cli.bad_argument", format!("{what} `{s}` may only contain letters, digits, `.`, `_` and `-`")))
+        Err(bad(
+            "cli.bad_argument",
+            format!("{what} `{s}` may only contain letters, digits, `.`, `_` and `-`"),
+        ))
     }
 }
 
@@ -49,10 +58,12 @@ pub fn read_input(data: Option<String>, positional: String) -> Result<Value> {
     let raw = data.unwrap_or(positional);
     let text = if raw == "-" {
         let mut s = String::new();
-        std::io::Read::read_to_string(&mut std::io::stdin(), &mut s).map_err(|e| bad("cli.stdin", e.to_string()))?;
+        std::io::Read::read_to_string(&mut std::io::stdin(), &mut s)
+            .map_err(|e| bad("cli.stdin", e.to_string()))?;
         s
     } else if let Some(p) = raw.strip_prefix('@') {
-        std::fs::read_to_string(p).map_err(|e| bad("cli.file", format!("cannot read `{p}`: {e}")))?
+        std::fs::read_to_string(p)
+            .map_err(|e| bad("cli.file", format!("cannot read `{p}`: {e}")))?
     } else {
         raw
     };
@@ -68,7 +79,13 @@ pub async fn remote_caps(r: &Remote) -> Result<Value> {
     r.json("GET", "/api/v1/capabilities", None, &[]).await
 }
 
-pub async fn remote_call(r: &Remote, id: &str, tenant: Option<&str>, input: &Value, idem: Option<String>) -> Result<Value> {
+pub async fn remote_call(
+    r: &Remote,
+    id: &str,
+    tenant: Option<&str>,
+    input: &Value,
+    idem: Option<String>,
+) -> Result<Value> {
     let id = segment(id, "capability id")?;
     let path = match tenant {
         Some(t) => format!("/api/v1/t/{}/cap/{id}", segment(t, "workspace slug")?),
@@ -82,12 +99,22 @@ pub async fn remote_call(r: &Remote, id: &str, tenant: Option<&str>, input: &Val
 pub async fn login(r: &Remote, email: &str, password_stdin: bool) -> Result<Value> {
     let password = if password_stdin {
         let mut s = String::new();
-        std::io::stdin().read_line(&mut s).map_err(|e| bad("cli.stdin", e.to_string()))?;
+        std::io::stdin()
+            .read_line(&mut s)
+            .map_err(|e| bad("cli.stdin", e.to_string()))?;
         s.trim_end_matches(['\r', '\n']).to_string()
     } else {
         std::env::var("SOTUN_PASSWORD").map_err(|_| bad("cli.password_missing", "set SOTUN_PASSWORD or pass --password-stdin; a password on the command line would show in the process list"))?
     };
-    let v = r.with_token(None).json("POST", "/api/v1/auth/login", Some(&json!({ "email": email, "password": password })), &[]).await?;
+    let v = r
+        .with_token(None)
+        .json(
+            "POST",
+            "/api/v1/auth/login",
+            Some(&json!({ "email": email, "password": password })),
+            &[],
+        )
+        .await?;
     Ok(json!({
         "token": v.get("token"),
         "user": v.get("user"),
@@ -128,45 +155,96 @@ pub enum TokenCmd {
 
 pub async fn token_remote(r: &Remote, cmd: TokenCmd) -> Result<Value> {
     match cmd {
-        TokenCmd::Create { name, tenant, days, .. } => {
+        TokenCmd::Create {
+            name, tenant, days, ..
+        } => {
             let tenant_id = match tenant {
                 None => None,
                 Some(t) => match Uuid::parse_str(&t) {
                     Ok(id) => Some(id),
                     Err(_) => {
-                        let v = r.json("GET", &format!("/api/v1/t/{}", segment(&t, "workspace slug")?), None, &[]).await?;
-                        v.pointer("/tenant/id").and_then(Value::as_str).and_then(|s| Uuid::parse_str(s).ok())
+                        let v = r
+                            .json(
+                                "GET",
+                                &format!("/api/v1/t/{}", segment(&t, "workspace slug")?),
+                                None,
+                                &[],
+                            )
+                            .await?;
+                        v.pointer("/tenant/id")
+                            .and_then(Value::as_str)
+                            .and_then(|s| Uuid::parse_str(s).ok())
                     }
                 },
             };
-            r.json("POST", "/api/v1/auth/tokens", Some(&json!({ "name": name, "tenant_id": tenant_id, "expires_in_days": days })), &[]).await
+            r.json(
+                "POST",
+                "/api/v1/auth/tokens",
+                Some(&json!({ "name": name, "tenant_id": tenant_id, "expires_in_days": days })),
+                &[],
+            )
+            .await
         }
         TokenCmd::List { .. } => r.json("GET", "/api/v1/auth/tokens", None, &[]).await,
-        TokenCmd::Revoke { id, .. } => r.json("DELETE", &format!("/api/v1/auth/tokens/{id}"), None, &[]).await,
+        TokenCmd::Revoke { id, .. } => {
+            r.json("DELETE", &format!("/api/v1/auth/tokens/{id}"), None, &[])
+                .await
+        }
     }
 }
 
 pub async fn token_local(pool: &PgPool, cmd: TokenCmd) -> Result<Value> {
-    let need_user = |u: Option<String>| u.ok_or_else(|| bad("cli.user_required", "local mode needs --user <email> (or use --server with a login session)"));
+    let need_user = |u: Option<String>| {
+        u.ok_or_else(|| {
+            bad(
+                "cli.user_required",
+                "local mode needs --user <email> (or use --server with a login session)",
+            )
+        })
+    };
     match cmd {
-        TokenCmd::Create { name, tenant, days, user } => {
+        TokenCmd::Create {
+            name,
+            tenant,
+            days,
+            user,
+        } => {
             let user = sotun_auth::service::user_by_email(pool, &need_user(user)?).await?;
             if name.trim().is_empty() {
-                return Err(Error::validation(vec![FieldError::new("--name", "auth.token_name_required", "give the token a name")]));
+                return Err(Error::validation(vec![FieldError::new(
+                    "--name",
+                    "auth.token_name_required",
+                    "give the token a name",
+                )]));
             }
             if let Some(d) = days
                 && !(1..=3650).contains(&d)
             {
-                return Err(Error::validation(vec![FieldError::new("--days", "auth.token_days_range", "1 to 3650 days, or leave it out for no expiry")]));
+                return Err(Error::validation(vec![FieldError::new(
+                    "--days",
+                    "auth.token_days_range",
+                    "1 to 3650 days, or leave it out for no expiry",
+                )]));
             }
             let tenant_id = match tenant {
                 None => None,
                 Some(t) => match Uuid::parse_str(&t) {
                     Ok(id) => Some(id),
-                    Err(_) => Some(sotun_tenancy::service::resolve(pool, user.id, &t).await?.ok_or_else(|| Error::not_found("tenant.not_found").detail(format!("`{}` is not a workspace of {}", t, user.email)))?.0.id),
+                    Err(_) => Some(
+                        sotun_tenancy::service::resolve(pool, user.id, &t)
+                            .await?
+                            .ok_or_else(|| {
+                                Error::not_found("tenant.not_found")
+                                    .detail(format!("`{}` is not a workspace of {}", t, user.email))
+                            })?
+                            .0
+                            .id,
+                    ),
                 },
             };
-            let (id, token) = sotun_auth::service::create_api_token(pool, user.id, &name, tenant_id, days).await?;
+            let (id, token) =
+                sotun_auth::service::create_api_token(pool, user.id, &name, tenant_id, days)
+                    .await?;
             Ok(json!({ "id": id, "token": token, "note": "shown once; store it now" }))
         }
         TokenCmd::List { user } => {
@@ -197,7 +275,11 @@ pub async fn operator_principal(cfg: &Config, tenant: Option<&str>) -> Result<Pr
         Some(t) => Some(local_tenant(cfg, t).await?),
         None => None,
     };
-    Ok(Principal { operator: true, tenant_id, ..Principal::anonymous() })
+    Ok(Principal {
+        operator: true,
+        tenant_id,
+        ..Principal::anonymous()
+    })
 }
 
 // ---------------------------------------------------------------- MCP
@@ -213,7 +295,9 @@ pub async fn mcp_local(cfg: &Config, token: Option<String>, tenant: Option<Strin
             sotun_server::mcp_http::principal_for(&pool, &user, tenant.as_deref()).await?
         }
         None => {
-            tracing::warn!("no --token: serving MCP as the local operator (platform admin); pass a token to act as a user");
+            tracing::warn!(
+                "no --token: serving MCP as the local operator (platform admin); pass a token to act as a user"
+            );
             operator_principal(cfg, tenant.as_deref()).await?
         }
     };
@@ -240,14 +324,20 @@ pub async fn mcp_bridge(r: &Remote, tenant: Option<&str>) -> Result<()> {
                 let id = req.get("id").cloned();
                 match r.send("POST", &path, Some(&req), &[]).await {
                     Ok(resp) if resp.status == 202 => None,
-                    Ok(resp) if resp.status == 200 => serde_json::from_slice(&resp.body).ok().or_else(|| id.map(|i| rpc_error(i, -32603, "the server sent an unreadable reply"))),
+                    Ok(resp) if resp.status == 200 => {
+                        serde_json::from_slice(&resp.body).ok().or_else(|| {
+                            id.map(|i| rpc_error(i, -32603, "the server sent an unreadable reply"))
+                        })
+                    }
                     Ok(resp) => id.map(|i| rpc_error(i, -32000, &describe(&resp.error()))),
                     Err(e) => id.map(|i| rpc_error(i, -32000, &describe(&e))),
                 }
             }
         };
         if let Some(v) = reply {
-            out.write_all(format!("{v}\n").as_bytes()).await.map_err(io)?;
+            out.write_all(format!("{v}\n").as_bytes())
+                .await
+                .map_err(io)?;
             out.flush().await.map_err(io)?;
         }
     }
@@ -255,7 +345,15 @@ pub async fn mcp_bridge(r: &Remote, tenant: Option<&str>) -> Result<()> {
 }
 
 fn describe(e: &Error) -> String {
-    format!("{} ({}){}", e.code, e.status, e.detail.as_deref().map(|d| format!(": {d}")).unwrap_or_default())
+    format!(
+        "{} ({}){}",
+        e.code,
+        e.status,
+        e.detail
+            .as_deref()
+            .map(|d| format!(": {d}"))
+            .unwrap_or_default()
+    )
 }
 
 fn rpc_error(id: Value, code: i64, message: &str) -> Value {
@@ -267,7 +365,11 @@ fn rpc_error(id: Value, code: i64, message: &str) -> Value {
 /// `sotun gen openapi`: the OpenAPI 3.1 document of every HTTP capability and model route, built
 /// from the registry. Needs no database connection (the pool is never opened) and no
 /// `SOTUN_DATABASE_URL`.
-pub fn gen_openapi(out: Option<PathBuf>, apps: Option<PathBuf>, server_url: Option<String>) -> Result<Value> {
+pub fn gen_openapi(
+    out: Option<PathBuf>,
+    apps: Option<PathBuf>,
+    server_url: Option<String>,
+) -> Result<Value> {
     let mut cfg = match Config::from_env() {
         Ok(c) => c,
         Err(e) if e.code == "config.missing" => Config {
@@ -275,24 +377,33 @@ pub fn gen_openapi(out: Option<PathBuf>, apps: Option<PathBuf>, server_url: Opti
             owner_database_url: "postgres://offline@localhost/offline".into(),
             bind: "127.0.0.1:8700".parse().map_err(|_| Error::internal())?,
             data_dir: "./data".into(),
-            apps_dir: std::env::var("SOTUN_APPS_DIR").unwrap_or_else(|_| "./apps".into()).into(),
+            apps_dir: std::env::var("SOTUN_APPS_DIR")
+                .unwrap_or_else(|_| "./apps".into())
+                .into(),
             env: sotun_core::config::RunEnv::Dev,
-            public_url: std::env::var("SOTUN_PUBLIC_URL").unwrap_or_else(|_| "http://127.0.0.1:8700".into()),
+            public_url: std::env::var("SOTUN_PUBLIC_URL")
+                .unwrap_or_else(|_| "http://127.0.0.1:8700".into()),
         },
         Err(e) => return Err(e),
     };
     if let Some(a) = apps {
         cfg.apps_dir = a;
     }
-    let pool = PgPoolOptions::new().connect_lazy(&cfg.database_url).map_err(|e| Error::internal().detail(e.to_string()))?;
+    let pool = PgPoolOptions::new()
+        .connect_lazy(&cfg.database_url)
+        .map_err(|e| Error::internal().detail(e.to_string()))?;
     let kernel = sotun_server::build_kernel(&cfg, &pool)?;
     let url = server_url.unwrap_or_else(|| cfg.public_url.clone());
     let doc = sotun_server::openapi::build(&kernel, Some(&url));
     match out {
         Some(p) => {
-            let text = serde_json::to_string_pretty(&doc).map_err(|e| Error::internal().detail(e.to_string()))?;
-            std::fs::write(&p, text + "\n").map_err(|e| bad("cli.file", format!("cannot write `{}`: {e}", p.display())))?;
-            Ok(json!({ "written": p.display().to_string(), "paths": doc.get("paths").and_then(Value::as_object).map_or(0, |o| o.len()) }))
+            let text = serde_json::to_string_pretty(&doc)
+                .map_err(|e| Error::internal().detail(e.to_string()))?;
+            std::fs::write(&p, text + "\n")
+                .map_err(|e| bad("cli.file", format!("cannot write `{}`: {e}", p.display())))?;
+            Ok(
+                json!({ "written": p.display().to_string(), "paths": doc.get("paths").and_then(Value::as_object).map_or(0, |o| o.len()) }),
+            )
         }
         None => Ok(doc),
     }

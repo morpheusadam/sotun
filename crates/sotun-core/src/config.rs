@@ -37,13 +37,17 @@ impl Config {
         let _ = dotenvy::dotenv();
         let var = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
         let database_url = var("SOTUN_DATABASE_URL").ok_or_else(|| {
-            Error::new(500, "config.missing").detail("SOTUN_DATABASE_URL is not set (see .env.example)")
+            Error::new(500, "config.missing")
+                .detail("SOTUN_DATABASE_URL is not set (see .env.example)")
         })?;
-        let owner_database_url = var("SOTUN_OWNER_DATABASE_URL").unwrap_or_else(|| database_url.clone());
+        let owner_database_url =
+            var("SOTUN_OWNER_DATABASE_URL").unwrap_or_else(|| database_url.clone());
         let bind: SocketAddr = var("SOTUN_BIND")
             .unwrap_or_else(|| "127.0.0.1:8700".into())
             .parse()
-            .map_err(|_| Error::new(500, "config.invalid").detail("SOTUN_BIND must be host:port"))?;
+            .map_err(|_| {
+                Error::new(500, "config.invalid").detail("SOTUN_BIND must be host:port")
+            })?;
         let env = match var("SOTUN_ENV").as_deref() {
             Some("prod") | Some("production") => RunEnv::Prod,
             _ => RunEnv::Dev,
@@ -52,8 +56,12 @@ impl Config {
             database_url,
             owner_database_url,
             bind,
-            data_dir: var("SOTUN_DATA_DIR").unwrap_or_else(|| "./data".into()).into(),
-            apps_dir: var("SOTUN_APPS_DIR").unwrap_or_else(|| "./apps".into()).into(),
+            data_dir: var("SOTUN_DATA_DIR")
+                .unwrap_or_else(|| "./data".into())
+                .into(),
+            apps_dir: var("SOTUN_APPS_DIR")
+                .unwrap_or_else(|| "./apps".into())
+                .into(),
             env,
             public_url: var("SOTUN_PUBLIC_URL").unwrap_or_else(|| format!("http://{bind}")),
         })

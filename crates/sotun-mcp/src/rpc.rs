@@ -14,7 +14,11 @@ pub struct RpcError {
 
 impl RpcError {
     pub fn new(code: i64, message: impl Into<String>) -> Self {
-        Self { code, message: message.into(), data: None }
+        Self {
+            code,
+            message: message.into(),
+            data: None,
+        }
     }
     pub fn data(mut self, data: Value) -> Self {
         self.data = Some(data);
@@ -47,7 +51,11 @@ impl McpServer {
     pub async fn handle_bytes(&self, caller: &Caller, body: &[u8]) -> Option<Value> {
         match serde_json::from_slice::<Value>(body) {
             Ok(v) => self.handle_value(caller, v).await,
-            Err(e) => Some(RpcError::new(-32700, "parse error").data(json!(e.to_string())).to_json(Value::Null)),
+            Err(e) => Some(
+                RpcError::new(-32700, "parse error")
+                    .data(json!(e.to_string()))
+                    .to_json(Value::Null),
+            ),
         }
     }
 
@@ -63,7 +71,11 @@ impl McpServer {
                         out.push(r);
                     }
                 }
-                if out.is_empty() { None } else { Some(Value::Array(out)) }
+                if out.is_empty() {
+                    None
+                } else {
+                    Some(Value::Array(out))
+                }
             }
             other => self.handle_one(caller, other).await,
         }
@@ -71,7 +83,10 @@ impl McpServer {
 
     async fn handle_one(&self, caller: &Caller, msg: Value) -> Option<Value> {
         let Some(obj) = msg.as_object() else {
-            return Some(RpcError::new(-32600, "invalid request: expected a JSON object").to_json(Value::Null));
+            return Some(
+                RpcError::new(-32600, "invalid request: expected a JSON object")
+                    .to_json(Value::Null),
+            );
         };
         let id = obj.get("id").cloned();
         let method = obj.get("method").and_then(Value::as_str);
@@ -81,7 +96,10 @@ impl McpServer {
                 if obj.contains_key("result") || obj.contains_key("error") {
                     None
                 } else {
-                    Some(RpcError::new(-32600, "invalid request: no `method`").to_json(id.unwrap_or(Value::Null)))
+                    Some(
+                        RpcError::new(-32600, "invalid request: no `method`")
+                            .to_json(id.unwrap_or(Value::Null)),
+                    )
                 }
             }
             // Notification: never answered. Unknown ones are ignored.
@@ -91,7 +109,10 @@ impl McpServer {
             }
             (Some(m), Some(id)) => {
                 if !(id.is_string() || id.is_number()) {
-                    return Some(RpcError::new(-32600, "invalid request: `id` must be a string or a number").to_json(Value::Null));
+                    return Some(
+                        RpcError::new(-32600, "invalid request: `id` must be a string or a number")
+                            .to_json(Value::Null),
+                    );
                 }
                 let params = obj.get("params").cloned().unwrap_or(Value::Null);
                 Some(match self.dispatch(caller, m, params).await {
@@ -102,7 +123,12 @@ impl McpServer {
         }
     }
 
-    async fn dispatch(&self, caller: &Caller, method: &str, params: Value) -> Result<Value, RpcError> {
+    async fn dispatch(
+        &self,
+        caller: &Caller,
+        method: &str,
+        params: Value,
+    ) -> Result<Value, RpcError> {
         let p = match params {
             Value::Null => Map::new(),
             Value::Object(o) => o,
@@ -124,14 +150,24 @@ impl McpServer {
 fn cursor(p: &Map<String, Value>) -> Result<Option<usize>, RpcError> {
     match p.get("cursor") {
         None | Some(Value::Null) => Ok(None),
-        Some(Value::String(s)) => s.parse::<usize>().map(Some).map_err(|_| RpcError::invalid_params("invalid cursor")),
+        Some(Value::String(s)) => s
+            .parse::<usize>()
+            .map(Some)
+            .map_err(|_| RpcError::invalid_params("invalid cursor")),
         Some(_) => Err(RpcError::invalid_params("`cursor` must be a string")),
     }
 }
 
 fn initialize(p: &Map<String, Value>) -> Value {
-    let asked = p.get("protocolVersion").and_then(Value::as_str).unwrap_or(LATEST_PROTOCOL);
-    let version = if SUPPORTED_PROTOCOLS.contains(&asked) { asked } else { LATEST_PROTOCOL };
+    let asked = p
+        .get("protocolVersion")
+        .and_then(Value::as_str)
+        .unwrap_or(LATEST_PROTOCOL);
+    let version = if SUPPORTED_PROTOCOLS.contains(&asked) {
+        asked
+    } else {
+        LATEST_PROTOCOL
+    };
     json!({
         "protocolVersion": version,
         "capabilities": {
@@ -147,11 +183,17 @@ fn initialize(p: &Map<String, Value>) -> Value {
 pub(crate) const PAGE: usize = 200;
 
 /// Slice `items` for `cursor`; returns the page and the next cursor.
-pub(crate) fn page<T: Clone>(items: &[T], cursor: Option<usize>) -> Result<(Vec<T>, Option<String>), RpcError> {
+pub(crate) fn page<T: Clone>(
+    items: &[T],
+    cursor: Option<usize>,
+) -> Result<(Vec<T>, Option<String>), RpcError> {
     let start = cursor.unwrap_or(0);
     if start > items.len() {
         return Err(RpcError::invalid_params("invalid cursor"));
     }
     let end = (start + PAGE).min(items.len());
-    Ok((items[start..end].to_vec(), (end < items.len()).then(|| end.to_string())))
+    Ok((
+        items[start..end].to_vec(),
+        (end < items.len()).then(|| end.to_string()),
+    ))
 }

@@ -65,8 +65,16 @@ impl PolicySet {
     pub fn platform_defaults() -> Self {
         PolicySet {
             permit: vec![
-                Rule { roles: vec!["anyone".into()], capabilities: vec!["sotun.system.*".into()], ..Default::default() },
-                Rule { roles: vec!["*".into()], capabilities: vec!["sotun.me.*".into()], ..Default::default() },
+                Rule {
+                    roles: vec!["anyone".into()],
+                    capabilities: vec!["sotun.system.*".into()],
+                    ..Default::default()
+                },
+                Rule {
+                    roles: vec!["*".into()],
+                    capabilities: vec!["sotun.me.*".into()],
+                    ..Default::default()
+                },
             ],
             forbid: vec![],
         }
@@ -76,7 +84,8 @@ impl PolicySet {
     pub fn from_yaml(src: &str, file: &str) -> Result<Self> {
         let set: PolicySet = serde_yaml::from_str(src).map_err(|e| {
             Error::validation(vec![
-                FieldError::new(file, "policy.parse", e.to_string()).hint("see docs/definition-reference.md#policies"),
+                FieldError::new(file, "policy.parse", e.to_string())
+                    .hint("see docs/definition-reference.md#policies"),
             ])
         })?;
         set.validate(file)?;
@@ -88,22 +97,41 @@ impl PolicySet {
         for (kind, rules) in [("permit", &self.permit), ("forbid", &self.forbid)] {
             for (i, r) in rules.iter().enumerate() {
                 if r.roles.is_empty() {
-                    errs.push(FieldError::new(format!("{file}/{kind}/{i}/roles"), "policy.roles_empty", "at least one role"));
+                    errs.push(FieldError::new(
+                        format!("{file}/{kind}/{i}/roles"),
+                        "policy.roles_empty",
+                        "at least one role",
+                    ));
                 }
                 if r.capabilities.is_empty() {
-                    errs.push(FieldError::new(format!("{file}/{kind}/{i}/capabilities"), "policy.capabilities_empty", "at least one capability pattern"));
+                    errs.push(FieldError::new(
+                        format!("{file}/{kind}/{i}/capabilities"),
+                        "policy.capabilities_empty",
+                        "at least one capability pattern",
+                    ));
                 }
                 for (j, c) in r.capabilities.iter().enumerate() {
-                    if !c.split('.').all(|s| s == "*" || sotun_types::is_valid_key(s)) {
+                    if !c
+                        .split('.')
+                        .all(|s| s == "*" || sotun_types::is_valid_key(s))
+                    {
                         errs.push(
-                            FieldError::new(format!("{file}/{kind}/{i}/capabilities/{j}"), "policy.bad_pattern", format!("`{c}` is not a capability pattern"))
-                                .hint("dot-separated snake_case segments or `*`, e.g. `crm.lead.*`"),
+                            FieldError::new(
+                                format!("{file}/{kind}/{i}/capabilities/{j}"),
+                                "policy.bad_pattern",
+                                format!("`{c}` is not a capability pattern"),
+                            )
+                            .hint("dot-separated snake_case segments or `*`, e.g. `crm.lead.*`"),
                         );
                     }
                 }
             }
         }
-        if errs.is_empty() { Ok(()) } else { Err(Error::validation(errs)) }
+        if errs.is_empty() {
+            Ok(())
+        } else {
+            Err(Error::validation(errs))
+        }
     }
 
     pub fn merge(mut self, other: PolicySet) -> Self {
@@ -118,7 +146,8 @@ impl PolicySet {
             return Ok(());
         }
         if self.forbid.iter().any(|r| matches(r, p, capability, door)) {
-            return Err(Error::forbidden("authz.forbidden").detail(format!("`{capability}` is forbidden for your role")));
+            return Err(Error::forbidden("authz.forbidden")
+                .detail(format!("`{capability}` is forbidden for your role")));
         }
         if p.tenant_id.is_some() && p.is_tenant_admin() {
             return Ok(());
@@ -134,8 +163,15 @@ impl PolicySet {
 
     /// Rules that permit this capability for this principal: the record engine reads their
     /// `when` / `fields` to build row filters and field masks.
-    pub fn matching_permits<'a>(&'a self, p: &'a Principal, capability: &'a str, door: Door) -> impl Iterator<Item = &'a Rule> + 'a {
-        self.permit.iter().filter(move |r| matches(r, p, capability, door))
+    pub fn matching_permits<'a>(
+        &'a self,
+        p: &'a Principal,
+        capability: &'a str,
+        door: Door,
+    ) -> impl Iterator<Item = &'a Rule> + 'a {
+        self.permit
+            .iter()
+            .filter(move |r| matches(r, p, capability, door))
     }
 }
 
@@ -145,7 +181,11 @@ fn matches(r: &Rule, p: &Principal, capability: &str, door: Door) -> bool {
         "*" => p.user_id.is_some(),
         other => p.has_role(other),
     });
-    role_ok && (r.doors.is_empty() || r.doors.contains(&door)) && r.capabilities.iter().any(|pat| pattern_match(pat, capability))
+    role_ok
+        && (r.doors.is_empty() || r.doors.contains(&door))
+        && r.capabilities
+            .iter()
+            .any(|pat| pattern_match(pat, capability))
 }
 
 /// Segment-wise match; `*` matches one segment, a trailing `*` matches the rest.

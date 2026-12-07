@@ -23,8 +23,17 @@ pub fn is_semver(s: &str) -> bool {
     let core_end = s.find(['-', '+']).unwrap_or(s.len());
     let (core, rest) = s.split_at(core_end);
     let parts: Vec<&str> = core.split('.').collect();
-    let nums_ok = parts.len() == 3 && parts.iter().all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) && (p.len() == 1 || !p.starts_with('0')));
-    let rest_ok = rest.is_empty() || (rest.len() > 1 && rest[1..].bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-' || b == b'+'));
+    let nums_ok = parts.len() == 3
+        && parts.iter().all(|p| {
+            !p.is_empty()
+                && p.bytes().all(|b| b.is_ascii_digit())
+                && (p.len() == 1 || !p.starts_with('0'))
+        });
+    let rest_ok = rest.is_empty()
+        || (rest.len() > 1
+            && rest[1..]
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-' || b == b'+'));
     nums_ok && rest_ok
 }
 
@@ -45,7 +54,8 @@ pub fn is_date(s: &str) -> bool {
     if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
         return false;
     }
-    let (Some(y), Some(m), Some(d)) = (digits(&s[0..4]), digits(&s[5..7]), digits(&s[8..10])) else {
+    let (Some(y), Some(m), Some(d)) = (digits(&s[0..4]), digits(&s[5..7]), digits(&s[8..10]))
+    else {
         return false;
     };
     let dim = match m {
@@ -60,7 +70,9 @@ pub fn is_date(s: &str) -> bool {
 
 /// RFC 3339 timestamp with an explicit zone: `2026-12-08T10:30:00Z`, `...:00.123+01:00`.
 pub fn is_datetime(s: &str) -> bool {
-    let Some((date, time)) = s.split_once(['T', 't']) else { return false };
+    let Some((date, time)) = s.split_once(['T', 't']) else {
+        return false;
+    };
     if !is_date(date) {
         return false;
     }
@@ -81,7 +93,9 @@ pub fn is_datetime(s: &str) -> bool {
     if hb.len() != 3 || hb.iter().any(|p| p.len() != 2) {
         return false;
     }
-    let (Some(h), Some(m), Some(sec)) = (digits(hb[0]), digits(hb[1]), digits(hb[2])) else { return false };
+    let (Some(h), Some(m), Some(sec)) = (digits(hb[0]), digits(hb[1]), digits(hb[2])) else {
+        return false;
+    };
     if h > 23 || m > 59 || sec > 60 {
         return false;
     }
@@ -90,7 +104,10 @@ pub fn is_datetime(s: &str) -> bool {
     }
     let sign_ok = zone.starts_with('+') || zone.starts_with('-');
     let zb: Vec<&str> = zone[1..].split(':').collect();
-    sign_ok && zb.len() == 2 && zb.iter().all(|p| p.len() == 2) && matches!((digits(zb[0]), digits(zb[1])), (Some(h), Some(m)) if h <= 23 && m <= 59)
+    sign_ok
+        && zb.len() == 2
+        && zb.iter().all(|p| p.len() == 2)
+        && matches!((digits(zb[0]), digits(zb[1])), (Some(h), Some(m)) if h <= 23 && m <= 59)
 }
 
 /// Shape of a plain decimal literal `[+-]?digits[.digits]` (no exponent, no separators).
@@ -103,7 +120,10 @@ pub fn decimal_shape(s: &str) -> Option<(usize, usize)> {
         Some((i, f)) => (i, f),
         None => (body, ""),
     };
-    if int.is_empty() || !int.bytes().all(|b| b.is_ascii_digit()) || !frac.bytes().all(|b| b.is_ascii_digit()) {
+    if int.is_empty()
+        || !int.bytes().all(|b| b.is_ascii_digit())
+        || !frac.bytes().all(|b| b.is_ascii_digit())
+    {
         return None;
     }
     if body.contains('.') && frac.is_empty() {

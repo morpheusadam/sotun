@@ -10,8 +10,8 @@
 //! - [`router`]: `/api/v1/auth/*` routes.
 
 pub mod password;
-pub mod service;
 mod routes;
+pub mod service;
 
 pub use routes::router;
 pub use service::{AuthUser, AuthVia, MaybeUser, SESSION_COOKIE, User};

@@ -7,7 +7,6 @@
 //! guessing. One run reports every problem, not only the first.
 
 pub mod behaviour;
-pub mod validate_behaviour;
 pub mod cron;
 pub mod expr;
 pub mod filter;
@@ -15,14 +14,18 @@ pub mod loader;
 pub mod types;
 pub mod util;
 pub mod validate;
+pub mod validate_behaviour;
 
-pub use behaviour::{Bucket, GroupBy, JobDef, MeasureDef, MeasureOp, NotificationDef, ReportDef, StateList, TransitionDef, TransitionTier, WorkflowDef};
+pub use behaviour::{
+    Bucket, GroupBy, JobDef, MeasureDef, MeasureOp, NotificationDef, ReportDef, StateList,
+    TransitionDef, TransitionTier, WorkflowDef,
+};
 pub use cron::Cron;
 pub use expr::Expr;
 pub use filter::{Filter, Op};
 pub use loader::{load_app, norm};
 pub use types::{
-    AppDef, CheckDef, FieldDef, FieldType, I18n, IndexDef, ModelDef, OnDelete, RESERVED, RefTarget, STANDARD_VERBS, ViewDef, ViewKind, ViewSection,
-    system_column_type,
+    AppDef, CheckDef, FieldDef, FieldType, I18n, IndexDef, ModelDef, OnDelete, RESERVED, RefTarget,
+    STANDARD_VERBS, ViewDef, ViewKind, ViewSection, system_column_type,
 };
 pub use validate::{MAX_IDENT, column_type, dependency_order, validate_app, validate_apps};

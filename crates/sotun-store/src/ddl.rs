@@ -162,7 +162,12 @@ pub fn default_sql(f: &FieldDef) -> Option<String> {
         return None;
     }
     match f.ty {
-        FieldType::String | FieldType::Text | FieldType::Email | FieldType::Phone | FieldType::Url | FieldType::Enum => d.as_str().filter(|s| !s.contains('\0')).map(sql_str),
+        FieldType::String
+        | FieldType::Text
+        | FieldType::Email
+        | FieldType::Phone
+        | FieldType::Url
+        | FieldType::Enum => d.as_str().filter(|s| !s.contains('\0')).map(sql_str),
         FieldType::Int => d.as_i64().map(|n| n.to_string()),
         FieldType::Bool => d.as_bool().map(|b| b.to_string()),
         FieldType::Decimal | FieldType::Money => {
@@ -189,13 +194,29 @@ pub fn default_sql(f: &FieldDef) -> Option<String> {
 }
 
 fn system_cols() -> Vec<ColSpec> {
-    let c = |name: &str, ty: &str, nn: bool, def: Option<&str>| ColSpec { name: name.into(), ty: ty.into(), not_null: nn, default: def.map(String::from), renamed_from: None };
+    let c = |name: &str, ty: &str, nn: bool, def: Option<&str>| ColSpec {
+        name: name.into(),
+        ty: ty.into(),
+        not_null: nn,
+        default: def.map(String::from),
+        renamed_from: None,
+    };
     vec![
         c("id", "uuid", true, None),
         c("tenant_id", "uuid", true, Some("sotun.tid()")),
-        c("created_at", "timestamp with time zone", true, Some("now()")),
+        c(
+            "created_at",
+            "timestamp with time zone",
+            true,
+            Some("now()"),
+        ),
         c("created_by", "uuid", false, Some("sotun.uid()")),
-        c("updated_at", "timestamp with time zone", true, Some("now()")),
+        c(
+            "updated_at",
+            "timestamp with time zone",
+            true,
+            Some("now()"),
+        ),
         c("updated_by", "uuid", false, Some("sotun.uid()")),
         c("archived_at", "timestamp with time zone", false, None),
         c("version", "bigint", true, Some("1")),
@@ -204,7 +225,9 @@ fn system_cols() -> Vec<ColSpec> {
 
 fn dedupe_cols(sets: Vec<Vec<String>>) -> Vec<Vec<String>> {
     let mut seen: HashSet<Vec<String>> = HashSet::new();
-    sets.into_iter().filter(|s| seen.insert(s.clone())).collect()
+    sets.into_iter()
+        .filter(|s| seen.insert(s.clone()))
+        .collect()
 }
 
 fn fk_obj(schema: &str, table: &str, col: &str, target: &str, on_delete: &str) -> Obj {
@@ -222,24 +245,68 @@ fn fk_obj(schema: &str, table: &str, col: &str, target: &str, on_delete: &str) -
     }
 }
 
-fn index_obj(schema: &str, table: &str, cols: &[String], unique: bool, partial: bool, label: &str) -> Obj {
+fn index_obj(
+    schema: &str,
+    table: &str,
+    cols: &[String],
+    unique: bool,
+    partial: bool,
+    label: &str,
+) -> Obj {
     let kind = if unique { "u" } else { "i" };
     let joined = cols.join(",");
-    let name = obj_name(kind, table, if label.is_empty() { &joined } else { label }, &format!("{joined}|{partial}"));
+    let name = obj_name(
+        kind,
+        table,
+        if label.is_empty() { &joined } else { label },
+        &format!("{joined}|{partial}"),
+    );
     let list = cols.iter().map(|c| q(c)).collect::<Vec<_>>().join(", ");
     Obj {
-        sql: format!("create {}index {} on {} ({list}){}", if unique { "unique " } else { "" }, q(&name), qt(schema, table), if partial { " where \"archived_at\" is null" } else { "" }),
-        summary: format!("{} index on {table} ({joined})", if unique { "unique" } else { "plain" }),
+        sql: format!(
+            "create {}index {} on {} ({list}){}",
+            if unique { "unique " } else { "" },
+            q(&name),
+            qt(schema, table),
+            if partial {
+                " where \"archived_at\" is null"
+            } else {
+                ""
+            }
+        ),
+        summary: format!(
+            "{} index on {table} ({joined})",
+            if unique { "unique" } else { "plain" }
+        ),
         name,
     }
 }
 
 /// Desired tables of one model (its own table plus one join table per many2many field).
-fn model_specs(catalog: &Catalog, schema: &str, app_ord: usize, app: &AppDef, key: &str, m: &ModelDef, out: &mut Vec<TableSpec>) -> Result<()> {
+fn model_specs(
+    catalog: &Catalog,
+    schema: &str,
+    app_ord: usize,
+    app: &AppDef,
+    key: &str,
+    m: &ModelDef,
+    out: &mut Vec<TableSpec>,
+) -> Result<()> {
     let table = app.table_name(key);
     let mut cols = system_cols();
     for (fk, f) in m.stored_fields() {
-        cols.push(ColSpec { name: fk.clone(), ty: pg_ty(f.ty, f.scale.or(Some(f.effective_scale())).filter(|_| f.ty.is_numeric())), not_null: f.required, default: default_sql(f), renamed_from: f.renamed_from.clone() });
+        cols.push(ColSpec {
+            name: fk.clone(),
+            ty: pg_ty(
+                f.ty,
+                f.scale
+                    .or(Some(f.effective_scale()))
+                    .filter(|_| f.ty.is_numeric()),
+            ),
+            not_null: f.required,
+            default: default_sql(f),
+            renamed_from: f.renamed_from.clone(),
+        });
     }
     let mut constraints: Vec<Obj> = vec![];
     let mut plain: Vec<Vec<String>> = vec![];
@@ -248,7 +315,13 @@ fn model_specs(catalog: &Catalog, schema: &str, app_ord: usize, app: &AppDef, ke
         if f.ty == FieldType::Ref
             && let Some(Target::Model(t)) = catalog.target(app, f)
         {
-            constraints.push(fk_obj(schema, &table, fk, &catalog.table(&t), f.on_delete().sql()));
+            constraints.push(fk_obj(
+                schema,
+                &table,
+                fk,
+                &catalog.table(&t),
+                f.on_delete().sql(),
+            ));
             plain.push(vec![fk.clone()]);
         }
         if f.unique {
@@ -260,7 +333,11 @@ fn model_specs(catalog: &Catalog, schema: &str, app_ord: usize, app: &AppDef, ke
     }
     uniq.extend(m.unique.iter().cloned());
     for ix in &m.indexes {
-        if ix.unique { uniq.push(ix.fields.clone()) } else { plain.push(ix.fields.clone()) }
+        if ix.unique {
+            uniq.push(ix.fields.clone())
+        } else {
+            plain.push(ix.fields.clone())
+        }
     }
     let mut indexes: Vec<Obj> = vec![];
     let uniq = dedupe_cols(uniq);
@@ -274,9 +351,24 @@ fn model_specs(catalog: &Catalog, schema: &str, app_ord: usize, app: &AppDef, ke
     }
     for c in &m.constraints {
         let mut binds: Vec<Typed> = vec![];
-        let expr = Compiler { model: m, literal: true, alias: "", allowed: None, binds: &mut binds }.compile(&c.check)?;
+        let expr = Compiler {
+            model: m,
+            literal: true,
+            alias: "",
+            allowed: None,
+            binds: &mut binds,
+        }
+        .compile(&c.check)?;
         let name = obj_name("c", &table, &c.name, &format!("{}|{expr}", c.name));
-        constraints.push(Obj { sql: format!("alter table {} add constraint {} check ({expr})", qt(schema, &table), q(&name)), summary: format!("check `{}` on {table}", c.name), name });
+        constraints.push(Obj {
+            sql: format!(
+                "alter table {} add constraint {} check ({expr})",
+                qt(schema, &table),
+                q(&name)
+            ),
+            summary: format!("check `{}` on {table}", c.name),
+            name,
+        });
     }
     out.push(TableSpec {
         app: app.app.clone(),
@@ -293,20 +385,43 @@ fn model_specs(catalog: &Catalog, schema: &str, app_ord: usize, app: &AppDef, ke
             continue;
         }
         let jt = join_table(&app.app, key, fk);
-        let col = |name: &str, ty: &str, nn: bool, def: Option<&str>| ColSpec { name: name.into(), ty: ty.into(), not_null: nn, default: def.map(String::from), renamed_from: None };
+        let col = |name: &str, ty: &str, nn: bool, def: Option<&str>| ColSpec {
+            name: name.into(),
+            ty: ty.into(),
+            not_null: nn,
+            default: def.map(String::from),
+            renamed_from: None,
+        };
         let mut cs = vec![fk_obj(schema, &jt, "left_id", &table, "cascade")];
         if let Some(Target::Model(t)) = catalog.target(app, f) {
-            cs.push(fk_obj(schema, &jt, "right_id", &catalog.table(&t), "cascade"));
+            cs.push(fk_obj(
+                schema,
+                &jt,
+                "right_id",
+                &catalog.table(&t),
+                "cascade",
+            ));
         }
         out.push(TableSpec {
             app: app.app.clone(),
             app_ord,
             name: jt.clone(),
             renamed_from: None,
-            cols: vec![col("left_id", "uuid", true, None), col("right_id", "uuid", true, None), col("tenant_id", "uuid", true, Some("sotun.tid()"))],
+            cols: vec![
+                col("left_id", "uuid", true, None),
+                col("right_id", "uuid", true, None),
+                col("tenant_id", "uuid", true, Some("sotun.tid()")),
+            ],
             pk: vec!["left_id".into(), "right_id".into()],
             constraints: cs,
-            indexes: vec![index_obj(schema, &jt, &["right_id".to_string()], false, false, "")],
+            indexes: vec![index_obj(
+                schema,
+                &jt,
+                &["right_id".to_string()],
+                false,
+                false,
+                "",
+            )],
         });
     }
     Ok(())
@@ -329,7 +444,10 @@ pub fn fingerprint(specs: &[TableSpec]) -> String {
     for t in specs {
         s.push_str(&format!("T {} {:?}\n", t.name, t.renamed_from));
         for c in &t.cols {
-            s.push_str(&format!("C {} {} {} {:?} {:?}\n", c.name, c.ty, c.not_null, c.default, c.renamed_from));
+            s.push_str(&format!(
+                "C {} {} {} {:?} {:?}\n",
+                c.name, c.ty, c.not_null, c.default, c.renamed_from
+            ));
         }
         for o in t.constraints.iter().chain(&t.indexes) {
             s.push_str(&format!("O {}\n", o.name));
@@ -343,7 +461,9 @@ pub fn fingerprint(specs: &[TableSpec]) -> String {
 fn norm_default(s: &str) -> String {
     let lower = s.to_lowercase();
     let head = lower.split("::").next().unwrap_or("");
-    head.chars().filter(|c| !matches!(c, '\'' | ' ' | '(' | ')')).collect()
+    head.chars()
+        .filter(|c| !matches!(c, '\'' | ' ' | '(' | ')'))
+        .collect()
 }
 
 fn json_literal(s: &str) -> Option<Value> {
@@ -369,7 +489,11 @@ fn default_eq(ty: &str, want: &Option<String>, live: &Option<String>) -> bool {
                     _ => norm_default(w) == norm_default(l),
                 };
             }
-            if ty == "timestamp with time zone" && !w.contains("now()") && !l.contains("now()") && !l.to_lowercase().contains("current_") {
+            if ty == "timestamp with time zone"
+                && !w.contains("now()")
+                && !l.contains("now()")
+                && !l.to_lowercase().contains("current_")
+            {
                 return digits14(w) == digits14(l);
             }
             norm_default(w) == norm_default(l)
@@ -407,8 +531,23 @@ struct Out {
 }
 
 impl Out {
-    fn add(&mut self, kind: StepKind, stage: u8, t: &TableSpec, summary: impl Into<String>, sql: impl Into<String>) {
-        self.steps.push(Step { kind, app: t.app.clone(), summary: summary.into(), sql: sql.into(), stage, app_ord: t.app_ord, drops: None });
+    fn add(
+        &mut self,
+        kind: StepKind,
+        stage: u8,
+        t: &TableSpec,
+        summary: impl Into<String>,
+        sql: impl Into<String>,
+    ) {
+        self.steps.push(Step {
+            kind,
+            app: t.app.clone(),
+            summary: summary.into(),
+            sql: sql.into(),
+            stage,
+            app_ord: t.app_ord,
+            drops: None,
+        });
     }
 }
 
@@ -424,18 +563,38 @@ fn col_def(c: &ColSpec, with_not_null: bool) -> String {
 }
 
 fn create_table_sql(schema: &str, t: &TableSpec) -> String {
-    let cols = t.cols.iter().map(|c| col_def(c, true)).collect::<Vec<_>>().join(", ");
+    let cols = t
+        .cols
+        .iter()
+        .map(|c| col_def(c, true))
+        .collect::<Vec<_>>()
+        .join(", ");
     let pk = t.pk.iter().map(|c| q(c)).collect::<Vec<_>>().join(", ");
-    format!("create table {} ({cols}, primary key ({pk}))", qt(schema, &t.name))
+    format!(
+        "create table {} ({cols}, primary key ({pk}))",
+        qt(schema, &t.name)
+    )
 }
 
 fn rls_steps(out: &mut Out, schema: &str, t: &TableSpec, stage: u8, lt: Option<&LiveTable>) {
     let tbl = qt(schema, &t.name);
     if lt.is_none_or(|l| !l.rls) {
-        out.add(StepKind::Safe, stage, t, format!("enable row level security on {}", t.name), format!("alter table {tbl} enable row level security"));
+        out.add(
+            StepKind::Safe,
+            stage,
+            t,
+            format!("enable row level security on {}", t.name),
+            format!("alter table {tbl} enable row level security"),
+        );
     }
     if lt.is_none_or(|l| !l.forced) {
-        out.add(StepKind::Safe, stage, t, format!("force row level security on {}", t.name), format!("alter table {tbl} force row level security"));
+        out.add(
+            StepKind::Safe,
+            stage,
+            t,
+            format!("force row level security on {}", t.name),
+            format!("alter table {tbl} force row level security"),
+        );
     }
     if lt.is_none_or(|l| !l.policy) {
         out.add(
@@ -447,7 +606,13 @@ fn rls_steps(out: &mut Out, schema: &str, t: &TableSpec, stage: u8, lt: Option<&
         );
     }
     if lt.is_none_or(|l| !l.granted) {
-        out.add(StepKind::Safe, stage, t, format!("grant access on {} to the app role", t.name), format!("grant select, insert, update, delete on table {tbl} to sotun_app"));
+        out.add(
+            StepKind::Safe,
+            stage,
+            t,
+            format!("grant access on {} to the app role", t.name),
+            format!("grant select, insert, update, delete on table {tbl} to sotun_app"),
+        );
     }
 }
 
@@ -456,7 +621,13 @@ fn rls_steps(out: &mut Out, schema: &str, t: &TableSpec, stage: u8, lt: Option<&
 /// `manifests`: tables each app owned after its last migration (to detect dropped models).
 /// `nonempty`: probe results; unknown tables are assumed non-empty (conservative) and listed in
 /// `Plan::probes` so the caller can probe and plan again.
-pub fn plan(schema: &str, specs: &[TableSpec], live: &Live, manifests: &HashMap<String, Vec<String>>, nonempty: &HashMap<String, bool>) -> Plan {
+pub fn plan(
+    schema: &str,
+    specs: &[TableSpec],
+    live: &Live,
+    manifests: &HashMap<String, Vec<String>>,
+    nonempty: &HashMap<String, bool>,
+) -> Plan {
     let mut out = Out { steps: vec![] };
     let mut probes: Vec<String> = vec![];
     let desired: HashSet<&str> = specs.iter().map(|t| t.name.as_str()).collect();
@@ -466,12 +637,25 @@ pub fn plan(schema: &str, specs: &[TableSpec], live: &Live, manifests: &HashMap<
         let existing: Option<String> = if live.tables.contains_key(&t.name) {
             Some(t.name.clone())
         } else {
-            t.renamed_from.clone().filter(|o| live.tables.contains_key(o) && !desired.contains(o.as_str()))
+            t.renamed_from
+                .clone()
+                .filter(|o| live.tables.contains_key(o) && !desired.contains(o.as_str()))
         };
-        let want_names: HashSet<&str> = t.constraints.iter().chain(&t.indexes).map(|o| o.name.as_str()).collect();
+        let want_names: HashSet<&str> = t
+            .constraints
+            .iter()
+            .chain(&t.indexes)
+            .map(|o| o.name.as_str())
+            .collect();
 
         let Some(old_name) = existing else {
-            out.add(StepKind::Safe, 1, t, format!("create table {}", t.name), create_table_sql(schema, t));
+            out.add(
+                StepKind::Safe,
+                1,
+                t,
+                format!("create table {}", t.name),
+                create_table_sql(schema, t),
+            );
             rls_steps(&mut out, schema, t, 1, None);
             for o in t.constraints.iter().chain(&t.indexes) {
                 out.add(StepKind::Safe, 2, t, o.summary.clone(), o.sql.clone());
@@ -482,20 +666,46 @@ pub fn plan(schema: &str, specs: &[TableSpec], live: &Live, manifests: &HashMap<
         let cur = qt(schema, &old_name);
 
         // stage 0: stale managed objects go first (they may depend on columns about to change)
-        let mut stale: Vec<&String> = lt.constraints.iter().filter(|n| !want_names.contains(n.as_str())).collect();
+        let mut stale: Vec<&String> = lt
+            .constraints
+            .iter()
+            .filter(|n| !want_names.contains(n.as_str()))
+            .collect();
         stale.sort();
         for n in stale {
-            out.add(StepKind::Safe, 0, t, format!("drop constraint {n}"), format!("alter table {cur} drop constraint {}", q(n)));
+            out.add(
+                StepKind::Safe,
+                0,
+                t,
+                format!("drop constraint {n}"),
+                format!("alter table {cur} drop constraint {}", q(n)),
+            );
         }
-        let mut stale_ix: Vec<&String> = lt.indexes.iter().filter(|n| !want_names.contains(n.as_str())).collect();
+        let mut stale_ix: Vec<&String> = lt
+            .indexes
+            .iter()
+            .filter(|n| !want_names.contains(n.as_str()))
+            .collect();
         stale_ix.sort();
         for n in stale_ix {
-            out.add(StepKind::Safe, 0, t, format!("drop index {n}"), format!("drop index {}", qt(schema, n)));
+            out.add(
+                StepKind::Safe,
+                0,
+                t,
+                format!("drop index {n}"),
+                format!("drop index {}", qt(schema, n)),
+            );
         }
 
         if old_name != t.name {
             renamed_old.insert(old_name.clone());
-            out.add(StepKind::Safe, 1, t, format!("rename table {old_name} to {}", t.name), format!("alter table {cur} rename to {}", q(&t.name)));
+            out.add(
+                StepKind::Safe,
+                1,
+                t,
+                format!("rename table {old_name} to {}", t.name),
+                format!("alter table {cur} rename to {}", q(&t.name)),
+            );
         }
         let tbl = qt(schema, &t.name);
 
@@ -525,14 +735,30 @@ pub fn plan(schema: &str, specs: &[TableSpec], live: &Live, manifests: &HashMap<
                 && lt.cols.contains_key(old)
                 && !want_cols.contains(old.as_str())
             {
-                out.add(StepKind::Safe, 1, t, format!("rename column {}.{old} to {}", t.name, c.name), format!("alter table {tbl} rename column {} to {}", q(old), q(&c.name)));
+                out.add(
+                    StepKind::Safe,
+                    1,
+                    t,
+                    format!("rename column {}.{old} to {}", t.name, c.name),
+                    format!(
+                        "alter table {tbl} rename column {} to {}",
+                        q(old),
+                        q(&c.name)
+                    ),
+                );
                 lc = lt.cols.get(old);
                 live_name = old.clone();
             }
             matched.insert(live_name);
             let Some(lc) = lc else {
                 let nn = c.not_null && (c.default.is_some() || empty(&mut probes));
-                out.add(StepKind::Safe, 1, t, format!("add column {}.{}", t.name, c.name), format!("alter table {tbl} add column {}", col_def(c, nn)));
+                out.add(
+                    StepKind::Safe,
+                    1,
+                    t,
+                    format!("add column {}.{}", t.name, c.name),
+                    format!("alter table {tbl} add column {}", col_def(c, nn)),
+                );
                 if c.not_null && !nn {
                     out.add(
                         StepKind::Notice,
@@ -545,37 +771,111 @@ pub fn plan(schema: &str, specs: &[TableSpec], live: &Live, manifests: &HashMap<
                 continue;
             };
             if lc.ty != c.ty {
-                let kind = if widening(&lc.ty, &c.ty) { StepKind::Safe } else { StepKind::Destructive };
+                let kind = if widening(&lc.ty, &c.ty) {
+                    StepKind::Safe
+                } else {
+                    StepKind::Destructive
+                };
                 out.add(
                     kind,
                     1,
                     t,
-                    format!("change type of {}.{} from {} to {}", t.name, c.name, lc.ty, c.ty),
-                    format!("alter table {tbl} alter column {} type {} using {}::{}", q(&c.name), c.ty, q(&c.name), c.ty),
+                    format!(
+                        "change type of {}.{} from {} to {}",
+                        t.name, c.name, lc.ty, c.ty
+                    ),
+                    format!(
+                        "alter table {tbl} alter column {} type {} using {}::{}",
+                        q(&c.name),
+                        c.ty,
+                        q(&c.name),
+                        c.ty
+                    ),
                 );
             }
             if !default_eq(&c.ty, &c.default, &lc.default) {
                 match &c.default {
-                    Some(d) => out.add(StepKind::Safe, 1, t, format!("set default of {}.{}", t.name, c.name), format!("alter table {tbl} alter column {} set default {d}", q(&c.name))),
-                    None => out.add(StepKind::Safe, 1, t, format!("drop default of {}.{}", t.name, c.name), format!("alter table {tbl} alter column {} drop default", q(&c.name))),
+                    Some(d) => out.add(
+                        StepKind::Safe,
+                        1,
+                        t,
+                        format!("set default of {}.{}", t.name, c.name),
+                        format!(
+                            "alter table {tbl} alter column {} set default {d}",
+                            q(&c.name)
+                        ),
+                    ),
+                    None => out.add(
+                        StepKind::Safe,
+                        1,
+                        t,
+                        format!("drop default of {}.{}", t.name, c.name),
+                        format!("alter table {tbl} alter column {} drop default", q(&c.name)),
+                    ),
                 }
             }
             if c.not_null && !lc.not_null {
                 if let Some(d) = &c.default {
-                    out.add(StepKind::Safe, 1, t, format!("fill empty {}.{} with its default", t.name, c.name), format!("update {tbl} set {} = {d} where {} is null", q(&c.name), q(&c.name)));
-                    out.add(StepKind::Safe, 1, t, format!("set not null on {}.{}", t.name, c.name), format!("alter table {tbl} alter column {} set not null", q(&c.name)));
+                    out.add(
+                        StepKind::Safe,
+                        1,
+                        t,
+                        format!("fill empty {}.{} with its default", t.name, c.name),
+                        format!(
+                            "update {tbl} set {} = {d} where {} is null",
+                            q(&c.name),
+                            q(&c.name)
+                        ),
+                    );
+                    out.add(
+                        StepKind::Safe,
+                        1,
+                        t,
+                        format!("set not null on {}.{}", t.name, c.name),
+                        format!("alter table {tbl} alter column {} set not null", q(&c.name)),
+                    );
                 } else if empty(&mut probes) {
-                    out.add(StepKind::Safe, 1, t, format!("set not null on {}.{}", t.name, c.name), format!("alter table {tbl} alter column {} set not null", q(&c.name)));
+                    out.add(
+                        StepKind::Safe,
+                        1,
+                        t,
+                        format!("set not null on {}.{}", t.name, c.name),
+                        format!("alter table {tbl} alter column {} set not null", q(&c.name)),
+                    );
                 } else {
-                    out.add(StepKind::Notice, 1, t, format!("{}.{} is now required but has rows and no default: left nullable", t.name, c.name), String::new());
+                    out.add(
+                        StepKind::Notice,
+                        1,
+                        t,
+                        format!(
+                            "{}.{} is now required but has rows and no default: left nullable",
+                            t.name, c.name
+                        ),
+                        String::new(),
+                    );
                 }
             } else if !c.not_null && lc.not_null {
-                out.add(StepKind::Safe, 1, t, format!("drop not null on {}.{}", t.name, c.name), format!("alter table {tbl} alter column {} drop not null", q(&c.name)));
+                out.add(
+                    StepKind::Safe,
+                    1,
+                    t,
+                    format!("drop not null on {}.{}", t.name, c.name),
+                    format!(
+                        "alter table {tbl} alter column {} drop not null",
+                        q(&c.name)
+                    ),
+                );
             }
         }
         for lname in lt.cols.keys() {
             if !matched.contains(lname) {
-                out.add(StepKind::Destructive, 1, t, format!("drop column {}.{lname}", t.name), format!("alter table {tbl} drop column {}", q(lname)));
+                out.add(
+                    StepKind::Destructive,
+                    1,
+                    t,
+                    format!("drop column {}.{lname}", t.name),
+                    format!("alter table {tbl} drop column {}", q(lname)),
+                );
             }
         }
 
@@ -591,14 +891,20 @@ pub fn plan(schema: &str, specs: &[TableSpec], live: &Live, manifests: &HashMap<
     let mut dropped: Vec<(&String, &String)> = vec![];
     for (app, tables) in manifests {
         for tn in tables {
-            if !desired.contains(tn.as_str()) && live.tables.contains_key(tn) && !renamed_old.contains(tn) {
+            if !desired.contains(tn.as_str())
+                && live.tables.contains_key(tn)
+                && !renamed_old.contains(tn)
+            {
                 dropped.push((app, tn));
             }
         }
     }
     dropped.sort();
     for (app, tn) in dropped {
-        let ord = specs.iter().find(|s| &s.app == app).map_or(usize::MAX, |s| s.app_ord);
+        let ord = specs
+            .iter()
+            .find(|s| &s.app == app)
+            .map_or(usize::MAX, |s| s.app_ord);
         out.steps.push(Step {
             kind: StepKind::Destructive,
             app: app.clone(),
@@ -613,21 +919,39 @@ pub fn plan(schema: &str, specs: &[TableSpec], live: &Live, manifests: &HashMap<
     out.steps.sort_by_key(|s| (s.stage, s.app_ord));
     let mut manifest: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for t in specs {
-        manifest.entry(t.app.clone()).or_default().push(t.name.clone());
+        manifest
+            .entry(t.app.clone())
+            .or_default()
+            .push(t.name.clone());
     }
     probes.sort();
     probes.dedup();
-    Plan { schema: schema.to_string(), fingerprint: fingerprint(specs), steps: out.steps, manifest, probes }
+    Plan {
+        schema: schema.to_string(),
+        fingerprint: fingerprint(specs),
+        steps: out.steps,
+        manifest,
+        probes,
+    }
 }
 
 /// The plan against an empty database: every table, constraint and index of the apps.
 pub fn plan_fresh(catalog: &Catalog) -> Result<Plan> {
     let schema = crate::names::schema_name(uuid::Uuid::nil());
     let sp = specs(catalog, &schema)?;
-    Ok(plan(&schema, &sp, &Live::default(), &HashMap::new(), &HashMap::new()))
+    Ok(plan(
+        &schema,
+        &sp,
+        &Live::default(),
+        &HashMap::new(),
+        &HashMap::new(),
+    ))
 }
 
 /// Table name of a model (convenience for callers outside this module).
 pub fn table_of(catalog: &Catalog, m: &ModelRef) -> Result<String> {
-    catalog.model(m).map(|(a, _)| a.table_name(&m.model)).map_err(|e: Error| e)
+    catalog
+        .model(m)
+        .map(|(a, _)| a.table_name(&m.model))
+        .map_err(|e: Error| e)
 }

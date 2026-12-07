@@ -34,7 +34,10 @@ impl Cron {
         };
         let parts: Vec<&str> = expanded.split_whitespace().collect();
         if parts.len() != 5 {
-            return Err(format!("expected 5 fields (minute hour day-of-month month day-of-week), found {}", parts.len()));
+            return Err(format!(
+                "expected 5 fields (minute hour day-of-month month day-of-week), found {}",
+                parts.len()
+            ));
         }
         let minute = field(parts[0], 0, 59, "minute")?;
         let hour = field(parts[1], 0, 23, "hour")?;
@@ -42,7 +45,11 @@ impl Cron {
         let month = field(parts[3], 1, 12, "month")?;
         let dow_raw = field(parts[4], 0, 7, "day-of-week")?;
         // 7 is Sunday too
-        let dow = (if dow_raw >> 7 & 1 == 1 { (dow_raw & 0x7f) | 1 } else { dow_raw & 0x7f }) as u8;
+        let dow = (if dow_raw >> 7 & 1 == 1 {
+            (dow_raw & 0x7f) | 1
+        } else {
+            dow_raw & 0x7f
+        }) as u8;
         Ok(Cron {
             minute,
             hour: hour as u32,
@@ -57,7 +64,10 @@ impl Cron {
     /// Does the minute of `t` (UTC) match?
     pub fn matches(&self, t: OffsetDateTime) -> bool {
         let t = t.to_offset(time::UtcOffset::UTC);
-        if self.minute >> t.minute() & 1 == 0 || self.hour >> t.hour() & 1 == 0 || self.month >> (t.month() as u8) & 1 == 0 {
+        if self.minute >> t.minute() & 1 == 0
+            || self.hour >> t.hour() & 1 == 0
+            || self.month >> (t.month() as u8) & 1 == 0
+        {
             return false;
         }
         let dom_ok = self.dom >> t.day() & 1 == 1;
@@ -75,7 +85,9 @@ impl Cron {
     pub fn latest_slot(&self, now: OffsetDateTime, lookback_min: u32) -> Option<OffsetDateTime> {
         let now = now.to_offset(time::UtcOffset::UTC);
         let base = now.replace_second(0).ok()?.replace_nanosecond(0).ok()?;
-        (0..=lookback_min as i64).map(|i| base - Duration::minutes(i)).find(|t| self.matches(*t))
+        (0..=lookback_min as i64)
+            .map(|i| base - Duration::minutes(i))
+            .find(|t| self.matches(*t))
     }
 }
 
@@ -88,7 +100,9 @@ fn field(src: &str, lo: u32, hi: u32, name: &str) -> Result<u64, String> {
         }
         let (range, step) = match item.split_once('/') {
             Some((r, s)) => {
-                let n: u32 = s.parse().map_err(|_| format!("{name}: step `{s}` is not a number"))?;
+                let n: u32 = s
+                    .parse()
+                    .map_err(|_| format!("{name}: step `{s}` is not a number"))?;
                 if n == 0 {
                     return Err(format!("{name}: step must be at least 1"));
                 }
@@ -118,5 +132,6 @@ fn field(src: &str, lo: u32, hi: u32, name: &str) -> Result<u64, String> {
 }
 
 fn num(s: &str, name: &str) -> Result<u32, String> {
-    s.parse().map_err(|_| format!("{name}: `{s}` is not a number"))
+    s.parse()
+        .map_err(|_| format!("{name}: `{s}` is not a number"))
 }

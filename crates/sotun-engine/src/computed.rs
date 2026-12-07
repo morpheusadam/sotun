@@ -47,7 +47,12 @@ fn order(items: Vec<Item>) -> Vec<Item> {
     let mut out = Vec::with_capacity(items.len());
     let mut rest = items;
     while !rest.is_empty() {
-        let (ready, wait): (Vec<Item>, Vec<Item>) = rest.into_iter().partition(|i| i.expr.refs().iter().all(|r| *r == i.name || !names.contains(r) || done.contains(r)));
+        let (ready, wait): (Vec<Item>, Vec<Item>) = rest.into_iter().partition(|i| {
+            i.expr
+                .refs()
+                .iter()
+                .all(|r| *r == i.name || !names.contains(r) || done.contains(r))
+        });
         if ready.is_empty() {
             // a cycle (the validator rejects them); keep the remaining items rather than loop
             out.extend(wait);
@@ -71,13 +76,21 @@ impl Plan {
             let Some(src) = &f.compute else { continue };
             match Expr::parse(src) {
                 Ok(expr) => {
-                    let item = Item { name: name.clone(), expr };
+                    let item = Item {
+                        name: name.clone(),
+                        expr,
+                    };
                     if f.stored { s.push(item) } else { v.push(item) }
                 }
-                Err(e) => tracing::warn!(field = %name, error = %e, "computed field skipped: bad expression"),
+                Err(e) => {
+                    tracing::warn!(field = %name, error = %e, "computed field skipped: bad expression")
+                }
             }
         }
-        Plan { virtuals: order(v), stored: order(s) }
+        Plan {
+            virtuals: order(v),
+            stored: order(s),
+        }
     }
 
     /// Callers may not write a stored computed field.
@@ -86,9 +99,23 @@ impl Plan {
             .stored
             .iter()
             .filter(|i| fields.contains_key(&i.name))
-            .map(|i| FieldError::new(format!("/fields/{}", i.name), "validation.readonly", format!("`{}` is computed by the engine and cannot be written", i.name)).hint("remove it from the input"))
+            .map(|i| {
+                FieldError::new(
+                    format!("/fields/{}", i.name),
+                    "validation.readonly",
+                    format!(
+                        "`{}` is computed by the engine and cannot be written",
+                        i.name
+                    ),
+                )
+                .hint("remove it from the input")
+            })
             .collect();
-        if errs.is_empty() { Ok(()) } else { Err(Error::validation(errs)) }
+        if errs.is_empty() {
+            Ok(())
+        } else {
+            Err(Error::validation(errs))
+        }
     }
 
     fn is_virtual(&self, name: &str) -> bool {
@@ -98,12 +125,22 @@ impl Plan {
     /// Prepare a `fields` list for the store: virtual names are removed and the fields they read
     /// are added (when the caller may read them). `fields: None` needs no widening.
     pub fn widen(&self, a: &Access, fields: Option<Vec<String>>) -> Widened {
-        let Some(fields) = fields else { return Widened::default() };
+        let Some(fields) = fields else {
+            return Widened::default();
+        };
         if self.virtuals.is_empty() {
-            return Widened { fields: Some(fields), needed: Some(HashSet::new()), helpers: vec![] };
+            return Widened {
+                fields: Some(fields),
+                needed: Some(HashSet::new()),
+                helpers: vec![],
+            };
         }
         // closure of the wanted virtual fields over virtual dependencies
-        let mut needed: HashSet<String> = fields.iter().filter(|f| self.is_virtual(f)).cloned().collect();
+        let mut needed: HashSet<String> = fields
+            .iter()
+            .filter(|f| self.is_virtual(f))
+            .cloned()
+            .collect();
         loop {
             let before = needed.len();
             for item in &self.virtuals {
@@ -119,33 +156,65 @@ impl Plan {
                 break;
             }
         }
-        let mut store_fields: Vec<String> = fields.iter().filter(|f| !self.is_virtual(f)).cloned().collect();
-        let mut helpers: Vec<String> = needed.iter().filter(|n| !fields.contains(n)).cloned().collect();
+        let mut store_fields: Vec<String> = fields
+            .iter()
+            .filter(|f| !self.is_virtual(f))
+            .cloned()
+            .collect();
+        let mut helpers: Vec<String> = needed
+            .iter()
+            .filter(|n| !fields.contains(n))
+            .cloned()
+            .collect();
         for item in self.virtuals.iter().filter(|i| needed.contains(&i.name)) {
             for r in item.expr.refs() {
-                if self.is_virtual(r) || system_column_type(r).is_some() || store_fields.contains(r) || !readable(a, r) {
+                if self.is_virtual(r)
+                    || system_column_type(r).is_some()
+                    || store_fields.contains(r)
+                    || !readable(a, r)
+                {
                     continue;
                 }
                 store_fields.push(r.clone());
                 helpers.push(r.clone());
             }
         }
-        Widened { fields: Some(store_fields), needed: Some(needed), helpers }
+        Widened {
+            fields: Some(store_fields),
+            needed: Some(needed),
+            helpers,
+        }
     }
 
     /// Evaluate the virtual fields into `rec` (`needed: None` = all of them; `read` = the caller's
     /// read mask). A field whose inputs are missing from the record is left out.
-    pub fn apply(&self, model: &ModelDef, user: Option<&str>, read: Option<&[String]>, needed: Option<&HashSet<String>>, rec: &mut Record) {
+    pub fn apply(
+        &self,
+        model: &ModelDef,
+        user: Option<&str>,
+        read: Option<&[String]>,
+        needed: Option<&HashSet<String>>,
+        rec: &mut Record,
+    ) {
         if self.virtuals.is_empty() {
             return;
         }
         let now = OffsetDateTime::now_utc();
         for item in &self.virtuals {
-            if needed.is_some_and(|n| !n.contains(&item.name)) || read.is_some_and(|r| !r.contains(&item.name)) {
+            if needed.is_some_and(|n| !n.contains(&item.name))
+                || read.is_some_and(|r| !r.contains(&item.name))
+            {
                 continue;
             }
-            let Some(def) = model.fields.get(&item.name) else { continue };
-            let cx = EvalCtx { rec, model, user, now };
+            let Some(def) = model.fields.get(&item.name) else {
+                continue;
+            };
+            let cx = EvalCtx {
+                rec,
+                model,
+                user,
+                now,
+            };
             if let Ok(v) = item.expr.eval_for(&cx, def) {
                 rec.insert(item.name.clone(), v);
             }
@@ -159,7 +228,11 @@ impl Plan {
             if f.compute.is_some() || !f.is_stored() {
                 continue;
             }
-            let v = input.get(k).cloned().or_else(|| f.default.clone()).unwrap_or(Value::Null);
+            let v = input
+                .get(k)
+                .cloned()
+                .or_else(|| f.default.clone())
+                .unwrap_or(Value::Null);
             scratch.insert(k.clone(), v);
         }
         scratch
@@ -167,15 +240,29 @@ impl Plan {
 
     /// Calculate the stored computed fields from `base` (the record as it will be after the write)
     /// and add them to `patch`; their names go into `engine` so the store lets them through.
-    pub fn eval_stored(&self, model: &ModelDef, base: &Record, patch: &mut Record, user: Option<&str>, engine: &mut Vec<String>) {
+    pub fn eval_stored(
+        &self,
+        model: &ModelDef,
+        base: &Record,
+        patch: &mut Record,
+        user: Option<&str>,
+        engine: &mut Vec<String>,
+    ) {
         if self.stored.is_empty() {
             return;
         }
         let now = OffsetDateTime::now_utc();
         let mut scratch = base.clone();
         for item in &self.stored {
-            let Some(def) = model.fields.get(&item.name) else { continue };
-            let cx = EvalCtx { rec: &scratch, model, user, now };
+            let Some(def) = model.fields.get(&item.name) else {
+                continue;
+            };
+            let cx = EvalCtx {
+                rec: &scratch,
+                model,
+                user,
+                now,
+            };
             let v = item.expr.eval_for(&cx, def).unwrap_or(Value::Null);
             scratch.insert(item.name.clone(), v.clone());
             patch.insert(item.name.clone(), v);
@@ -195,7 +282,13 @@ pub fn strip(rec: &mut Record, helpers: &[String]) {
 
 /// Read one record with the caller's row scope but without field masks (the engine needs every
 /// input of a computed field, whatever the caller may see).
-pub async fn current(store: &StoreHandle, p: &Principal, m: &ModelRef, id: Uuid, a: &Access) -> Result<Record> {
+pub async fn current(
+    store: &StoreHandle,
+    p: &Principal,
+    m: &ModelRef,
+    id: Uuid,
+    a: &Access,
+) -> Result<Record> {
     let mut ia = Access::new(a.door);
     ia.scope = a.scope.clone();
     ia.request_id = a.request_id.clone();

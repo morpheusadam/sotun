@@ -97,7 +97,12 @@ impl CapabilityDescriptor {
     }
     /// Convenience constructor: a command exposed on HTTP, MCP and CLI.
     pub fn command(id: &str, title: &str, tier: Tier, input_schema: Value) -> Self {
-        Self { kind: CapKind::Command, tier, idempotent: false, ..Self::query(id, title, input_schema) }
+        Self {
+            kind: CapKind::Command,
+            tier,
+            idempotent: false,
+            ..Self::query(id, title, input_schema)
+        }
     }
     pub fn describe(mut self, d: &str) -> Self {
         self.description = d.into();
@@ -155,7 +160,10 @@ impl Ctx {
     }
     /// A derived context for an event handler or nested call (`Internal` door, same principal).
     pub fn internal(&self) -> Ctx {
-        Ctx { door: Door::Internal, ..self.clone() }
+        Ctx {
+            door: Door::Internal,
+            ..self.clone()
+        }
     }
 }
 
@@ -229,7 +237,10 @@ impl Registrar<'_> {
                 FieldError::new(
                     format!("/plugins/{}/{kind}/{key}", self.owner),
                     "kernel.owner_prefix",
-                    format!("{kind} `{key}` must start with the owner prefix `{}.`", self.owner),
+                    format!(
+                        "{kind} `{key}` must start with the owner prefix `{}.`",
+                        self.owner
+                    ),
                 )
                 .hint("rename the key or register it from the owning plugin"),
             );
@@ -256,7 +267,9 @@ impl Registrar<'_> {
 
     /// Subscribe to events whose kind starts with `pattern` (`"sotun.record."`, or `"*"`).
     pub fn on_event(&mut self, name: &str, pattern: &str, h: EventHandler) {
-        self.state.events.push((format!("{}.{name}", self.owner), pattern.to_string(), h));
+        self.state
+            .events
+            .push((format!("{}.{name}", self.owner), pattern.to_string(), h));
     }
 
     /// Declare an extension point owned by this plugin (`<owner>.<point>`).
@@ -271,7 +284,9 @@ impl Registrar<'_> {
         if !self.check_prefix("extension key", key) {
             return;
         }
-        self.state.extensions.add(point, key, &self.owner, Arc::new(value));
+        self.state
+            .extensions
+            .add(point, key, &self.owner, Arc::new(value));
     }
 }
 
@@ -311,16 +326,27 @@ impl KernelBuilder {
             for d in &m.depends_on {
                 if !ids.contains(&d.as_str()) {
                     state.errors.push(
-                        FieldError::new(format!("/plugins/{}/depends_on", m.id), "kernel.missing_dependency", format!("plugin `{}` needs `{d}`", m.id))
-                            .hint("add the dependency plugin to the kernel builder"),
+                        FieldError::new(
+                            format!("/plugins/{}/depends_on", m.id),
+                            "kernel.missing_dependency",
+                            format!("plugin `{}` needs `{d}`", m.id),
+                        )
+                        .hint("add the dependency plugin to the kernel builder"),
                     );
                 }
             }
         }
         for (p, m) in self.plugins.iter().zip(&manifests) {
-            let mut r = Registrar { owner: m.id.clone(), state: &mut state };
+            let mut r = Registrar {
+                owner: m.id.clone(),
+                state: &mut state,
+            };
             if let Err(e) = p.build(&mut r) {
-                state.errors.push(FieldError::new(format!("/plugins/{}", m.id), e.code, e.detail.unwrap_or_default()));
+                state.errors.push(FieldError::new(
+                    format!("/plugins/{}", m.id),
+                    e.code,
+                    e.detail.unwrap_or_default(),
+                ));
             }
         }
         // Contributions are checked after every plugin ran, so plugin order does not matter.
@@ -346,7 +372,8 @@ impl KernelBuilder {
 struct DenyAll;
 impl Authorizer for DenyAll {
     fn authorize(&self, _: &Ctx, _: &CapabilityDescriptor) -> Result<()> {
-        Err(Error::forbidden("authz.no_authorizer").detail("the kernel was built without an authorizer"))
+        Err(Error::forbidden("authz.no_authorizer")
+            .detail("the kernel was built without an authorizer"))
     }
 }
 
@@ -372,19 +399,20 @@ impl Kernel {
 
     /// Run a capability: door check, tenant check, authorization, then the handler.
     pub async fn execute(&self, ctx: Ctx, id: &str, input: Value) -> Result<Value> {
-        let (desc, h) = self
-            .inner
-            .caps
-            .get(id)
-            .ok_or_else(|| Error::not_found("kernel.unknown_capability").detail(format!("no capability `{id}`")))?;
+        let (desc, h) = self.inner.caps.get(id).ok_or_else(|| {
+            Error::not_found("kernel.unknown_capability").detail(format!("no capability `{id}`"))
+        })?;
         if !desc.exposed_on(ctx.door) {
-            return Err(Error::forbidden("kernel.door_not_allowed").detail(format!("`{id}` is not exposed on {}", ctx.door.as_str())));
+            return Err(Error::forbidden("kernel.door_not_allowed")
+                .detail(format!("`{id}` is not exposed on {}", ctx.door.as_str())));
         }
         if desc.tenant_scoped && ctx.principal.tenant_id.is_none() {
-            return Err(Error::bad_request("tenant.required").detail("this capability needs an active workspace"));
+            return Err(Error::bad_request("tenant.required")
+                .detail("this capability needs an active workspace"));
         }
         self.inner.authorizer.authorize(&ctx, desc)?;
-        let span = tracing::info_span!("cap", id = %id, door = ctx.door.as_str(), rid = %ctx.request_id);
+        let span =
+            tracing::info_span!("cap", id = %id, door = ctx.door.as_str(), rid = %ctx.request_id);
         tracing::Instrument::instrument(h(ctx, input), span).await
     }
 
@@ -394,7 +422,12 @@ impl Kernel {
 
     /// Every capability visible on a door (sorted by id). Doors render their surface from this.
     pub fn capabilities(&self, door: Door) -> Vec<&CapabilityDescriptor> {
-        self.inner.caps.values().map(|(d, _)| d).filter(|d| d.exposed_on(door)).collect()
+        self.inner
+            .caps
+            .values()
+            .map(|(d, _)| d)
+            .filter(|d| d.exposed_on(door))
+            .collect()
     }
 
     pub fn manifests(&self) -> &[Manifest] {
@@ -416,10 +449,9 @@ impl Kernel {
     }
 
     pub fn resource<T: Send + Sync + 'static>(&self) -> Result<Arc<T>> {
-        self.inner
-            .resources
-            .get::<T>()
-            .ok_or_else(|| Error::internal().detail(format!("missing resource {}", std::any::type_name::<T>())))
+        self.inner.resources.get::<T>().ok_or_else(|| {
+            Error::internal().detail(format!("missing resource {}", std::any::type_name::<T>()))
+        })
     }
 
     /// Ids of all registered capabilities grouped by owner (for `sotun doctor` and docs).

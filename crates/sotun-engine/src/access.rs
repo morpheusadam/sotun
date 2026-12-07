@@ -15,15 +15,25 @@ struct Mask {
 }
 
 fn names(v: Option<&Value>) -> Option<Vec<String>> {
-    v.and_then(Value::as_array).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+    v.and_then(Value::as_array).map(|a| {
+        a.iter()
+            .filter_map(|x| x.as_str().map(String::from))
+            .collect()
+    })
 }
 
 fn parse_mask(v: Option<&Value>, all: &[String]) -> Mask {
     match v {
-        None | Some(Value::Null) => Mask { read: None, write: None },
+        None | Some(Value::Null) => Mask {
+            read: None,
+            write: None,
+        },
         Some(Value::Array(_)) => {
             let l = names(v);
-            Mask { read: l.clone(), write: l }
+            Mask {
+                read: l.clone(),
+                write: l,
+            }
         }
         Some(Value::Object(o)) => {
             let mut base: Option<Vec<String>> = names(o.get("allow"));
@@ -31,9 +41,15 @@ fn parse_mask(v: Option<&Value>, all: &[String]) -> Mask {
                 let from = base.take().unwrap_or_else(|| all.to_vec());
                 base = Some(from.into_iter().filter(|f| !deny.contains(f)).collect());
             }
-            Mask { read: names(o.get("read")).or_else(|| base.clone()), write: names(o.get("write")).or(base) }
+            Mask {
+                read: names(o.get("read")).or_else(|| base.clone()),
+                write: names(o.get("write")).or(base),
+            }
         }
-        Some(_) => Mask { read: None, write: None },
+        Some(_) => Mask {
+            read: None,
+            write: None,
+        },
     }
 }
 
@@ -59,7 +75,9 @@ fn parse_when(w: &Value) -> Result<Filter> {
         let f = Filter::eq("created_by", json!("$user"));
         return Ok(if b { f } else { Filter::Not(Box::new(f)) });
     }
-    Filter::from_value(w).map_err(|e| Error::internal().detail(format!("a policy `when` is not a valid filter: {e}")))
+    Filter::from_value(w).map_err(|e| {
+        Error::internal().detail(format!("a policy `when` is not a valid filter: {e}"))
+    })
 }
 
 fn rule_scope(rule: &Rule, ctx: &Ctx) -> Result<Option<Filter>> {
@@ -79,7 +97,9 @@ pub fn access_for(ctx: &Ctx, cap: &str, model: &ModelDef) -> Result<Access> {
     let mut a = Access::new(ctx.door);
     a.request_id = Some(ctx.request_id.clone());
     let p = &ctx.principal;
-    let Ok(policy) = ctx.resource::<PolicySet>() else { return Ok(a) };
+    let Ok(policy) = ctx.resource::<PolicySet>() else {
+        return Ok(a);
+    };
     if p.operator || (p.tenant_id.is_some() && p.is_tenant_admin()) {
         return Ok(a);
     }
@@ -87,7 +107,12 @@ pub fn access_for(ctx: &Ctx, cap: &str, model: &ModelDef) -> Result<Access> {
     if permits.is_empty() {
         return Err(Error::forbidden("authz.denied").detail(format!("no policy permits `{cap}`")));
     }
-    let all: Vec<String> = model.fields.iter().filter(|(_, f)| !f.is_virtual_computed()).map(|(k, _)| k.clone()).collect();
+    let all: Vec<String> = model
+        .fields
+        .iter()
+        .filter(|(_, f)| !f.is_virtual_computed())
+        .map(|(k, _)| k.clone())
+        .collect();
 
     let mut scopes: Vec<Filter> = vec![];
     let mut unrestricted = false;
@@ -109,9 +134,16 @@ pub fn access_for(ctx: &Ctx, cap: &str, model: &ModelDef) -> Result<Access> {
         if scopes.is_empty() && skipped {
             return Err(Error::unauthorized());
         }
-        a.scope = Some(if scopes.len() == 1 { scopes.remove(0) } else { Filter::Or(scopes) });
+        a.scope = Some(if scopes.len() == 1 {
+            scopes.remove(0)
+        } else {
+            Filter::Or(scopes)
+        });
     }
-    let masks: Vec<Mask> = permits.iter().map(|r| parse_mask(r.fields.as_ref(), &all)).collect();
+    let masks: Vec<Mask> = permits
+        .iter()
+        .map(|r| parse_mask(r.fields.as_ref(), &all))
+        .collect();
     a.read = union(masks.iter().map(|m| m.read.clone()).collect());
     a.write = union(masks.iter().map(|m| m.write.clone()).collect());
     Ok(a)

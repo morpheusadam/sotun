@@ -17,6 +17,8 @@ impl Resources {
         self.map.insert(TypeId::of::<T>(), value);
     }
     pub fn get<T: Send + Sync + 'static>(&self) -> Option<Arc<T>> {
-        self.map.get(&TypeId::of::<T>()).and_then(|v| v.clone().downcast::<T>().ok())
+        self.map
+            .get(&TypeId::of::<T>())
+            .and_then(|v| v.clone().downcast::<T>().ok())
     }
 }

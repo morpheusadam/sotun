@@ -19,7 +19,12 @@ impl I18n {
     pub fn get(&self, lang: &str) -> &str {
         match self {
             I18n::Plain(s) => s,
-            I18n::Map(m) => m.get(lang).or_else(|| m.get("en")).or_else(|| m.values().next()).map(|s| s.as_str()).unwrap_or(""),
+            I18n::Map(m) => m
+                .get(lang)
+                .or_else(|| m.get("en"))
+                .or_else(|| m.values().next())
+                .map(|s| s.as_str())
+                .unwrap_or(""),
         }
     }
 }
@@ -109,7 +114,10 @@ impl ModelDef {
         if let Some(d) = &self.display {
             return Some(d.as_str());
         }
-        self.fields.iter().find(|(_, f)| f.ty == FieldType::String).map(|(k, _)| k.as_str())
+        self.fields
+            .iter()
+            .find(|(_, f)| f.ty == FieldType::String)
+            .map(|(k, _)| k.as_str())
     }
     /// Fields that have a column in the model table (not o2m, m2m or virtual computed).
     pub fn stored_fields(&self) -> impl Iterator<Item = (&String, &FieldDef)> {
@@ -216,7 +224,8 @@ pub struct FieldDef {
 impl FieldDef {
     /// True when the field has a column in the model table.
     pub fn is_stored(&self) -> bool {
-        (self.compute.is_none() || self.stored) && !matches!(self.ty, FieldType::One2many | FieldType::Many2many)
+        (self.compute.is_none() || self.stored)
+            && !matches!(self.ty, FieldType::One2many | FieldType::Many2many)
     }
     /// A computed field that is evaluated on read and has no column.
     pub fn is_virtual_computed(&self) -> bool {
@@ -260,7 +269,24 @@ pub enum FieldType {
 
 impl FieldType {
     pub const ALL: &'static [&'static str] = &[
-        "string", "text", "int", "decimal", "money", "bool", "date", "datetime", "enum", "ref", "many2one", "one2many", "many2many", "email", "phone", "url", "json", "file",
+        "string",
+        "text",
+        "int",
+        "decimal",
+        "money",
+        "bool",
+        "date",
+        "datetime",
+        "enum",
+        "ref",
+        "many2one",
+        "one2many",
+        "many2many",
+        "email",
+        "phone",
+        "url",
+        "json",
+        "file",
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -289,7 +315,12 @@ impl FieldType {
     /// have no column: the empty string.
     pub fn pg_type(self, scale: Option<u8>) -> String {
         match self {
-            FieldType::String | FieldType::Email | FieldType::Phone | FieldType::Url | FieldType::Enum | FieldType::Text => "text".into(),
+            FieldType::String
+            | FieldType::Email
+            | FieldType::Phone
+            | FieldType::Url
+            | FieldType::Enum
+            | FieldType::Text => "text".into(),
             FieldType::Int => "bigint".into(),
             FieldType::Decimal => format!("numeric(28,{})", scale.unwrap_or(6)),
             FieldType::Money => format!("numeric(20,{})", scale.unwrap_or(2)),
@@ -304,13 +335,24 @@ impl FieldType {
 
     /// Text-like types (stored as `text`).
     pub fn is_textual(self) -> bool {
-        matches!(self, FieldType::String | FieldType::Text | FieldType::Email | FieldType::Phone | FieldType::Url | FieldType::Enum)
+        matches!(
+            self,
+            FieldType::String
+                | FieldType::Text
+                | FieldType::Email
+                | FieldType::Phone
+                | FieldType::Url
+                | FieldType::Enum
+        )
     }
     pub fn is_numeric(self) -> bool {
         matches!(self, FieldType::Int | FieldType::Decimal | FieldType::Money)
     }
     pub fn is_relation(self) -> bool {
-        matches!(self, FieldType::Ref | FieldType::One2many | FieldType::Many2many)
+        matches!(
+            self,
+            FieldType::Ref | FieldType::One2many | FieldType::Many2many
+        )
     }
 }
 
@@ -337,7 +379,14 @@ impl RefTarget {
                 if !sotun_types::is_valid_key(a) || !sotun_types::is_valid_key(m) {
                     return None;
                 }
-                if a == this_app { Some(RefTarget::Local(m.to_string())) } else { Some(RefTarget::Other { app: a.to_string(), model: m.to_string() }) }
+                if a == this_app {
+                    Some(RefTarget::Local(m.to_string()))
+                } else {
+                    Some(RefTarget::Other {
+                        app: a.to_string(),
+                        model: m.to_string(),
+                    })
+                }
             }
         }
     }
@@ -392,7 +441,16 @@ pub struct ViewSection {
 }
 
 /// Columns every model table has; field keys may not use them.
-pub const RESERVED: &[&str] = &["id", "tenant_id", "created_at", "created_by", "updated_at", "updated_by", "archived_at", "version"];
+pub const RESERVED: &[&str] = &[
+    "id",
+    "tenant_id",
+    "created_at",
+    "created_by",
+    "updated_at",
+    "updated_by",
+    "archived_at",
+    "version",
+];
 
 /// Verbs of the generated CRUD capabilities `<app>.<model>.<verb>`.
 pub const STANDARD_VERBS: &[&str] = &["list", "get", "create", "update", "delete", "restore"];

@@ -23,7 +23,12 @@ pub struct Event {
 
 impl Event {
     pub fn new(kind: impl Into<String>, tenant_id: Option<Uuid>, payload: Value) -> Self {
-        Self { id: Uuid::now_v7(), kind: kind.into(), tenant_id, payload }
+        Self {
+            id: Uuid::now_v7(),
+            kind: kind.into(),
+            tenant_id,
+            payload,
+        }
     }
 }
 
