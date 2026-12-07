@@ -1,0 +1,9 @@
+model: task
+title: { en: Open tasks by assignee, fa: وظایف باز به تفکیک مسئول }
+filter: { status: { in: [todo, in_progress, review] } }
+group_by: [assignee]
+measures:
+  tasks:    { op: count }
+  estimate: { op: sum, field: estimate_hours }
+sort: [-tasks]
+totals: true

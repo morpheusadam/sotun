@@ -1,0 +1,14 @@
+title: { en: Activity, fa: فعالیت }
+title_plural: { en: Activities, fa: فعالیت‌ها }
+display: subject
+sort: [due_date, -created_at]
+fields:
+  subject:  { type: string, required: true, max: 200, label: { en: Subject, fa: موضوع } }
+  kind:     { type: enum, values: [call, email, meeting, task, note], default: task, index: true, label: { en: Type, fa: نوع } }
+  due_date: { type: date, label: { en: Due date, fa: سررسید } }
+  done:     { type: bool, default: false, index: true, label: { en: Done, fa: انجام شد } }
+  lead:     { type: ref, to: lead, on_delete: cascade, label: { en: Lead, fa: سرنخ } }
+  deal:     { type: ref, to: deal, on_delete: cascade, label: { en: Deal, fa: معامله } }
+  contact:  { type: ref, to: contact, on_delete: set_null, label: { en: Contact, fa: مخاطب } }
+  owner:    { type: ref, to: sotun.user, label: { en: Owner, fa: مسئول } }
+  notes:    { type: text, label: { en: Notes, fa: یادداشت } }

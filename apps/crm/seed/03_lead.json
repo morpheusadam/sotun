@@ -1,0 +1,106 @@
+{
+  "model": "lead",
+  "key": "name",
+  "rows": [
+    {
+      "name": "Northwind loyalty portal",
+      "company": "@company:Northwind Traders",
+      "contact": "@contact:alice.morgan@northwind.example",
+      "source": "web",
+      "expected_value": "12000.00",
+      "probability": 20,
+      "close_date": "2027-01-31",
+      "notes": "Seed lead"
+    },
+    {
+      "name": "Contoso integration retainer",
+      "company": "@company:Contoso Software",
+      "contact": "@contact:bob.nguyen@contoso.example",
+      "source": "referral",
+      "expected_value": "45000.00",
+      "probability": 20,
+      "close_date": "2027-02-15",
+      "notes": "Seed lead"
+    },
+    {
+      "name": "Fabrikam site reporting",
+      "company": "@company:Fabrikam Construction",
+      "contact": "@contact:clara.fischer@fabrikam.example",
+      "source": "event",
+      "expected_value": "30000.00",
+      "probability": 20,
+      "close_date": "2027-03-01",
+      "notes": "Seed lead"
+    },
+    {
+      "name": "Tailspin patient intake",
+      "company": "@company:Tailspin Health",
+      "contact": "@contact:dev.patel@tailspin.example",
+      "source": "partner",
+      "expected_value": "22500.50",
+      "probability": 20,
+      "close_date": "2027-02-10",
+      "notes": "Seed lead"
+    },
+    {
+      "name": "سامانه فروش آریا",
+      "company": "@company:شرکت آریا نرم‌افزار",
+      "contact": "@contact:sara.ahmadi@arya.example",
+      "source": "referral",
+      "expected_value": "18000.00",
+      "probability": 20,
+      "close_date": "2027-01-20",
+      "notes": "Seed lead"
+    },
+    {
+      "name": "پورتال تأمین‌کنندگان البرز",
+      "company": "@company:گروه صنعتی البرز",
+      "contact": "@contact:reza.karimi@alborz.example",
+      "source": "cold_call",
+      "expected_value": "27000.00",
+      "probability": 20,
+      "close_date": "2027-03-15",
+      "notes": "Seed lead"
+    },
+    {
+      "name": "Litware treasury dashboard",
+      "company": "@company:Litware Finance",
+      "contact": "@contact:omar.haddad@litware.example",
+      "source": "advert",
+      "expected_value": "60000.00",
+      "probability": 20,
+      "close_date": "2027-04-01",
+      "notes": "Seed lead"
+    },
+    {
+      "name": "سیستم ثبت‌نام دانش‌پژوهان",
+      "company": "@company:آموزشگاه دانش‌پژوهان",
+      "contact": "@contact:maryam.rezaei@daneshpajooh.example",
+      "source": "web",
+      "expected_value": "9500.00",
+      "probability": 20,
+      "close_date": "2027-01-25",
+      "notes": "Seed lead"
+    },
+    {
+      "name": "Contoso mobile app",
+      "company": "@company:Contoso Software",
+      "contact": "@contact:elena.rossi@contoso.example",
+      "source": "other",
+      "expected_value": "15000.00",
+      "probability": 20,
+      "close_date": "2027-02-28",
+      "notes": "Seed lead"
+    },
+    {
+      "name": "Litware audit trail",
+      "company": "@company:Litware Finance",
+      "contact": "@contact:hassan.ali@litware.example",
+      "source": "cold_call",
+      "expected_value": "8000.00",
+      "probability": 20,
+      "close_date": "2027-02-05",
+      "notes": "Seed lead"
+    }
+  ]
+}

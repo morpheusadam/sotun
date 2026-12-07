@@ -1,0 +1,10 @@
+model: task
+type: form
+title: { en: Task, fa: وظیفه }
+sections:
+  - title: { en: Task, fa: وظیفه }
+    fields: [title, project, assignee, assignee_user, label]
+  - title: { en: Planning, fa: برنامه‌ریزی }
+    fields: [priority, due_date, estimate_hours]
+  - title: { en: Description, fa: توضیحات }
+    fields: [description]

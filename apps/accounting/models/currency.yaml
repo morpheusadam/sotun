@@ -1,0 +1,11 @@
+title: { en: Currency, fa: ارز }
+title_plural: { en: Currencies, fa: ارزها }
+display: code
+sort: [code]
+fields:
+  code:     { type: string, required: true, min: 3, max: 3, unique: true, label: { en: Code, fa: کد } }
+  name:     { type: string, required: true, max: 100, label: { en: Name, fa: نام } }
+  symbol:   { type: string, max: 8, label: { en: Symbol, fa: نماد } }
+  decimals: { type: int, min: 0, max: 6, default: 2, label: { en: Decimals, fa: ارقام اعشار } }
+  is_base:  { type: bool, default: false, label: { en: Base currency, fa: ارز پایه } }
+  active:   { type: bool, default: true, label: { en: Active, fa: فعال } }

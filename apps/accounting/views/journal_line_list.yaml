@@ -1,0 +1,6 @@
+model: journal_line
+type: list
+title: { en: Journal lines, fa: ردیف‌های سند }
+columns: [entry_date, entry, line_no, account, label, debit, credit, state]
+sort: [-entry_date, line_no]
+search: [label]

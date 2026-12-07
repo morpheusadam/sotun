@@ -1,0 +1,6 @@
+model: task
+on: portal.task.started.v1
+to: [assignee_user]
+channel: inbox
+title: { en: "Task started: {title}", fa: "وظیفه شروع شد: {title}" }
+body: { en: "Task \"{title}\" is now in progress", fa: "وظیفه «{title}» در حال انجام است" }

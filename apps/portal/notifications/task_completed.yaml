@@ -1,0 +1,6 @@
+model: task
+on: portal.task.completed.v1
+to: [created_by]
+channel: inbox
+title: { en: "Task done: {title}", fa: "وظیفه انجام شد: {title}" }
+body: { en: "Task \"{title}\" was completed", fa: "وظیفه «{title}» تکمیل شد" }

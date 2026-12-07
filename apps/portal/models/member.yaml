@@ -1,0 +1,12 @@
+title: { en: Team member, fa: عضو تیم }
+title_plural: { en: Team members, fa: اعضای تیم }
+display: name
+sort: [name]
+fields:
+  name:   { type: string, required: true, max: 200, label: { en: Name, fa: نام } }
+  email:  { type: email, unique: true, label: { en: Email, fa: ایمیل } }
+  phone:  { type: phone, label: { en: Phone, fa: تلفن } }
+  role:   { type: enum, values: [manager, developer, designer, analyst, support], default: developer, index: true, label: { en: Role, fa: نقش } }
+  user:   { type: ref, to: sotun.user, label: { en: Login user, fa: کاربر ورود } }
+  active: { type: bool, default: true, index: true, label: { en: Active, fa: فعال } }
+  notes:  { type: text, label: { en: Notes, fa: یادداشت } }

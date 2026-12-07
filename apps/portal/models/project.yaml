@@ -1,0 +1,13 @@
+title: { en: Project, fa: پروژه }
+title_plural: { en: Projects, fa: پروژه‌ها }
+display: name
+sort: [name]
+fields:
+  name:        { type: string, required: true, max: 200, unique: true, label: { en: Name, fa: نام } }
+  code:        { type: string, max: 12, unique: true, label: { en: Code, fa: کد } }
+  status:      { type: enum, values: [planned, active, on_hold, done], default: planned, index: true, label: { en: Status, fa: وضعیت } }
+  lead:        { type: ref, to: member, on_delete: set_null, label: { en: Project lead, fa: مسئول پروژه } }
+  start_date:  { type: date, label: { en: Start, fa: شروع } }
+  due_date:    { type: date, label: { en: Due, fa: سررسید } }
+  budget:      { type: money, scale: 2, min: 0, label: { en: Budget, fa: بودجه } }
+  description: { type: text, label: { en: Description, fa: توضیحات } }

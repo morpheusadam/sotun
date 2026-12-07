@@ -1,0 +1,26 @@
+model: lead
+field: stage
+title: { en: Lead pipeline, fa: مسیر سرنخ }
+final: [won, lost]
+transitions:
+  qualify:
+    title: { en: Qualify, fa: صلاحیت‌سنجی }
+    from: new
+    to: qualified
+    accept: [expected_value, close_date]
+    set: { probability: 40 }
+  win:
+    title: { en: Mark as won, fa: تبدیل به مشتری }
+    from: qualified
+    to: won
+    guard: { expected_value: { gt: 0 } }
+    guard_message: { en: The lead needs an expected value, fa: سرنخ باید ارزش مورد انتظار داشته باشد }
+    set: { closed_on: "=today()", probability: 100 }
+    event: lead_won
+  lose:
+    title: { en: Mark as lost, fa: از دست رفت }
+    from: [new, qualified]
+    to: lost
+    accept: [lost_reason]
+    require: [lost_reason]
+    set: { closed_on: "=today()", probability: 0 }

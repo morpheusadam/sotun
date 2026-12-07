@@ -1,0 +1,13 @@
+title: { en: Exchange rate, fa: نرخ ارز }
+title_plural: { en: Exchange rates, fa: نرخ‌های ارز }
+display: rate_date
+sort: [-rate_date]
+unique: [[currency, rate_date]]
+constraints:
+  - name: rate_positive
+    check: { rate: { gt: 0 } }
+    message: { en: The rate must be greater than zero, fa: نرخ باید بزرگ‌تر از صفر باشد }
+fields:
+  currency:  { type: ref, to: currency, required: true, on_delete: cascade, label: { en: Currency, fa: ارز } }
+  rate_date: { type: date, required: true, index: true, label: { en: Date, fa: تاریخ } }
+  rate:      { type: decimal, scale: 8, required: true, label: { en: Rate (base units per 1 unit), fa: نرخ (واحد پایه به ازای یک واحد) } }

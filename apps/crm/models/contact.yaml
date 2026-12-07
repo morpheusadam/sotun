@@ -1,0 +1,11 @@
+title: { en: Contact, fa: مخاطب }
+title_plural: { en: Contacts, fa: مخاطبان }
+display: name
+sort: [name]
+fields:
+  name:      { type: string, required: true, max: 200, label: { en: Name, fa: نام } }
+  email:     { type: email, unique: true, label: { en: Email, fa: ایمیل } }
+  phone:     { type: phone, label: { en: Phone, fa: تلفن } }
+  job_title: { type: string, max: 120, label: { en: Job title, fa: سمت } }
+  company:   { type: ref, to: company, on_delete: set_null, label: { en: Company, fa: شرکت } }
+  notes:     { type: text, label: { en: Notes, fa: یادداشت } }

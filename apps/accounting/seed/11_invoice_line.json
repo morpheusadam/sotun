@@ -1,0 +1,87 @@
+{
+  "model": "invoice_line",
+  "key": null,
+  "rows": [
+    {
+      "invoice": "@invoice:INV-2027-0001",
+      "line_no": 1,
+      "description": "Consulting, January",
+      "account": "@account:4100",
+      "quantity": "40",
+      "unit_price": "150.00",
+      "discount": "0"
+    },
+    {
+      "invoice": "@invoice:INV-2027-0001",
+      "line_no": 2,
+      "description": "Support retainer",
+      "account": "@account:4100",
+      "quantity": "1",
+      "unit_price": "1200.00",
+      "discount": "0"
+    },
+    {
+      "invoice": "@invoice:INV-2027-0002",
+      "line_no": 1,
+      "description": "Implementation sprint",
+      "account": "@account:4100",
+      "quantity": "10",
+      "unit_price": "900.00",
+      "discount": "5"
+    },
+    {
+      "invoice": "@invoice:INV-2027-0002",
+      "line_no": 2,
+      "description": "Training day",
+      "account": "@account:4100",
+      "quantity": "2",
+      "unit_price": "1100.00",
+      "discount": "0"
+    },
+    {
+      "invoice": "@invoice:INV-2027-0003",
+      "line_no": 1,
+      "description": "Licence",
+      "account": "@account:4200",
+      "quantity": "5",
+      "unit_price": "480.00",
+      "discount": "0"
+    },
+    {
+      "invoice": "@invoice:BILL-2027-0001",
+      "line_no": 1,
+      "description": "Hosting plan, annual",
+      "account": "@account:5200",
+      "quantity": "1",
+      "unit_price": "640.00",
+      "discount": "0"
+    },
+    {
+      "invoice": "@invoice:BILL-2027-0002",
+      "line_no": 1,
+      "description": "Desks",
+      "account": "@account:1500",
+      "quantity": "4",
+      "unit_price": "210.00",
+      "discount": "0"
+    },
+    {
+      "invoice": "@invoice:BILL-2027-0002",
+      "line_no": 2,
+      "description": "Chairs",
+      "account": "@account:1500",
+      "quantity": "4",
+      "unit_price": "95.00",
+      "discount": "10"
+    },
+    {
+      "invoice": "@invoice:INV-2027-0004",
+      "line_no": 1,
+      "description": "Dashboard setup",
+      "account": "@account:4100",
+      "quantity": "1",
+      "unit_price": "7500.00",
+      "discount": "0"
+    }
+  ]
+}

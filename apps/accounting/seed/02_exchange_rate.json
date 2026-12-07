@@ -1,0 +1,31 @@
+{
+  "model": "exchange_rate",
+  "key": null,
+  "rows": [
+    {
+      "currency": "@currency:EUR",
+      "rate_date": "2027-01-01",
+      "rate": "1.08500000"
+    },
+    {
+      "currency": "@currency:EUR",
+      "rate_date": "2027-02-01",
+      "rate": "1.09100000"
+    },
+    {
+      "currency": "@currency:GBP",
+      "rate_date": "2027-01-01",
+      "rate": "1.26800000"
+    },
+    {
+      "currency": "@currency:GBP",
+      "rate_date": "2027-02-01",
+      "rate": "1.27300000"
+    },
+    {
+      "currency": "@currency:AED",
+      "rate_date": "2027-01-01",
+      "rate": "0.27229000"
+    }
+  ]
+}

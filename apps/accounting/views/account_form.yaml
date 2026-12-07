@@ -1,0 +1,8 @@
+model: account
+type: form
+title: { en: Account, fa: حساب }
+sections:
+  - title: { en: Account, fa: حساب }
+    fields: [code, name, kind, parent, is_group]
+  - title: { en: Settings, fa: تنظیمات }
+    fields: [currency, active, notes]

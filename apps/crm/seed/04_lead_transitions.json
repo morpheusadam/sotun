@@ -1,0 +1,51 @@
+{
+  "transitions_for": "lead",
+  "key": "name",
+  "steps": [
+    {
+      "key": "Contoso integration retainer",
+      "do": "qualify",
+      "input": {
+        "expected_value": "48000.00",
+        "close_date": "2027-02-20"
+      }
+    },
+    {
+      "key": "Fabrikam site reporting",
+      "do": "qualify",
+      "input": {}
+    },
+    {
+      "key": "Tailspin patient intake",
+      "do": "qualify",
+      "input": {}
+    },
+    {
+      "key": "سامانه فروش آریا",
+      "do": "qualify",
+      "input": {}
+    },
+    {
+      "key": "سامانه فروش آریا",
+      "do": "win",
+      "input": {}
+    },
+    {
+      "key": "Contoso integration retainer",
+      "do": "win",
+      "input": {}
+    },
+    {
+      "key": "Litware audit trail",
+      "do": "lose",
+      "input": {
+        "lost_reason": "Budget frozen until next year"
+      }
+    },
+    {
+      "key": "سیستم ثبت‌نام دانش‌پژوهان",
+      "do": "qualify",
+      "input": {}
+    }
+  ]
+}

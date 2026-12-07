@@ -1,0 +1,5 @@
+schedule: "@daily"
+capability: portal.report.tasks_by_status
+input: {}
+enabled: true
+title: { en: Daily task status snapshot, fa: خلاصه روزانه وضعیت وظایف }

@@ -1,0 +1,10 @@
+model: lead
+type: form
+title: { en: Lead, fa: سرنخ }
+sections:
+  - title: { en: Lead, fa: سرنخ }
+    fields: [name, company, contact, source, owner]
+  - title: { en: Value, fa: ارزش }
+    fields: [expected_value, probability, close_date, lost_reason]
+  - title: { en: Notes, fa: یادداشت }
+    fields: [notes]

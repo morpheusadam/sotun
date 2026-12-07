@@ -1,0 +1,10 @@
+model: invoice
+type: form
+title: { en: Invoice, fa: فاکتور }
+sections:
+  - title: { en: Invoice, fa: فاکتور }
+    fields: [number, kind, partner, invoice_date, due_date]
+  - title: { en: Amounts, fa: مبالغ }
+    fields: [currency, rate, subtotal, tax_rate]
+  - title: { en: Notes, fa: یادداشت }
+    fields: [notes]

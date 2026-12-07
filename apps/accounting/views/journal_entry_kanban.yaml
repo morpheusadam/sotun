@@ -1,0 +1,5 @@
+model: journal_entry
+type: kanban
+title: { en: Entries by status, fa: اسناد بر اساس وضعیت }
+group_by: state
+columns: [number, entry_date, total_debit]

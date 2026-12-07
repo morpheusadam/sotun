@@ -1,0 +1,48 @@
+{
+  "model": "partner",
+  "key": "name",
+  "rows": [
+    {
+      "name": "Acme Corp",
+      "kind": "customer",
+      "email": "billing@acme.example",
+      "phone": "+1 212 555 0100",
+      "currency": "@currency:USD"
+    },
+    {
+      "name": "Globex GmbH",
+      "kind": "customer",
+      "email": "ap@globex.example",
+      "phone": "+49 89 5550 100",
+      "currency": "@currency:EUR"
+    },
+    {
+      "name": "Initech Ltd",
+      "kind": "customer",
+      "email": "accounts@initech.example",
+      "phone": "+44 20 7946 0222",
+      "currency": "@currency:GBP"
+    },
+    {
+      "name": "CloudHost Inc",
+      "kind": "supplier",
+      "email": "invoices@cloudhost.example",
+      "phone": "+1 415 555 0123",
+      "currency": "@currency:USD"
+    },
+    {
+      "name": "Office Depot EU",
+      "kind": "supplier",
+      "email": "sales@officedepot.example",
+      "phone": "+49 30 5550 4545",
+      "currency": "@currency:EUR"
+    },
+    {
+      "name": "شرکت پارس‌کار",
+      "kind": "both",
+      "email": "info@parskar.example",
+      "phone": "+98 21 5550 7000",
+      "currency": "@currency:AED"
+    }
+  ]
+}

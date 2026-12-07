@@ -1,0 +1,6 @@
+model: task
+type: list
+title: { en: Tasks, fa: وظایف }
+columns: [title, project, assignee, status, priority, due_date, estimate_hours]
+sort: [due_date, -created_at]
+search: [title]

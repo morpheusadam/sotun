@@ -1,0 +1,5 @@
+model: partner
+type: list
+title: { en: Partners, fa: طرف‌حساب‌ها }
+columns: [name, kind, email, phone, currency]
+search: [name, email]

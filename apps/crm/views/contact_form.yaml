@@ -1,0 +1,10 @@
+model: contact
+type: form
+title: { en: Contact, fa: مخاطب }
+sections:
+  - title: { en: Contact, fa: مخاطب }
+    fields: [name, job_title, company]
+  - title: { en: Reach, fa: ارتباط }
+    fields: [email, phone]
+  - title: { en: Notes, fa: یادداشت }
+    fields: [notes]

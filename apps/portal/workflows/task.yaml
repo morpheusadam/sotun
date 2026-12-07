@@ -1,0 +1,33 @@
+model: task
+field: status
+title: { en: Task flow, fa: چرخه وظیفه }
+final: [done, cancelled]
+transitions:
+  start:
+    title: { en: Start, fa: شروع }
+    from: todo
+    to: in_progress
+    guard: { assignee: { is_null: false } }
+    guard_message: { en: Assign the task before starting, fa: پیش از شروع وظیفه را به کسی بسپارید }
+    event: started
+  submit:
+    title: { en: Submit for review, fa: ارسال برای بازبینی }
+    from: in_progress
+    to: review
+    event: submitted
+  reject:
+    title: { en: Send back, fa: بازگرداندن }
+    from: review
+    to: in_progress
+    event: rejected
+  complete:
+    title: { en: Complete, fa: تکمیل }
+    from: review
+    to: done
+    set: { completed_on: "=today()" }
+    event: completed
+  cancel:
+    title: { en: Cancel, fa: لغو }
+    from: [todo, in_progress, review]
+    to: cancelled
+    event: cancelled

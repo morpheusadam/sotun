@@ -1,0 +1,6 @@
+model: comment
+type: form
+title: { en: Comment, fa: نظر }
+sections:
+  - title: { en: Comment, fa: نظر }
+    fields: [task, author, body]

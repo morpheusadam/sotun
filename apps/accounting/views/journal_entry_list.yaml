@@ -1,0 +1,6 @@
+model: journal_entry
+type: list
+title: { en: Journal entries, fa: اسناد حسابداری }
+columns: [number, entry_date, journal, memo, state, total_debit, total_credit]
+sort: [-entry_date]
+search: [number, memo, reference]

@@ -1,0 +1,46 @@
+{
+  "transitions_for": "task",
+  "key": "title",
+  "steps": [
+    {
+      "key": "Design new homepage",
+      "do": "start",
+      "input": {}
+    },
+    {
+      "key": "Design new homepage",
+      "do": "submit",
+      "input": {}
+    },
+    {
+      "key": "Design new homepage",
+      "do": "complete",
+      "input": {}
+    },
+    {
+      "key": "Fix contact form validation",
+      "do": "start",
+      "input": {}
+    },
+    {
+      "key": "Fix contact form validation",
+      "do": "submit",
+      "input": {}
+    },
+    {
+      "key": "Migrate blog content",
+      "do": "start",
+      "input": {}
+    },
+    {
+      "key": "طراحی نمودار فروش",
+      "do": "start",
+      "input": {}
+    },
+    {
+      "key": "Choose mobile framework",
+      "do": "cancel",
+      "input": {}
+    }
+  ]
+}

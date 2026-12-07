@@ -1,0 +1,6 @@
+model: activity
+type: list
+title: { en: Activities, fa: فعالیت‌ها }
+columns: [subject, kind, due_date, done, lead, deal]
+sort: [due_date]
+search: [subject]

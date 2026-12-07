@@ -1,0 +1,28 @@
+model: invoice
+field: state
+title: { en: Invoice lifecycle, fa: چرخه فاکتور }
+final: [paid, cancelled]
+transitions:
+  post:
+    title: { en: Post invoice, fa: صدور فاکتور }
+    from: draft
+    to: posted
+    guard: { subtotal: { gt: 0 } }
+    guard_message: { en: The invoice needs a subtotal, fa: فاکتور باید مبلغ داشته باشد }
+    require: [due_date]
+    accept: [due_date, entry]
+    set: { posted_on: "=today()" }
+    event: posted
+  pay:
+    title: { en: Register payment, fa: ثبت پرداخت }
+    from: posted
+    to: paid
+    require: [paid_on]
+    accept: [paid_on, payment_reference]
+    set: { amount_paid: "=total" }
+    event: paid
+  cancel:
+    title: { en: Cancel, fa: ابطال }
+    from: [draft, posted]
+    to: cancelled
+    event: cancelled

@@ -1,0 +1,70 @@
+{
+  "model": "company",
+  "key": "name",
+  "rows": [
+    {
+      "name": "Northwind Traders",
+      "industry": "retail",
+      "website": "https://northwind.example",
+      "phone": "+44 20 7946 0101",
+      "city": "London",
+      "country": "United Kingdom"
+    },
+    {
+      "name": "Contoso Software",
+      "industry": "software",
+      "website": "https://contoso.example",
+      "phone": "+1 425 555 0142",
+      "city": "Seattle",
+      "country": "United States"
+    },
+    {
+      "name": "Fabrikam Construction",
+      "industry": "construction",
+      "website": "https://fabrikam.example",
+      "phone": "+49 30 5550 1188",
+      "city": "Berlin",
+      "country": "Germany"
+    },
+    {
+      "name": "Tailspin Health",
+      "industry": "healthcare",
+      "website": "https://tailspin.example",
+      "phone": "+44 161 555 0133",
+      "city": "Manchester",
+      "country": "United Kingdom"
+    },
+    {
+      "name": "شرکت آریا نرم‌افزار",
+      "industry": "software",
+      "website": "https://arya.example",
+      "phone": "+98 21 5550 1200",
+      "city": "تهران",
+      "country": "ایران"
+    },
+    {
+      "name": "گروه صنعتی البرز",
+      "industry": "construction",
+      "website": "https://alborz.example",
+      "phone": "+98 26 5550 3300",
+      "city": "کرج",
+      "country": "ایران"
+    },
+    {
+      "name": "Litware Finance",
+      "industry": "finance",
+      "website": "https://litware.example",
+      "phone": "+971 4 555 0177",
+      "city": "Dubai",
+      "country": "United Arab Emirates"
+    },
+    {
+      "name": "آموزشگاه دانش‌پژوهان",
+      "industry": "education",
+      "website": "https://daneshpajooh.example",
+      "phone": "+98 51 5550 9000",
+      "city": "مشهد",
+      "country": "ایران"
+    }
+  ]
+}

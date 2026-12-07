@@ -1,0 +1,6 @@
+model: lead
+on: crm.lead.lead_won.v1
+to: [owner, created_by]
+channel: inbox
+title: { en: "Lead won: {name}", fa: "سرنخ تبدیل شد: {name}" }
+body: { en: "{name} is now a customer ({expected_value})", fa: "{name} مشتری شد ({expected_value})" }

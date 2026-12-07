@@ -1,0 +1,5 @@
+model: task
+type: kanban
+title: { en: Task board, fa: برد وظایف }
+group_by: status
+columns: [title, assignee, priority, due_date]

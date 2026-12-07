@@ -1,0 +1,20 @@
+title: { en: Task, fa: وظیفه }
+title_plural: { en: Tasks, fa: وظایف }
+display: title
+sort: [-created_at]
+constraints:
+  - name: estimate_not_negative
+    check: { estimate_hours: { gte: 0 } }
+    message: { en: Estimate cannot be negative, fa: برآورد نمی‌تواند منفی باشد }
+fields:
+  title:          { type: string, required: true, max: 250, label: { en: Title, fa: عنوان } }
+  project:        { type: ref, to: project, on_delete: cascade, required: true, label: { en: Project, fa: پروژه } }
+  assignee:       { type: ref, to: member, on_delete: set_null, label: { en: Assignee, fa: مسئول } }
+  assignee_user:  { type: ref, to: sotun.user, label: { en: Assignee login, fa: کاربر مسئول } }
+  label:          { type: ref, to: label, on_delete: set_null, label: { en: Label, fa: برچسب } }
+  status:         { type: enum, values: [todo, in_progress, review, done, cancelled], default: todo, readonly: true, index: true, label: { en: Status, fa: وضعیت } }
+  priority:       { type: enum, values: [low, normal, high, urgent], default: normal, index: true, label: { en: Priority, fa: اولویت } }
+  due_date:       { type: date, label: { en: Due, fa: سررسید } }
+  estimate_hours: { type: decimal, scale: 2, min: 0, label: { en: Estimate (h), fa: برآورد (ساعت) } }
+  completed_on:   { type: date, readonly: true, label: { en: Completed on, fa: تکمیل در } }
+  description:    { type: text, label: { en: Description, fa: توضیحات } }

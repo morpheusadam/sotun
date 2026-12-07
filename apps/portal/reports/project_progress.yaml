@@ -1,0 +1,9 @@
+model: task
+title: { en: Progress per project, fa: پیشرفت پروژه‌ها }
+filter: { status: { ne: cancelled } }
+group_by: [project, status]
+measures:
+  tasks:    { op: count }
+  estimate: { op: sum, field: estimate_hours }
+sort: [project, status]
+totals: true

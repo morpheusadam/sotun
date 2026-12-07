@@ -1,0 +1,5 @@
+model: activity
+type: calendar
+title: { en: Activity calendar, fa: تقویم فعالیت‌ها }
+date: due_date
+columns: [subject, kind]

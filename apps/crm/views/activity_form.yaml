@@ -1,0 +1,10 @@
+model: activity
+type: form
+title: { en: Activity, fa: فعالیت }
+sections:
+  - title: { en: Activity, fa: فعالیت }
+    fields: [subject, kind, due_date, done]
+  - title: { en: Related to, fa: مربوط به }
+    fields: [lead, deal, contact, owner]
+  - title: { en: Notes, fa: یادداشت }
+    fields: [notes]

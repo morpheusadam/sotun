@@ -1,0 +1,7 @@
+model: activity
+title: { en: Activities by type, fa: فعالیت‌ها بر اساس نوع }
+group_by: [kind, done]
+measures:
+  activities: { op: count }
+sort: [kind, done]
+totals: true

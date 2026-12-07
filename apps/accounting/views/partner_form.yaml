@@ -1,0 +1,10 @@
+model: partner
+type: form
+title: { en: Partner, fa: طرف حساب }
+sections:
+  - title: { en: Partner, fa: طرف حساب }
+    fields: [name, kind, tax_id, currency]
+  - title: { en: Contact, fa: ارتباط }
+    fields: [email, phone, address]
+  - title: { en: Notes, fa: یادداشت }
+    fields: [notes]

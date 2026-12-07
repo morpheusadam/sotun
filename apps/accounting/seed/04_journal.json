@@ -1,0 +1,29 @@
+{
+  "model": "journal",
+  "key": "code",
+  "rows": [
+    {
+      "code": "GEN",
+      "name": "General journal",
+      "kind": "general"
+    },
+    {
+      "code": "SAL",
+      "name": "Sales journal",
+      "kind": "sales",
+      "default_account": "@account:4100"
+    },
+    {
+      "code": "PUR",
+      "name": "Purchases journal",
+      "kind": "purchases",
+      "default_account": "@account:5200"
+    },
+    {
+      "code": "BNK",
+      "name": "Bank journal",
+      "kind": "bank",
+      "default_account": "@account:1200"
+    }
+  ]
+}

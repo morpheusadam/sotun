@@ -1,0 +1,20 @@
+permit:
+  - roles: [portal.member]
+    capabilities:
+      - "portal.*.list"
+      - "portal.*.get"
+      - "portal.*.export"
+      - "portal.task.create"
+      - "portal.task.update"
+      - "portal.task.start"
+      - "portal.task.submit"
+      - "portal.task.reject"
+      - "portal.task.complete"
+      - "portal.task.cancel"
+      - "portal.comment.create"
+      - "portal.comment.update"
+      - "portal.report.*"
+  - roles: [portal.manager]
+    capabilities: ["portal.*"]
+  - roles: [portal.viewer]
+    capabilities: ["portal.*.list", "portal.*.get", "portal.report.*"]

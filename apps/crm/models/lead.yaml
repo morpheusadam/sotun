@@ -1,0 +1,22 @@
+title: { en: Lead, fa: سرنخ }
+title_plural: { en: Leads, fa: سرنخ‌ها }
+display: name
+sort: [-created_at]
+constraints:
+  - name: expected_value_not_negative
+    check: { expected_value: { gte: 0 } }
+    message: { en: Expected value cannot be negative, fa: ارزش مورد انتظار نمی‌تواند منفی باشد }
+fields:
+  name:           { type: string, required: true, max: 200, label: { en: Name, fa: عنوان } }
+  company:        { type: ref, to: company, on_delete: set_null, label: { en: Company, fa: شرکت } }
+  contact:        { type: ref, to: contact, on_delete: set_null, label: { en: Contact, fa: مخاطب } }
+  source:         { type: enum, values: [web, referral, event, cold_call, partner, advert, other], default: web, index: true, label: { en: Source, fa: منبع } }
+  stage:          { type: enum, values: [new, qualified, won, lost], default: new, readonly: true, index: true, label: { en: Stage, fa: مرحله } }
+  expected_value: { type: money, scale: 2, min: 0, label: { en: Expected value, fa: ارزش مورد انتظار } }
+  probability:    { type: int, min: 0, max: 100, default: 10, label: { en: Probability %, fa: احتمال ٪ } }
+  weighted:       { type: money, scale: 2, compute: "round(coalesce(expected_value, 0) * probability / 100, 2)", stored: true, label: { en: Weighted value, fa: ارزش وزنی } }
+  owner:          { type: ref, to: sotun.user, label: { en: Owner, fa: مسئول } }
+  close_date:     { type: date, label: { en: Expected close, fa: تاریخ پیش‌بینی بستن } }
+  closed_on:      { type: date, readonly: true, label: { en: Closed on, fa: بسته‌شده در } }
+  lost_reason:    { type: string, max: 300, label: { en: Lost reason, fa: دلیل از دست رفتن } }
+  notes:          { type: text, label: { en: Notes, fa: یادداشت } }

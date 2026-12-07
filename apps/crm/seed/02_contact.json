@@ -1,0 +1,76 @@
+{
+  "model": "contact",
+  "key": "email",
+  "rows": [
+    {
+      "name": "Alice Morgan",
+      "email": "alice.morgan@northwind.example",
+      "phone": "+44 7700 900101",
+      "job_title": "Head of Purchasing",
+      "company": "@company:Northwind Traders"
+    },
+    {
+      "name": "Bob Nguyen",
+      "email": "bob.nguyen@contoso.example",
+      "phone": "+1 425 555 0199",
+      "job_title": "CTO",
+      "company": "@company:Contoso Software"
+    },
+    {
+      "name": "Clara Fischer",
+      "email": "clara.fischer@fabrikam.example",
+      "phone": "+49 151 5550 1122",
+      "job_title": "Project Director",
+      "company": "@company:Fabrikam Construction"
+    },
+    {
+      "name": "Dev Patel",
+      "email": "dev.patel@tailspin.example",
+      "phone": "+44 7700 900144",
+      "job_title": "Operations Manager",
+      "company": "@company:Tailspin Health"
+    },
+    {
+      "name": "سارا احمدی",
+      "email": "sara.ahmadi@arya.example",
+      "phone": "+98 912 555 0101",
+      "job_title": "مدیر فنی",
+      "company": "@company:شرکت آریا نرم‌افزار"
+    },
+    {
+      "name": "رضا کریمی",
+      "email": "reza.karimi@alborz.example",
+      "phone": "+98 912 555 0202",
+      "job_title": "مدیر خرید",
+      "company": "@company:گروه صنعتی البرز"
+    },
+    {
+      "name": "Omar Haddad",
+      "email": "omar.haddad@litware.example",
+      "phone": "+971 50 555 0188",
+      "job_title": "CFO",
+      "company": "@company:Litware Finance"
+    },
+    {
+      "name": "مریم رضایی",
+      "email": "maryam.rezaei@daneshpajooh.example",
+      "phone": "+98 915 555 0303",
+      "job_title": "مدیر آموزش",
+      "company": "@company:آموزشگاه دانش‌پژوهان"
+    },
+    {
+      "name": "Elena Rossi",
+      "email": "elena.rossi@contoso.example",
+      "phone": "+1 425 555 0166",
+      "job_title": "Product Owner",
+      "company": "@company:Contoso Software"
+    },
+    {
+      "name": "Hassan Ali",
+      "email": "hassan.ali@litware.example",
+      "phone": "+971 50 555 0199",
+      "job_title": "Treasury Analyst",
+      "company": "@company:Litware Finance"
+    }
+  ]
+}

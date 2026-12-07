@@ -1,0 +1,8 @@
+model: task
+title: { en: Tasks by status, fa: وظایف بر اساس وضعیت }
+group_by: [status]
+measures:
+  tasks:    { op: count }
+  estimate: { op: sum, field: estimate_hours }
+sort: [status]
+totals: true

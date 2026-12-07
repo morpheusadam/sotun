@@ -1,0 +1,6 @@
+model: account
+type: list
+title: { en: Chart of accounts, fa: سرفصل حساب‌ها }
+columns: [code, name, kind, normal_side, parent, active]
+sort: [code]
+search: [code, name]

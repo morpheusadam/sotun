@@ -1,0 +1,10 @@
+model: project
+type: form
+title: { en: Project, fa: پروژه }
+sections:
+  - title: { en: Project, fa: پروژه }
+    fields: [name, code, status, lead]
+  - title: { en: Schedule and budget, fa: زمان‌بندی و بودجه }
+    fields: [start_date, due_date, budget]
+  - title: { en: Description, fa: توضیحات }
+    fields: [description]

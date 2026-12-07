@@ -1,0 +1,12 @@
+model: journal_line
+title: { en: Trial balance (posted lines), fa: تراز آزمایشی (ردیف‌های قطعی) }
+filter: { state: posted }
+group_by: [account]
+measures:
+  debit:   { op: sum, field: debit }
+  credit:  { op: sum, field: credit }
+  balance: { op: sum, field: signed }
+  lines:   { op: count }
+sort: [-debit]
+limit: 2000
+totals: true

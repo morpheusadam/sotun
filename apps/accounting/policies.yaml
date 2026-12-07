@@ -1,0 +1,30 @@
+permit:
+  # Accountants run the books. Posted and reversed entries (and posted lines) cannot be edited or
+  # deleted by them: the row scope below hides those records from update/delete (404).
+  - roles: [accounting.accountant]
+    capabilities:
+      - "accounting.*.list"
+      - "accounting.*.get"
+      - "accounting.*.create"
+      - "accounting.*.export"
+      - "accounting.*.import"
+      - "accounting.report.*"
+      - "accounting.account.update"
+      - "accounting.journal.update"
+      - "accounting.currency.update"
+      - "accounting.exchange_rate.update"
+      - "accounting.exchange_rate.delete"
+      - "accounting.partner.update"
+      - "accounting.journal_entry.post"
+      - "accounting.journal_entry.reverse"
+      - "accounting.journal_line.post"
+      - "accounting.invoice.post"
+      - "accounting.invoice.pay"
+      - "accounting.invoice.cancel"
+      - "accounting.invoice_line.update"
+      - "accounting.invoice_line.delete"
+  - roles: [accounting.accountant]
+    capabilities: ["accounting.journal_entry.update", "accounting.journal_entry.delete", "accounting.journal_line.update", "accounting.journal_line.delete", "accounting.invoice.update", "accounting.invoice.delete"]
+    when: { state: draft }
+  - roles: [accounting.viewer]
+    capabilities: ["accounting.*.list", "accounting.*.get", "accounting.report.*"]

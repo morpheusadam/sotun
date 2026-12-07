@@ -1,0 +1,21 @@
+model: journal_entry
+field: state
+title: { en: Entry lifecycle, fa: چرخه سند }
+final: [reversed]
+transitions:
+  post:
+    title: { en: Post, fa: قطعی کردن }
+    from: draft
+    to: posted
+    guard: { and: [ { total_debit: { gt: 0 } }, { imbalance: { eq: 0 } } ] }
+    guard_message: { en: "The entry needs equal, non-zero debit and credit totals", fa: "سند باید جمع بدهکار و بستانکار برابر و غیرصفر داشته باشد" }
+    require: [number]
+    accept: [number]
+    set: { posted_on: "=today()" }
+    event: posted
+  reverse:
+    title: { en: Reverse, fa: ابطال }
+    from: posted
+    to: reversed
+    set: { reversed_on: "=today()" }
+    event: reversed

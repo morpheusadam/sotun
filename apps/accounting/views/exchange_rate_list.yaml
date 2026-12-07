@@ -1,0 +1,5 @@
+model: exchange_rate
+type: list
+title: { en: Exchange rates, fa: نرخ‌های ارز }
+columns: [rate_date, currency, rate]
+sort: [-rate_date]

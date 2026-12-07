@@ -1,0 +1,5 @@
+model: currency
+type: list
+title: { en: Currencies, fa: ارزها }
+columns: [code, name, symbol, decimals, is_base, active]
+search: [code, name]

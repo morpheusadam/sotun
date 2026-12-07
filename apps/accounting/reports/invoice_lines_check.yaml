@@ -1,0 +1,9 @@
+model: invoice_line
+title: { en: "Invoice check: line totals per invoice", fa: "کنترل فاکتور: جمع ردیف‌ها به تفکیک فاکتور" }
+group_by: [invoice]
+measures:
+  lines:    { op: count }
+  subtotal: { op: sum, field: amount }
+sort: [invoice]
+limit: 2000
+totals: true

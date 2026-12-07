@@ -1,0 +1,5 @@
+schedule: "@daily"
+capability: accounting.report.entry_check
+input: {}
+enabled: true
+title: { en: Daily entry balance check, fa: کنترل روزانه تعادل اسناد }

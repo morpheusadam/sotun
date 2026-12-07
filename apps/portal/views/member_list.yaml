@@ -1,0 +1,5 @@
+model: member
+type: list
+title: { en: Team, fa: تیم }
+columns: [name, role, email, phone, active]
+search: [name, email]

@@ -1,0 +1,72 @@
+{
+  "model": "invoice",
+  "key": "number",
+  "rows": [
+    {
+      "number": "INV-2027-0001",
+      "kind": "sale",
+      "partner": "@partner:Acme Corp",
+      "invoice_date": "2027-01-12",
+      "due_date": "2027-02-11",
+      "currency": "@currency:USD",
+      "rate": "1",
+      "tax_rate": "0",
+      "subtotal": "7200.00"
+    },
+    {
+      "number": "INV-2027-0002",
+      "kind": "sale",
+      "partner": "@partner:Globex GmbH",
+      "invoice_date": "2027-01-15",
+      "due_date": "2027-02-14",
+      "currency": "@currency:EUR",
+      "rate": "1.085",
+      "tax_rate": "19",
+      "subtotal": "10750.00"
+    },
+    {
+      "number": "INV-2027-0003",
+      "kind": "sale",
+      "partner": "@partner:Initech Ltd",
+      "invoice_date": "2027-01-20",
+      "due_date": "2027-02-19",
+      "currency": "@currency:GBP",
+      "rate": "1.268",
+      "tax_rate": "20",
+      "subtotal": "2400.00"
+    },
+    {
+      "number": "BILL-2027-0001",
+      "kind": "purchase",
+      "partner": "@partner:CloudHost Inc",
+      "invoice_date": "2027-01-10",
+      "due_date": "2027-02-09",
+      "currency": "@currency:USD",
+      "rate": "1",
+      "tax_rate": "0",
+      "subtotal": "640.00"
+    },
+    {
+      "number": "BILL-2027-0002",
+      "kind": "purchase",
+      "partner": "@partner:Office Depot EU",
+      "invoice_date": "2027-01-18",
+      "due_date": "2027-02-17",
+      "currency": "@currency:EUR",
+      "rate": "1.085",
+      "tax_rate": "19",
+      "subtotal": "1182.00"
+    },
+    {
+      "number": "INV-2027-0004",
+      "kind": "sale",
+      "partner": "@partner:شرکت پارس‌کار",
+      "invoice_date": "2027-02-01",
+      "due_date": "2027-03-03",
+      "currency": "@currency:AED",
+      "rate": "0.27229",
+      "tax_rate": "5",
+      "subtotal": "7500.00"
+    }
+  ]
+}

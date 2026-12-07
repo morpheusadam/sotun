@@ -1,0 +1,13 @@
+model: journal_line
+title: { en: Monthly movement by account, fa: گردش ماهانه حساب‌ها }
+filter: { state: posted }
+group_by:
+  - { field: entry_date, bucket: month, as: month }
+  - account
+measures:
+  debit:   { op: sum, field: debit }
+  credit:  { op: sum, field: credit }
+  balance: { op: sum, field: signed }
+sort: [month, -debit]
+limit: 5000
+totals: true

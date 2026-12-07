@@ -1,0 +1,8 @@
+model: journal_line
+type: form
+title: { en: Journal line, fa: ردیف سند }
+sections:
+  - title: { en: Line, fa: ردیف }
+    fields: [entry, line_no, entry_date, account, partner, label]
+  - title: { en: Amounts, fa: مبالغ }
+    fields: [debit, credit, currency, amount_currency]

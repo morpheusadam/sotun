@@ -1,0 +1,14 @@
+title: { en: Invoice line, fa: ردیف فاکتور }
+title_plural: { en: Invoice lines, fa: ردیف‌های فاکتور }
+display: description
+sort: [line_no]
+unique: [[invoice, line_no]]
+fields:
+  invoice:     { type: ref, to: invoice, required: true, on_delete: cascade, label: { en: Invoice, fa: فاکتور } }
+  line_no:     { type: int, required: true, min: 1, label: { en: Line, fa: ردیف } }
+  description: { type: string, required: true, max: 300, label: { en: Description, fa: شرح } }
+  account:     { type: ref, to: account, on_delete: restrict, label: { en: Account, fa: حساب } }
+  quantity:    { type: decimal, scale: 4, min: 0, default: 1, label: { en: Quantity, fa: تعداد } }
+  unit_price:  { type: money, scale: 2, min: 0, default: 0, label: { en: Unit price, fa: قیمت واحد } }
+  discount:    { type: decimal, scale: 2, min: 0, max: 100, default: 0, label: { en: Discount %, fa: تخفیف ٪ } }
+  amount:      { type: money, scale: 2, compute: "round(coalesce(quantity, 0) * coalesce(unit_price, 0) * (1 - coalesce(discount, 0) / 100), 2)", stored: true, label: { en: Amount, fa: مبلغ } }

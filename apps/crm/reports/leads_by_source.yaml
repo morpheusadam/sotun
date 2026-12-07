@@ -1,0 +1,8 @@
+model: lead
+title: { en: Leads by source and stage, fa: سرنخ‌ها بر اساس منبع و مرحله }
+group_by: [source, stage]
+measures:
+  leads: { op: count }
+  value: { op: sum, field: expected_value }
+sort: [source, stage]
+totals: true

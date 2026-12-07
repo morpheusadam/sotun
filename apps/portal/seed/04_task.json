@@ -1,0 +1,96 @@
+{
+  "model": "task",
+  "key": "title",
+  "rows": [
+    {
+      "title": "Design new homepage",
+      "project": "@project:WEB",
+      "assignee": "@member:sofia@team.example",
+      "label": "@label:design",
+      "priority": "high",
+      "due_date": "2027-01-15",
+      "estimate_hours": "16.00"
+    },
+    {
+      "title": "Migrate blog content",
+      "project": "@project:WEB",
+      "assignee": "@member:liam@team.example",
+      "label": "@label:feature",
+      "priority": "normal",
+      "due_date": "2027-01-22",
+      "estimate_hours": "24.00"
+    },
+    {
+      "title": "Fix contact form validation",
+      "project": "@project:WEB",
+      "assignee": "@member:liam@team.example",
+      "label": "@label:bug",
+      "priority": "urgent",
+      "due_date": "2027-01-08",
+      "estimate_hours": "3.50"
+    },
+    {
+      "title": "Write editor guide",
+      "project": "@project:WEB",
+      "assignee": "@member:nadia@team.example",
+      "label": "@label:docs",
+      "priority": "low",
+      "due_date": "2027-02-10",
+      "estimate_hours": "6.00"
+    },
+    {
+      "title": "Choose mobile framework",
+      "project": "@project:APP",
+      "assignee": "@member:amir@team.example",
+      "label": "@label:feature",
+      "priority": "high",
+      "due_date": "2027-02-12",
+      "estimate_hours": "12.00"
+    },
+    {
+      "title": "User research interviews",
+      "project": "@project:APP",
+      "assignee": "@member:priya@team.example",
+      "label": "@label:feature",
+      "priority": "normal",
+      "due_date": "2027-02-20",
+      "estimate_hours": "20.00"
+    },
+    {
+      "title": "طراحی نمودار فروش",
+      "project": "@project:DSH",
+      "assignee": "@member:amir@team.example",
+      "label": "@label:feature",
+      "priority": "high",
+      "due_date": "2027-01-25",
+      "estimate_hours": "10.00"
+    },
+    {
+      "title": "اتصال به منبع داده",
+      "project": "@project:DSH",
+      "assignee": "@member:liam@team.example",
+      "label": "@label:feature",
+      "priority": "normal",
+      "due_date": "2027-02-05",
+      "estimate_hours": "14.00"
+    },
+    {
+      "title": "Review accessibility report",
+      "project": "@project:WEB",
+      "assignee": "@member:sofia@team.example",
+      "label": "@label:design",
+      "priority": "normal",
+      "due_date": "2027-01-30",
+      "estimate_hours": "5.00"
+    },
+    {
+      "title": "Prepare launch checklist",
+      "project": "@project:WEB",
+      "assignee": "@member:nadia@team.example",
+      "label": "@label:docs",
+      "priority": "normal",
+      "due_date": "2027-03-20",
+      "estimate_hours": "4.00"
+    }
+  ]
+}

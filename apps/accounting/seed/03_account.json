@@ -1,0 +1,158 @@
+{
+  "model": "account",
+  "key": "code",
+  "rows": [
+    {
+      "code": "1000",
+      "name": "Assets",
+      "kind": "asset",
+      "parent": null,
+      "is_group": true,
+      "notes": "دارایی‌ها"
+    },
+    {
+      "code": "1100",
+      "name": "Cash on hand",
+      "kind": "asset",
+      "parent": "@account:1000",
+      "is_group": false,
+      "notes": "صندوق"
+    },
+    {
+      "code": "1200",
+      "name": "Bank account",
+      "kind": "asset",
+      "parent": "@account:1000",
+      "is_group": false,
+      "notes": "حساب بانکی"
+    },
+    {
+      "code": "1300",
+      "name": "Accounts receivable",
+      "kind": "asset",
+      "parent": "@account:1000",
+      "is_group": false,
+      "notes": "حساب‌های دریافتنی"
+    },
+    {
+      "code": "1500",
+      "name": "Equipment",
+      "kind": "asset",
+      "parent": "@account:1000",
+      "is_group": false,
+      "notes": "تجهیزات"
+    },
+    {
+      "code": "2000",
+      "name": "Liabilities",
+      "kind": "liability",
+      "parent": null,
+      "is_group": true,
+      "notes": "بدهی‌ها"
+    },
+    {
+      "code": "2100",
+      "name": "Accounts payable",
+      "kind": "liability",
+      "parent": "@account:2000",
+      "is_group": false,
+      "notes": "حساب‌های پرداختنی"
+    },
+    {
+      "code": "2200",
+      "name": "Sales tax payable",
+      "kind": "liability",
+      "parent": "@account:2000",
+      "is_group": false,
+      "notes": "مالیات فروش پرداختنی"
+    },
+    {
+      "code": "3000",
+      "name": "Equity",
+      "kind": "equity",
+      "parent": null,
+      "is_group": true,
+      "notes": "حقوق صاحبان سهام"
+    },
+    {
+      "code": "3100",
+      "name": "Owner capital",
+      "kind": "equity",
+      "parent": "@account:3000",
+      "is_group": false,
+      "notes": "سرمایه"
+    },
+    {
+      "code": "3200",
+      "name": "Retained earnings",
+      "kind": "equity",
+      "parent": "@account:3000",
+      "is_group": false,
+      "notes": "سود انباشته"
+    },
+    {
+      "code": "4000",
+      "name": "Income",
+      "kind": "income",
+      "parent": null,
+      "is_group": true,
+      "notes": "درآمد"
+    },
+    {
+      "code": "4100",
+      "name": "Service revenue",
+      "kind": "income",
+      "parent": "@account:4000",
+      "is_group": false,
+      "notes": "درآمد خدمات"
+    },
+    {
+      "code": "4200",
+      "name": "Product sales",
+      "kind": "income",
+      "parent": "@account:4000",
+      "is_group": false,
+      "notes": "فروش کالا"
+    },
+    {
+      "code": "5000",
+      "name": "Expenses",
+      "kind": "expense",
+      "parent": null,
+      "is_group": true,
+      "notes": "هزینه‌ها"
+    },
+    {
+      "code": "5100",
+      "name": "Rent",
+      "kind": "expense",
+      "parent": "@account:5000",
+      "is_group": false,
+      "notes": "اجاره"
+    },
+    {
+      "code": "5200",
+      "name": "Software subscriptions",
+      "kind": "expense",
+      "parent": "@account:5000",
+      "is_group": false,
+      "notes": "اشتراک نرم‌افزار"
+    },
+    {
+      "code": "5300",
+      "name": "Salaries",
+      "kind": "expense",
+      "parent": "@account:5000",
+      "is_group": false,
+      "notes": "حقوق و دستمزد"
+    },
+    {
+      "code": "5400",
+      "name": "Office supplies",
+      "kind": "expense",
+      "parent": "@account:5000",
+      "is_group": false,
+      "notes": "لوازم اداری"
+    }
+  ]
+}

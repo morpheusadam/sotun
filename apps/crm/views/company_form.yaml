@@ -1,0 +1,10 @@
+model: company
+type: form
+title: { en: Company, fa: شرکت }
+sections:
+  - title: { en: Company, fa: شرکت }
+    fields: [name, industry, website, phone]
+  - title: { en: Location, fa: موقعیت }
+    fields: [city, country]
+  - title: { en: Notes, fa: یادداشت }
+    fields: [notes]

@@ -1,0 +1,36 @@
+{
+  "model": "project",
+  "key": "code",
+  "rows": [
+    {
+      "name": "Website relaunch",
+      "code": "WEB",
+      "status": "active",
+      "lead": "@member:nadia@team.example",
+      "start_date": "2027-01-04",
+      "due_date": "2027-03-31",
+      "budget": "25000.00",
+      "description": "Seed project"
+    },
+    {
+      "name": "Mobile app",
+      "code": "APP",
+      "status": "planned",
+      "lead": "@member:liam@team.example",
+      "start_date": "2027-02-01",
+      "due_date": "2027-06-30",
+      "budget": "60000.00",
+      "description": "Seed project"
+    },
+    {
+      "name": "داشبورد گزارش‌ها",
+      "code": "DSH",
+      "status": "active",
+      "lead": "@member:priya@team.example",
+      "start_date": "2027-01-10",
+      "due_date": "2027-02-28",
+      "budget": "12000.00",
+      "description": "Seed project"
+    }
+  ]
+}

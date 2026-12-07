@@ -1,0 +1,6 @@
+model: invoice
+on: accounting.invoice.paid.v1
+to: [created_by]
+channel: inbox
+title: { en: "Invoice paid: {number}", fa: "فاکتور پرداخت شد: {number}" }
+body: { en: "{number} was paid ({total})", fa: "فاکتور {number} پرداخت شد ({total})" }

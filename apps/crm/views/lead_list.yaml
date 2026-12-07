@@ -1,0 +1,6 @@
+model: lead
+type: list
+title: { en: Leads, fa: سرنخ‌ها }
+columns: [name, company, source, stage, expected_value, close_date]
+sort: [-created_at]
+search: [name]

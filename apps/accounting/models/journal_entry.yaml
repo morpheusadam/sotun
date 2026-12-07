@@ -1,0 +1,24 @@
+title: { en: Journal entry, fa: سند حسابداری }
+title_plural: { en: Journal entries, fa: اسناد حسابداری }
+display: number
+sort: [-entry_date, -created_at]
+constraints:
+  - name: balanced
+    check: { imbalance: { eq: 0 } }
+    message: { en: "Total debit must equal total credit", fa: "جمع بدهکار باید با جمع بستانکار برابر باشد" }
+fields:
+  number:       { type: string, max: 40, unique: true, label: { en: Number, fa: شماره } }
+  journal:      { type: ref, to: journal, required: true, on_delete: restrict, label: { en: Journal, fa: دفتر } }
+  entry_date:   { type: date, required: true, index: true, label: { en: Date, fa: تاریخ } }
+  reference:    { type: string, max: 120, label: { en: Reference, fa: مرجع } }
+  memo:         { type: text, label: { en: Memo, fa: شرح } }
+  partner:      { type: ref, to: partner, on_delete: set_null, label: { en: Partner, fa: طرف حساب } }
+  currency:     { type: ref, to: currency, on_delete: restrict, label: { en: Document currency, fa: ارز سند } }
+  rate:         { type: decimal, scale: 8, min: 0, default: 1, label: { en: Rate to base, fa: نرخ تبدیل به ارز پایه } }
+  state:        { type: enum, values: [draft, posted, reversed], default: draft, readonly: true, index: true, label: { en: Status, fa: وضعیت } }
+  total_debit:  { type: money, scale: 2, min: 0, default: 0, label: { en: Total debit (control), fa: جمع بدهکار (کنترل) } }
+  total_credit: { type: money, scale: 2, min: 0, default: 0, label: { en: Total credit (control), fa: جمع بستانکار (کنترل) } }
+  imbalance:    { type: money, scale: 2, compute: "round(coalesce(total_debit, 0) - coalesce(total_credit, 0), 2)", stored: true, label: { en: Imbalance, fa: مغایرت } }
+  posted_on:    { type: date, readonly: true, label: { en: Posted on, fa: تاریخ قطعی‌شدن } }
+  reversed_on:  { type: date, readonly: true, label: { en: Reversed on, fa: تاریخ ابطال } }
+  reversal_of:  { type: ref, to: journal_entry, on_delete: set_null, label: { en: Reversal of, fa: ابطال سند } }

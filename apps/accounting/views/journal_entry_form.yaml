@@ -1,0 +1,10 @@
+model: journal_entry
+type: form
+title: { en: Journal entry, fa: سند حسابداری }
+sections:
+  - title: { en: Entry, fa: سند }
+    fields: [number, journal, entry_date, reference, partner, memo]
+  - title: { en: Currency, fa: ارز }
+    fields: [currency, rate]
+  - title: { en: Control totals, fa: جمع‌های کنترلی }
+    fields: [total_debit, total_credit]

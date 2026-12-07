@@ -1,0 +1,31 @@
+{
+  "model": "currency",
+  "key": "code",
+  "rows": [
+    {
+      "code": "USD",
+      "name": "US Dollar",
+      "symbol": "$",
+      "decimals": 2,
+      "is_base": true
+    },
+    {
+      "code": "EUR",
+      "name": "Euro",
+      "symbol": "€",
+      "decimals": 2
+    },
+    {
+      "code": "GBP",
+      "name": "Pound Sterling",
+      "symbol": "£",
+      "decimals": 2
+    },
+    {
+      "code": "AED",
+      "name": "UAE Dirham",
+      "symbol": "AED",
+      "decimals": 2
+    }
+  ]
+}

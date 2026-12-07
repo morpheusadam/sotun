@@ -1,0 +1,86 @@
+{
+  "transitions_for": "journal_line",
+  "key": null,
+  "steps": [
+    {
+      "where": {
+        "entry": "@journal_entry:JE-2027-0001",
+        "line_no": 1
+      },
+      "do": "post",
+      "input": {}
+    },
+    {
+      "where": {
+        "entry": "@journal_entry:JE-2027-0001",
+        "line_no": 2
+      },
+      "do": "post",
+      "input": {}
+    },
+    {
+      "where": {
+        "entry": "@journal_entry:JE-2027-0002",
+        "line_no": 1
+      },
+      "do": "post",
+      "input": {}
+    },
+    {
+      "where": {
+        "entry": "@journal_entry:JE-2027-0002",
+        "line_no": 2
+      },
+      "do": "post",
+      "input": {}
+    },
+    {
+      "where": {
+        "entry": "@journal_entry:JE-2027-0003",
+        "line_no": 1
+      },
+      "do": "post",
+      "input": {}
+    },
+    {
+      "where": {
+        "entry": "@journal_entry:JE-2027-0003",
+        "line_no": 2
+      },
+      "do": "post",
+      "input": {}
+    },
+    {
+      "where": {
+        "entry": "@journal_entry:JE-2027-0004",
+        "line_no": 1
+      },
+      "do": "post",
+      "input": {}
+    },
+    {
+      "where": {
+        "entry": "@journal_entry:JE-2027-0004",
+        "line_no": 2
+      },
+      "do": "post",
+      "input": {}
+    },
+    {
+      "where": {
+        "entry": "@journal_entry:JE-2027-0005",
+        "line_no": 1
+      },
+      "do": "post",
+      "input": {}
+    },
+    {
+      "where": {
+        "entry": "@journal_entry:JE-2027-0005",
+        "line_no": 2
+      },
+      "do": "post",
+      "input": {}
+    }
+  ]
+}

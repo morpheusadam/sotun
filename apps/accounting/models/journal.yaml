@@ -1,0 +1,9 @@
+title: { en: Journal, fa: دفتر روزنامه }
+title_plural: { en: Journals, fa: دفاتر روزنامه }
+display: name
+sort: [code]
+fields:
+  code:            { type: string, required: true, max: 20, unique: true, label: { en: Code, fa: کد } }
+  name:            { type: string, required: true, max: 200, label: { en: Name, fa: نام } }
+  kind:            { type: enum, values: [general, sales, purchases, bank, cash, opening], default: general, label: { en: Type, fa: نوع } }
+  default_account: { type: ref, to: account, on_delete: set_null, label: { en: Default account, fa: حساب پیش‌فرض } }

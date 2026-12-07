@@ -1,0 +1,66 @@
+{
+  "model": "journal_entry",
+  "key": "number",
+  "rows": [
+    {
+      "number": "JE-2027-0001",
+      "journal": "@journal:GEN",
+      "entry_date": "2027-01-02",
+      "memo": "Opening balances: owner capital",
+      "currency": "@currency:USD",
+      "rate": "1",
+      "total_debit": "50000.00",
+      "total_credit": "50000.00"
+    },
+    {
+      "number": "JE-2027-0002",
+      "journal": "@journal:GEN",
+      "entry_date": "2027-01-03",
+      "memo": "Equipment purchase",
+      "currency": "@currency:USD",
+      "rate": "1",
+      "total_debit": "4200.00",
+      "total_credit": "4200.00"
+    },
+    {
+      "number": "JE-2027-0003",
+      "journal": "@journal:BNK",
+      "entry_date": "2027-01-05",
+      "memo": "January rent",
+      "currency": "@currency:USD",
+      "rate": "1",
+      "total_debit": "1800.00",
+      "total_credit": "1800.00"
+    },
+    {
+      "number": "JE-2027-0004",
+      "journal": "@journal:PUR",
+      "entry_date": "2027-01-10",
+      "memo": "Cloud subscription",
+      "currency": "@currency:USD",
+      "rate": "1",
+      "total_debit": "640.00",
+      "total_credit": "640.00"
+    },
+    {
+      "number": "JE-2027-0005",
+      "journal": "@journal:GEN",
+      "entry_date": "2027-01-31",
+      "memo": "January salaries",
+      "currency": "@currency:USD",
+      "rate": "1",
+      "total_debit": "9200.00",
+      "total_credit": "9200.00"
+    },
+    {
+      "number": "JE-2027-0006",
+      "journal": "@journal:GEN",
+      "entry_date": "2027-02-02",
+      "memo": "Draft: office supplies (not posted)",
+      "currency": "@currency:USD",
+      "rate": "1",
+      "total_debit": "310.40",
+      "total_credit": "310.40"
+    }
+  ]
+}

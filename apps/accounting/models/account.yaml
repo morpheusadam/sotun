@@ -1,0 +1,14 @@
+title: { en: Account, fa: حساب }
+title_plural: { en: Chart of accounts, fa: سرفصل حساب‌ها }
+display: name
+sort: [code]
+fields:
+  code:        { type: string, required: true, max: 20, unique: true, label: { en: Code, fa: کد } }
+  name:        { type: string, required: true, max: 200, label: { en: Name, fa: نام } }
+  kind:        { type: enum, values: [asset, liability, equity, income, expense], required: true, index: true, label: { en: Type, fa: نوع } }
+  normal_side: { type: string, compute: "if(kind == 'asset' || kind == 'expense', 'debit', 'credit')", stored: true, label: { en: Normal balance, fa: ماهیت حساب } }
+  parent:      { type: ref, to: account, on_delete: set_null, label: { en: Parent, fa: حساب بالاتر } }
+  is_group:    { type: bool, default: false, label: { en: Group (no postings), fa: سرفصل (بدون ثبت) } }
+  currency:    { type: ref, to: currency, on_delete: set_null, label: { en: Account currency, fa: ارز حساب } }
+  active:      { type: bool, default: true, label: { en: Active, fa: فعال } }
+  notes:       { type: text, label: { en: Notes, fa: یادداشت } }

@@ -1,0 +1,31 @@
+{
+  "transitions_for": "journal_entry",
+  "key": "number",
+  "steps": [
+    {
+      "key": "JE-2027-0001",
+      "do": "post",
+      "input": {}
+    },
+    {
+      "key": "JE-2027-0002",
+      "do": "post",
+      "input": {}
+    },
+    {
+      "key": "JE-2027-0003",
+      "do": "post",
+      "input": {}
+    },
+    {
+      "key": "JE-2027-0004",
+      "do": "post",
+      "input": {}
+    },
+    {
+      "key": "JE-2027-0005",
+      "do": "post",
+      "input": {}
+    }
+  ]
+}

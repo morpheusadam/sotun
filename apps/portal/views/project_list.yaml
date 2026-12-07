@@ -1,0 +1,5 @@
+model: project
+type: list
+title: { en: Projects, fa: پروژه‌ها }
+columns: [code, name, status, lead, start_date, due_date, budget]
+search: [name, code]

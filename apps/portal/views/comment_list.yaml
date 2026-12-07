@@ -1,0 +1,5 @@
+model: comment
+type: list
+title: { en: Comments, fa: نظرها }
+columns: [task, author, body, created_at]
+sort: [-created_at]

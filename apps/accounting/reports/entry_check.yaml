@@ -1,0 +1,11 @@
+model: journal_line
+title: { en: "Entry check: line totals per entry (net must be 0)", fa: "کنترل سند: جمع ردیف‌ها به تفکیک سند (خالص باید صفر باشد)" }
+group_by: [entry]
+measures:
+  lines:  { op: count }
+  debit:  { op: sum, field: debit }
+  credit: { op: sum, field: credit }
+  net:    { op: sum, field: signed }
+sort: [-net]
+limit: 2000
+totals: true

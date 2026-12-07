@@ -1,0 +1,10 @@
+model: invoice
+title: { en: Open payables by partner, fa: بدهی‌های باز به تفکیک طرف حساب }
+filter: { and: [ { kind: purchase }, { state: posted } ] }
+group_by: [partner, currency]
+measures:
+  invoices: { op: count }
+  balance:  { op: sum, field: balance }
+  oldest:   { op: min, field: due_date }
+sort: [-balance]
+totals: true

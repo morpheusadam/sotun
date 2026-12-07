@@ -1,0 +1,36 @@
+{
+  "model": "member",
+  "key": "email",
+  "rows": [
+    {
+      "name": "Nadia Karimi",
+      "email": "nadia@team.example",
+      "role": "manager",
+      "active": true
+    },
+    {
+      "name": "Liam Brooks",
+      "email": "liam@team.example",
+      "role": "developer",
+      "active": true
+    },
+    {
+      "name": "Sofia Rossi",
+      "email": "sofia@team.example",
+      "role": "designer",
+      "active": true
+    },
+    {
+      "name": "امیر حسینی",
+      "email": "amir@team.example",
+      "role": "developer",
+      "active": true
+    },
+    {
+      "name": "Priya Shah",
+      "email": "priya@team.example",
+      "role": "analyst",
+      "active": true
+    }
+  ]
+}

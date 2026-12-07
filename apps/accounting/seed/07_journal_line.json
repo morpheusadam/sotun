@@ -1,0 +1,126 @@
+{
+  "model": "journal_line",
+  "key": null,
+  "rows": [
+    {
+      "entry": "@journal_entry:JE-2027-0001",
+      "line_no": 1,
+      "entry_date": "2027-01-02",
+      "account": "@account:1200",
+      "label": "Initial deposit",
+      "debit": "50000.00",
+      "credit": "0.00",
+      "currency": "@currency:USD"
+    },
+    {
+      "entry": "@journal_entry:JE-2027-0001",
+      "line_no": 2,
+      "entry_date": "2027-01-02",
+      "account": "@account:3100",
+      "label": "Owner capital",
+      "debit": "0.00",
+      "credit": "50000.00",
+      "currency": "@currency:USD"
+    },
+    {
+      "entry": "@journal_entry:JE-2027-0002",
+      "line_no": 1,
+      "entry_date": "2027-01-03",
+      "account": "@account:1500",
+      "label": "Laptops",
+      "debit": "4200.00",
+      "credit": "0.00",
+      "currency": "@currency:USD"
+    },
+    {
+      "entry": "@journal_entry:JE-2027-0002",
+      "line_no": 2,
+      "entry_date": "2027-01-03",
+      "account": "@account:1200",
+      "label": "Paid by bank",
+      "debit": "0.00",
+      "credit": "4200.00",
+      "currency": "@currency:USD"
+    },
+    {
+      "entry": "@journal_entry:JE-2027-0003",
+      "line_no": 1,
+      "entry_date": "2027-01-05",
+      "account": "@account:5100",
+      "label": "Office rent",
+      "debit": "1800.00",
+      "credit": "0.00",
+      "currency": "@currency:USD"
+    },
+    {
+      "entry": "@journal_entry:JE-2027-0003",
+      "line_no": 2,
+      "entry_date": "2027-01-05",
+      "account": "@account:1200",
+      "label": "Bank payment",
+      "debit": "0.00",
+      "credit": "1800.00",
+      "currency": "@currency:USD"
+    },
+    {
+      "entry": "@journal_entry:JE-2027-0004",
+      "line_no": 1,
+      "entry_date": "2027-01-10",
+      "account": "@account:5200",
+      "label": "Hosting plan",
+      "debit": "640.00",
+      "credit": "0.00",
+      "currency": "@currency:USD"
+    },
+    {
+      "entry": "@journal_entry:JE-2027-0004",
+      "line_no": 2,
+      "entry_date": "2027-01-10",
+      "account": "@account:2100",
+      "label": "CloudHost Inc",
+      "debit": "0.00",
+      "credit": "640.00",
+      "currency": "@currency:USD"
+    },
+    {
+      "entry": "@journal_entry:JE-2027-0005",
+      "line_no": 1,
+      "entry_date": "2027-01-31",
+      "account": "@account:5300",
+      "label": "Payroll",
+      "debit": "9200.00",
+      "credit": "0.00",
+      "currency": "@currency:USD"
+    },
+    {
+      "entry": "@journal_entry:JE-2027-0005",
+      "line_no": 2,
+      "entry_date": "2027-01-31",
+      "account": "@account:1200",
+      "label": "Bank payment",
+      "debit": "0.00",
+      "credit": "9200.00",
+      "currency": "@currency:USD"
+    },
+    {
+      "entry": "@journal_entry:JE-2027-0006",
+      "line_no": 1,
+      "entry_date": "2027-02-02",
+      "account": "@account:5400",
+      "label": "Stationery",
+      "debit": "310.40",
+      "credit": "0.00",
+      "currency": "@currency:USD"
+    },
+    {
+      "entry": "@journal_entry:JE-2027-0006",
+      "line_no": 2,
+      "entry_date": "2027-02-02",
+      "account": "@account:1100",
+      "label": "Cash",
+      "debit": "0.00",
+      "credit": "310.40",
+      "currency": "@currency:USD"
+    }
+  ]
+}

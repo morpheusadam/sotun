@@ -9,6 +9,8 @@ constraints:
 fields:
   name:       { type: string, required: true, max: 200, label: { en: Name, fa: عنوان } }
   company:    { type: ref, to: company, on_delete: restrict, label: { en: Company, fa: شرکت } }
+  contact:    { type: ref, to: contact, on_delete: set_null, label: { en: Contact, fa: مخاطب } }
+  lead:       { type: ref, to: lead, on_delete: set_null, label: { en: Converted from lead, fa: تبدیل‌شده از سرنخ } }
   stage:      { type: enum, values: [new, qualified, proposal, won, lost], default: new, readonly: true, index: true, label: { en: Stage, fa: مرحله } }
   amount:     { type: money, scale: 2, min: 0, label: { en: Amount, fa: مبلغ } }
   probability: { type: int, min: 0, max: 100, default: 10, label: { en: Probability %, fa: احتمال ٪ } }

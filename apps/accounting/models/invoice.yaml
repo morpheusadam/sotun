@@ -1,0 +1,29 @@
+title: { en: Invoice, fa: فاکتور }
+title_plural: { en: Invoices, fa: فاکتورها }
+display: number
+sort: [-invoice_date, -created_at]
+constraints:
+  - name: amounts_not_negative
+    check: { and: [ { subtotal: { gte: 0 } }, { amount_paid: { gte: 0 } } ] }
+    message: { en: Amounts cannot be negative, fa: مبلغ‌ها نمی‌توانند منفی باشند }
+fields:
+  number:            { type: string, required: true, max: 40, unique: true, label: { en: Number, fa: شماره } }
+  kind:              { type: enum, values: [sale, purchase], default: sale, index: true, label: { en: Type, fa: نوع } }
+  partner:           { type: ref, to: partner, required: true, on_delete: restrict, label: { en: Partner, fa: طرف حساب } }
+  invoice_date:      { type: date, required: true, index: true, label: { en: Invoice date, fa: تاریخ فاکتور } }
+  due_date:          { type: date, label: { en: Due date, fa: سررسید } }
+  currency:          { type: ref, to: currency, required: true, on_delete: restrict, label: { en: Currency, fa: ارز } }
+  rate:              { type: decimal, scale: 8, min: 0, default: 1, label: { en: Rate to base, fa: نرخ تبدیل به ارز پایه } }
+  state:             { type: enum, values: [draft, posted, paid, cancelled], default: draft, readonly: true, index: true, label: { en: Status, fa: وضعیت } }
+  subtotal:          { type: money, scale: 2, min: 0, default: 0, label: { en: Subtotal, fa: جمع قبل از مالیات } }
+  tax_rate:          { type: decimal, scale: 2, min: 0, max: 100, default: 0, label: { en: Tax %, fa: مالیات ٪ } }
+  tax:               { type: money, scale: 2, compute: "round(coalesce(subtotal, 0) * coalesce(tax_rate, 0) / 100, 2)", stored: true, label: { en: Tax, fa: مالیات } }
+  total:             { type: money, scale: 2, compute: "round(coalesce(subtotal, 0) + tax, 2)", stored: true, label: { en: Total, fa: جمع کل } }
+  total_base:        { type: money, scale: 2, compute: "round(total * coalesce(rate, 1), 2)", stored: true, label: { en: Total in base currency, fa: جمع کل به ارز پایه } }
+  amount_paid:       { type: money, scale: 2, min: 0, default: 0, readonly: true, label: { en: Paid, fa: پرداخت‌شده } }
+  balance:           { type: money, scale: 2, compute: "round(total - amount_paid, 2)", stored: true, label: { en: Balance due, fa: مانده } }
+  posted_on:         { type: date, readonly: true, label: { en: Posted on, fa: تاریخ صدور } }
+  paid_on:           { type: date, label: { en: Paid on, fa: تاریخ پرداخت } }
+  payment_reference: { type: string, max: 120, label: { en: Payment reference, fa: شناسه پرداخت } }
+  entry:             { type: ref, to: journal_entry, on_delete: set_null, label: { en: Journal entry, fa: سند حسابداری } }
+  notes:             { type: text, label: { en: Notes, fa: یادداشت } }

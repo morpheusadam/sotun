@@ -1,0 +1,4 @@
+model: label
+type: list
+title: { en: Labels, fa: برچسب‌ها }
+columns: [name, color]

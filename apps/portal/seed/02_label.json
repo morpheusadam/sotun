@@ -1,0 +1,22 @@
+{
+  "model": "label",
+  "key": "name",
+  "rows": [
+    {
+      "name": "bug",
+      "color": "red"
+    },
+    {
+      "name": "feature",
+      "color": "blue"
+    },
+    {
+      "name": "docs",
+      "color": "green"
+    },
+    {
+      "name": "design",
+      "color": "purple"
+    }
+  ]
+}

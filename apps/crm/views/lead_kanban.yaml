@@ -1,0 +1,5 @@
+model: lead
+type: kanban
+title: { en: Lead pipeline, fa: مسیر سرنخ‌ها }
+group_by: stage
+columns: [name, company, expected_value]

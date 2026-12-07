@@ -1,0 +1,8 @@
+model: member
+type: form
+title: { en: Team member, fa: عضو تیم }
+sections:
+  - title: { en: Member, fa: عضو }
+    fields: [name, role, email, phone, active]
+  - title: { en: Account, fa: حساب }
+    fields: [user, notes]

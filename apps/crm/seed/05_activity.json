@@ -1,0 +1,76 @@
+{
+  "model": "activity",
+  "key": null,
+  "rows": [
+    {
+      "subject": "Intro call with Northwind",
+      "kind": "call",
+      "due_date": "2027-01-05",
+      "done": false,
+      "lead": "@lead:Northwind loyalty portal"
+    },
+    {
+      "subject": "Send proposal to Contoso",
+      "kind": "email",
+      "due_date": "2027-01-08",
+      "done": false,
+      "lead": "@lead:Contoso integration retainer"
+    },
+    {
+      "subject": "Site visit Fabrikam",
+      "kind": "meeting",
+      "due_date": "2027-01-12",
+      "done": false,
+      "lead": "@lead:Fabrikam site reporting"
+    },
+    {
+      "subject": "Demo for Tailspin",
+      "kind": "meeting",
+      "due_date": "2027-01-15",
+      "done": false,
+      "lead": "@lead:Tailspin patient intake"
+    },
+    {
+      "subject": "تماس پیگیری با آریا",
+      "kind": "call",
+      "due_date": "2027-01-06",
+      "done": false,
+      "lead": "@lead:سامانه فروش آریا"
+    },
+    {
+      "subject": "ارسال پیشنهاد به البرز",
+      "kind": "email",
+      "due_date": "2027-01-10",
+      "done": false,
+      "lead": "@lead:پورتال تأمین‌کنندگان البرز"
+    },
+    {
+      "subject": "Prepare Litware dashboard mockups",
+      "kind": "task",
+      "due_date": "2027-01-18",
+      "done": false,
+      "lead": "@lead:Litware treasury dashboard"
+    },
+    {
+      "subject": "جلسه معرفی با دانش‌پژوهان",
+      "kind": "meeting",
+      "due_date": "2027-01-09",
+      "done": false,
+      "lead": "@lead:سیستم ثبت‌نام دانش‌پژوهان"
+    },
+    {
+      "subject": "Contract review",
+      "kind": "task",
+      "due_date": "2027-01-20",
+      "done": false,
+      "lead": "@lead:Contoso integration retainer"
+    },
+    {
+      "subject": "Note: Contoso mobile needs design budget",
+      "kind": "note",
+      "due_date": "2027-01-22",
+      "done": false,
+      "lead": "@lead:Contoso mobile app"
+    }
+  ]
+}

@@ -1,0 +1,52 @@
+{
+  "transitions_for": "invoice",
+  "key": "number",
+  "steps": [
+    {
+      "key": "INV-2027-0001",
+      "do": "post",
+      "input": {}
+    },
+    {
+      "key": "INV-2027-0001",
+      "do": "pay",
+      "input": {
+        "paid_on": "2027-01-28",
+        "payment_reference": "BANK-REF-8841"
+      }
+    },
+    {
+      "key": "INV-2027-0002",
+      "do": "post",
+      "input": {}
+    },
+    {
+      "key": "INV-2027-0003",
+      "do": "post",
+      "input": {}
+    },
+    {
+      "key": "BILL-2027-0001",
+      "do": "post",
+      "input": {}
+    },
+    {
+      "key": "BILL-2027-0001",
+      "do": "pay",
+      "input": {
+        "paid_on": "2027-01-11",
+        "payment_reference": "BANK-REF-8790"
+      }
+    },
+    {
+      "key": "BILL-2027-0002",
+      "do": "post",
+      "input": {}
+    },
+    {
+      "key": "INV-2027-0004",
+      "do": "post",
+      "input": {}
+    }
+  ]
+}

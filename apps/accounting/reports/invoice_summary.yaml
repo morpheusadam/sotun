@@ -1,0 +1,11 @@
+model: invoice
+title: { en: "Invoices by type, status and currency", fa: فاکتورها بر اساس نوع، وضعیت و ارز }
+filter: { state: { ne: cancelled } }
+group_by: [kind, state, currency]
+measures:
+  invoices:   { op: count }
+  total:      { op: sum, field: total }
+  total_base: { op: sum, field: total_base }
+  balance:    { op: sum, field: balance }
+sort: [kind, state]
+totals: true

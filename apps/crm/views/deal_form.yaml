@@ -3,6 +3,6 @@ type: form
 title: { en: Deal, fa: معامله }
 sections:
   - title: { en: Deal, fa: معامله }
-    fields: [name, company, amount, probability, close_date]
+    fields: [name, company, contact, amount, probability, close_date]
   - title: { en: Notes, fa: یادداشت }
     fields: [notes]

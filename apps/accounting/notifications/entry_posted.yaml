@@ -1,0 +1,6 @@
+model: journal_entry
+on: accounting.journal_entry.posted.v1
+to: [created_by]
+channel: inbox
+title: { en: "Entry posted: {number}", fa: "سند قطعی شد: {number}" }
+body: { en: "Entry {number} of {entry_date} is posted ({total_debit})", fa: "سند {number} مورخ {entry_date} قطعی شد ({total_debit})" }

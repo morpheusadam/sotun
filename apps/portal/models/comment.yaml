@@ -1,0 +1,8 @@
+title: { en: Comment, fa: نظر }
+title_plural: { en: Comments, fa: نظرها }
+display: body
+sort: [created_at]
+fields:
+  task:   { type: ref, to: task, on_delete: cascade, required: true, label: { en: Task, fa: وظیفه } }
+  author: { type: ref, to: member, on_delete: set_null, label: { en: Author, fa: نویسنده } }
+  body:   { type: text, required: true, label: { en: Comment, fa: متن } }

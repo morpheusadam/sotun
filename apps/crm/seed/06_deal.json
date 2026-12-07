@@ -1,0 +1,29 @@
+{
+  "model": "deal",
+  "key": "name",
+  "rows": [
+    {
+      "name": "Contoso onboarding package",
+      "company": "@company:Contoso Software",
+      "contact": "@contact:bob.nguyen@contoso.example",
+      "amount": "48000.00",
+      "probability": 60,
+      "close_date": "2027-02-20"
+    },
+    {
+      "name": "Arya sales system rollout",
+      "company": "@company:شرکت آریا نرم‌افزار",
+      "contact": "@contact:sara.ahmadi@arya.example",
+      "amount": "18000.00",
+      "probability": 70,
+      "close_date": "2027-01-31"
+    },
+    {
+      "name": "Tailspin pilot",
+      "company": "@company:Tailspin Health",
+      "amount": "22500.50",
+      "probability": 30,
+      "close_date": "2027-03-05"
+    }
+  ]
+}

@@ -1,0 +1,5 @@
+model: contact
+type: list
+title: { en: Contacts, fa: مخاطبان }
+columns: [name, job_title, company, email, phone]
+search: [name, email]

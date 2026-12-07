@@ -1,0 +1,5 @@
+model: invoice
+type: kanban
+title: { en: Invoices by status, fa: فاکتورها بر اساس وضعیت }
+group_by: state
+columns: [number, partner, total]

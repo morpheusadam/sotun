@@ -1,0 +1,9 @@
+model: lead
+title: { en: Pipeline value by stage, fa: ارزش مسیر فروش بر اساس مرحله }
+group_by: [stage]
+measures:
+  leads:    { op: count }
+  value:    { op: sum, field: expected_value }
+  weighted: { op: sum, field: weighted }
+sort: [-value]
+totals: true

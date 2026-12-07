@@ -1,0 +1,5 @@
+model: task
+type: calendar
+title: { en: Task calendar, fa: تقویم وظایف }
+date: due_date
+columns: [title, assignee]

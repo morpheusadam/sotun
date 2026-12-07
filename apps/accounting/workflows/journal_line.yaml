@@ -1,0 +1,9 @@
+model: journal_line
+field: state
+title: { en: Line posting, fa: قطعی شدن ردیف }
+final: [posted]
+transitions:
+  post:
+    title: { en: Post line, fa: قطعی کردن ردیف }
+    from: draft
+    to: posted

@@ -1,0 +1,13 @@
+title: { en: Partner, fa: طرف حساب }
+title_plural: { en: Partners, fa: طرف‌حساب‌ها }
+display: name
+sort: [name]
+fields:
+  name:     { type: string, required: true, max: 200, unique: true, label: { en: Name, fa: نام } }
+  kind:     { type: enum, values: [customer, supplier, both], default: customer, index: true, label: { en: Type, fa: نوع } }
+  email:    { type: email, label: { en: Email, fa: ایمیل } }
+  phone:    { type: phone, label: { en: Phone, fa: تلفن } }
+  tax_id:   { type: string, max: 40, label: { en: Tax ID, fa: شناسه مالیاتی } }
+  currency: { type: ref, to: currency, on_delete: set_null, label: { en: Default currency, fa: ارز پیش‌فرض } }
+  address:  { type: text, label: { en: Address, fa: نشانی } }
+  notes:    { type: text, label: { en: Notes, fa: یادداشت } }

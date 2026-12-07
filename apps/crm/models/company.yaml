@@ -3,7 +3,10 @@ title_plural: { en: Companies, fa: شرکت‌ها }
 display: name
 sort: [name]
 fields:
-  name:    { type: string, required: true, max: 200, unique: true, label: { en: Name, fa: نام } }
-  website: { type: url, label: { en: Website, fa: وب‌سایت } }
-  phone:   { type: phone, label: { en: Phone, fa: تلفن } }
-  notes:   { type: text, label: { en: Notes, fa: یادداشت } }
+  name:     { type: string, required: true, max: 200, unique: true, label: { en: Name, fa: نام } }
+  industry: { type: enum, values: [software, retail, construction, finance, healthcare, education, other], default: other, index: true, label: { en: Industry, fa: صنعت } }
+  website:  { type: url, label: { en: Website, fa: وب‌سایت } }
+  phone:    { type: phone, label: { en: Phone, fa: تلفن } }
+  city:     { type: string, max: 100, label: { en: City, fa: شهر } }
+  country:  { type: string, max: 100, label: { en: Country, fa: کشور } }
+  notes:    { type: text, label: { en: Notes, fa: یادداشت } }
