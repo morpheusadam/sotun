@@ -23,4 +23,5 @@ algorithm or UI kit per app. Everything is already chosen, integrated and ready.
 6. Safe extension. Rust hooks for core logic; sandboxed WASM plugins (any language) for app code.
 7. Instant dev loop. `sotun new <app>` -> `sotun dev` with hot reload of definitions; ships as one
    binary + container.
-8. Open source: MIT OR Apache-2.0, public repo.
+8. Agents as first-class apps. An agent is defined in YAML like a model: LLM provider (any; local Ollama or free tiers by default), tools = the app capabilities it may call (same policies), memory = records, schedules = cron jobs, channels = notify adapters (Telegram, email, web chat). The engine runs the agent loop, approvals and audit.
+9. Open source: MIT OR Apache-2.0, public repo.
