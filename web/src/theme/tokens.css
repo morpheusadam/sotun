@@ -1,0 +1,166 @@
+/* Sotun design tokens. Apps re-theme by overriding these custom properties
+   (e.g. :root { --sk-primary: #0a7; }) or with a [data-theme] block. Light is the default,
+   dark follows [data-theme="dark"] or the OS when no explicit theme is set. */
+:root {
+  color-scheme: light;
+
+  /* colour */
+  --sk-bg: #f6f7f9;
+  --sk-surface: #ffffff;
+  --sk-surface-2: #f0f2f5;
+  --sk-surface-hover: #eaeef3;
+  --sk-border: #d9dee5;
+  --sk-border-strong: #b8c0cc;
+  --sk-text: #1b2230;
+  --sk-text-muted: #5b6676;
+  --sk-text-faint: #8a94a3;
+  --sk-primary: #2457d6;
+  --sk-primary-hover: #1c47b4;
+  --sk-primary-soft: #e4ecfd;
+  --sk-on-primary: #ffffff;
+  --sk-danger: #c62f3b;
+  --sk-danger-soft: #fdeaec;
+  --sk-success: #1b7f4a;
+  --sk-success-soft: #e2f5ea;
+  --sk-warning: #a86400;
+  --sk-warning-soft: #fdf0d9;
+  --sk-focus: #2457d6;
+  --sk-overlay: rgb(15 22 36 / 0.5);
+
+  /* typography */
+  --sk-font: 'Vazirmatn', 'Segoe UI', system-ui, -apple-system, 'Noto Sans', 'Noto Naskh Arabic', sans-serif;
+  --sk-font-mono: ui-monospace, 'SF Mono', 'Cascadia Mono', Menlo, Consolas, monospace;
+  --sk-fs-xs: 0.75rem;
+  --sk-fs-sm: 0.8125rem;
+  --sk-fs-md: 0.9375rem;
+  --sk-fs-lg: 1.125rem;
+  --sk-fs-xl: 1.5rem;
+  --sk-lh: 1.55;
+
+  /* space, shape, depth */
+  --sk-space-1: 0.25rem;
+  --sk-space-2: 0.5rem;
+  --sk-space-3: 0.75rem;
+  --sk-space-4: 1rem;
+  --sk-space-5: 1.5rem;
+  --sk-space-6: 2rem;
+  --sk-radius-sm: 0.3125rem;
+  --sk-radius: 0.5rem;
+  --sk-radius-lg: 0.875rem;
+  --sk-control-h: 2.375rem;
+  --sk-shadow-1: 0 1px 2px rgb(15 22 36 / 0.06), 0 1px 3px rgb(15 22 36 / 0.08);
+  --sk-shadow-2: 0 8px 24px rgb(15 22 36 / 0.14);
+  --sk-z-nav: 20;
+  --sk-z-dialog: 50;
+  --sk-z-toast: 60;
+  --sk-nav-w: 15rem;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --sk-bg: #10141b;
+  --sk-surface: #181d26;
+  --sk-surface-2: #1f2530;
+  --sk-surface-hover: #283040;
+  --sk-border: #2c3441;
+  --sk-border-strong: #424d5f;
+  --sk-text: #e6eaf1;
+  --sk-text-muted: #a0aabb;
+  --sk-text-faint: #77839a;
+  --sk-primary: #6b95ff;
+  --sk-primary-hover: #8aaeff;
+  --sk-primary-soft: #1d2a4a;
+  --sk-on-primary: #0b1020;
+  --sk-danger: #ff7480;
+  --sk-danger-soft: #3a1c22;
+  --sk-success: #4cd08a;
+  --sk-success-soft: #14301f;
+  --sk-warning: #f2b04a;
+  --sk-warning-soft: #36280f;
+  --sk-focus: #8aaeff;
+  --sk-overlay: rgb(0 0 0 / 0.6);
+  --sk-shadow-1: 0 1px 2px rgb(0 0 0 / 0.4);
+  --sk-shadow-2: 0 8px 24px rgb(0 0 0 / 0.5);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    color-scheme: dark;
+    --sk-bg: #10141b;
+    --sk-surface: #181d26;
+    --sk-surface-2: #1f2530;
+    --sk-surface-hover: #283040;
+    --sk-border: #2c3441;
+    --sk-border-strong: #424d5f;
+    --sk-text: #e6eaf1;
+    --sk-text-muted: #a0aabb;
+    --sk-text-faint: #77839a;
+    --sk-primary: #6b95ff;
+    --sk-primary-hover: #8aaeff;
+    --sk-primary-soft: #1d2a4a;
+    --sk-on-primary: #0b1020;
+    --sk-danger: #ff7480;
+    --sk-danger-soft: #3a1c22;
+    --sk-success: #4cd08a;
+    --sk-success-soft: #14301f;
+    --sk-warning: #f2b04a;
+    --sk-warning-soft: #36280f;
+    --sk-focus: #8aaeff;
+    --sk-overlay: rgb(0 0 0 / 0.6);
+    --sk-shadow-1: 0 1px 2px rgb(0 0 0 / 0.4);
+    --sk-shadow-2: 0 8px 24px rgb(0 0 0 / 0.5);
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  font-family: var(--sk-font);
+  font-size: 16px;
+  line-height: var(--sk-lh);
+  color: var(--sk-text);
+  background: var(--sk-bg);
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  min-block-size: 100vh;
+  font-size: var(--sk-fs-md);
+}
+
+:root[dir='rtl'] {
+  --sk-font: 'Vazirmatn', 'Noto Naskh Arabic', Tahoma, 'Segoe UI', system-ui, sans-serif;
+}
+
+h1,
+h2,
+h3,
+h4 {
+  margin: 0;
+  line-height: 1.25;
+}
+
+a {
+  color: var(--sk-primary);
+  text-decoration: none;
+}
+a:hover {
+  text-decoration: underline;
+}
+
+:focus-visible {
+  outline: 2px solid var(--sk-focus);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.001ms !important;
+    transition-duration: 0.001ms !important;
+  }
+}

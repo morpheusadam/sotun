@@ -9,3 +9,4 @@
 - No tests yet (owner's instruction: tests at the end, M7).
 
 Next: M2-M7 in parallel, see ROADMAP.md.
+- 2026-12-08 M5 web UI kit: components, default list/form/kanban, registry, i18n en/fa RTL, Jalali, typed client generator; tsc and build clean. See web/UI-KIT.md.

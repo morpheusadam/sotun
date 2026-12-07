@@ -1,26 +1,39 @@
-import { useEffect, useState } from 'react'
-import { applyLang, initialLang, messages, type Lang } from './i18n'
+import { useMemo, type ReactNode } from 'react'
+import { ApiProvider } from './api'
+import { AppShell } from './app/AppShell'
+import { SessionGate, notifyUnauthorized, tenantStore } from './app/session'
+import { ToastProvider } from './components'
+import { I18nProvider } from './i18n'
+import { createRegistry } from './registry/defaults'
+import { RegistryProvider, type RegistryOverrides } from './registry/context'
+import { ThemeProvider } from './theme/ThemeProvider'
+import { appOverrides } from './apps'
 
-export function App() {
-  const [lang, setLang] = useState<Lang>(initialLang)
-  const [health, setHealth] = useState<'ok' | 'down' | null>(null)
-  const t = messages[lang]
+export interface AppProps {
+  /** Extra overrides on top of `src/apps` (used by embedders and tests). */
+  overrides?: RegistryOverrides
+  /** API origin; empty = same origin. */
+  baseUrl?: string
+  /** Custom fetch (the demo mock server plugs in here). */
+  fetchImpl?: typeof fetch
+  banner?: ReactNode
+}
 
-  useEffect(() => applyLang(lang), [lang])
-  useEffect(() => {
-    fetch('/healthz')
-      .then((r) => setHealth(r.ok ? 'ok' : 'down'))
-      .catch(() => setHealth('down'))
-  }, [])
-
+export default function App({ overrides, baseUrl = '', fetchImpl, banner }: AppProps) {
+  const registry = useMemo(() => createRegistry(appOverrides, overrides ?? {}), [overrides])
   return (
-    <main style={{ fontFamily: 'system-ui, Vazirmatn, sans-serif', maxWidth: 640, margin: '4rem auto', padding: '0 1rem' }}>
-      <h1 style={{ marginBottom: 0 }}>{t.title}</h1>
-      <p style={{ marginTop: '.25rem', opacity: 0.7 }}>{t.tagline}</p>
-      <p>
-        {t.server}: <strong>{health ? t[health] : '…'}</strong>
-      </p>
-      <button onClick={() => setLang(lang === 'en' ? 'fa' : 'en')}>{t.lang}</button>
-    </main>
+    <ThemeProvider>
+      <I18nProvider>
+        <ToastProvider>
+          <ApiProvider config={{ baseUrl, tenant: tenantStore.get, onUnauthorized: notifyUnauthorized, fetchImpl }}>
+            <RegistryProvider registry={registry}>
+              <SessionGate>
+                <AppShell banner={banner} />
+              </SessionGate>
+            </RegistryProvider>
+          </ApiProvider>
+        </ToastProvider>
+      </I18nProvider>
+    </ThemeProvider>
   )
 }
