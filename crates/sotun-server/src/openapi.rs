@@ -24,17 +24,32 @@ fn problem_response(desc: &str) -> Value {
 
 fn error_responses(tenant: bool, write: bool) -> Value {
     let mut r = Map::new();
-    r.insert("400".into(), problem_response("Malformed request (bad JSON, bad query parameter)."));
-    r.insert("401".into(), problem_response("No or invalid credential (`auth.unauthorized`)."));
+    r.insert(
+        "400".into(),
+        problem_response("Malformed request (bad JSON, bad query parameter)."),
+    );
+    r.insert(
+        "401".into(),
+        problem_response("No or invalid credential (`auth.unauthorized`)."),
+    );
     r.insert("403".into(), problem_response("Authenticated but not allowed (policy, role, door, token pinned to another workspace)."));
     if tenant {
-        r.insert("404".into(), problem_response("Workspace or record not found (non-members get 404, never 403)."));
+        r.insert(
+            "404".into(),
+            problem_response("Workspace or record not found (non-members get 404, never 403)."),
+        );
     }
     if write {
-        r.insert("409".into(), problem_response("Conflict: duplicate value or stale `version`."));
+        r.insert(
+            "409".into(),
+            problem_response("Conflict: duplicate value or stale `version`."),
+        );
         r.insert("422".into(), problem_response("Validation failed: `errors[]` lists the JSON pointer `path`, `code`, `message` and `hint` of every field."));
     }
-    r.insert("default".into(), problem_response("Any other failure, same problem+json shape."));
+    r.insert(
+        "default".into(),
+        problem_response("Any other failure, same problem+json shape."),
+    );
     Value::Object(r)
 }
 
@@ -64,17 +79,32 @@ fn clean(mut s: Value) -> Value {
 }
 
 fn schema_or_object(s: &Value) -> Value {
-    if s.is_object() && !s.as_object().is_some_and(|o| o.is_empty()) { clean(s.clone()) } else { json!({ "type": "object" }) }
+    if s.is_object() && !s.as_object().is_some_and(|o| o.is_empty()) {
+        clean(s.clone())
+    } else {
+        json!({ "type": "object" })
+    }
 }
 
 /// One capability as a POST operation.
 fn cap_operation(c: &CapabilityDescriptor) -> Value {
-    let mut desc = if c.description.is_empty() { c.title.clone() } else { c.description.clone() };
+    let mut desc = if c.description.is_empty() {
+        c.title.clone()
+    } else {
+        c.description.clone()
+    };
     desc.push_str(&format!(
         "\n\nCapability `{}` (kind {}, tier {}{}). The same capability is the MCP tool `{}`.",
         c.id,
-        if c.kind == CapKind::Query { "query" } else { "command" },
-        serde_json::to_value(c.tier).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default(),
+        if c.kind == CapKind::Query {
+            "query"
+        } else {
+            "command"
+        },
+        serde_json::to_value(c.tier)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_string))
+            .unwrap_or_default(),
         if c.idempotent { ", idempotent" } else { "" },
         sotun_mcp::tool_name(&c.id),
     ));
@@ -118,11 +148,16 @@ fn merge(mut a: Value, b: Value) -> Value {
 
 /// `properties.<name>` of an input schema (the REST body of create/update is its `fields`).
 fn prop(c: Option<&CapabilityDescriptor>, name: &str) -> Value {
-    c.and_then(|c| c.input_schema.get("properties")).and_then(|p| p.get(name)).cloned().map(clean).unwrap_or_else(|| json!({ "type": "object" }))
+    c.and_then(|c| c.input_schema.get("properties"))
+        .and_then(|p| p.get(name))
+        .cloned()
+        .map(clean)
+        .unwrap_or_else(|| json!({ "type": "object" }))
 }
 
 fn out(c: Option<&CapabilityDescriptor>) -> Value {
-    c.map(|c| schema_or_object(&c.output_schema)).unwrap_or_else(|| json!({ "type": "object" }))
+    c.map(|c| schema_or_object(&c.output_schema))
+        .unwrap_or_else(|| json!({ "type": "object" }))
 }
 
 fn record_headers() -> Value {
@@ -138,9 +173,27 @@ fn id_param() -> Value {
 }
 
 /// REST paths of one model (mirrors `rest.rs`).
-fn model_paths(paths: &mut Map<String, Value>, kernel: &Kernel, app: &str, model: &str, title: &str) {
-    let get = |verb: &str| kernel.capabilities(Door::Http).into_iter().find(|c| c.id == format!("{app}.{model}.{verb}"));
-    let (list, getc, create, update, delete, restore) = (get("list"), get("get"), get("create"), get("update"), get("delete"), get("restore"));
+fn model_paths(
+    paths: &mut Map<String, Value>,
+    kernel: &Kernel,
+    app: &str,
+    model: &str,
+    title: &str,
+) {
+    let get = |verb: &str| {
+        kernel
+            .capabilities(Door::Http)
+            .into_iter()
+            .find(|c| c.id == format!("{app}.{model}.{verb}"))
+    };
+    let (list, getc, create, update, delete, restore) = (
+        get("list"),
+        get("get"),
+        get("create"),
+        get("update"),
+        get("delete"),
+        get("restore"),
+    );
     if list.is_none() && create.is_none() {
         return;
     }
@@ -150,12 +203,36 @@ fn model_paths(paths: &mut Map<String, Value>, kernel: &Kernel, app: &str, model
     let list_params = {
         let mut p = vec![slug_param()];
         for (n, d, s) in [
-            ("filter", "JSON filter, e.g. `{\"status\":\"open\"}` or `{\"$and\":[...]}`. See the filter language in the agent guide.", json!({ "type": "string", "contentMediaType": "application/json" })),
-            ("sort", "Comma separated field keys, `-` = descending: `-created_at,name`.", json!({ "type": "string" })),
-            ("limit", "Page size (default and maximum set by the server).", json!({ "type": "integer", "minimum": 1 })),
-            ("cursor", "`next_cursor` of the previous page.", json!({ "type": "string" })),
-            ("include_archived", "Also return archived (soft-deleted) records.", json!({ "type": "boolean" })),
-            ("fields", "Comma separated field keys to return.", json!({ "type": "string" })),
+            (
+                "filter",
+                "JSON filter, e.g. `{\"status\":\"open\"}` or `{\"$and\":[...]}`. See the filter language in the agent guide.",
+                json!({ "type": "string", "contentMediaType": "application/json" }),
+            ),
+            (
+                "sort",
+                "Comma separated field keys, `-` = descending: `-created_at,name`.",
+                json!({ "type": "string" }),
+            ),
+            (
+                "limit",
+                "Page size (default and maximum set by the server).",
+                json!({ "type": "integer", "minimum": 1 }),
+            ),
+            (
+                "cursor",
+                "`next_cursor` of the previous page.",
+                json!({ "type": "string" }),
+            ),
+            (
+                "include_archived",
+                "Also return archived (soft-deleted) records.",
+                json!({ "type": "boolean" }),
+            ),
+            (
+                "fields",
+                "Comma separated field keys to return.",
+                json!({ "type": "string" }),
+            ),
         ] {
             p.push(json!({ "name": n, "in": "query", "required": false, "description": d, "schema": s }));
         }
@@ -214,7 +291,14 @@ fn model_paths(paths: &mut Map<String, Value>, kernel: &Kernel, app: &str, model
     }
 }
 
-fn op(summary: &str, tag: &str, body: Option<Value>, ok: &str, tenant: bool, optional_auth: bool) -> Value {
+fn op(
+    summary: &str,
+    tag: &str,
+    body: Option<Value>,
+    ok: &str,
+    tenant: bool,
+    optional_auth: bool,
+) -> Value {
     let mut o = json!({
         "summary": summary, "tags": [tag],
         "parameters": if tenant { json!([slug_param()]) } else { json!([]) },
@@ -222,7 +306,8 @@ fn op(summary: &str, tag: &str, body: Option<Value>, ok: &str, tenant: bool, opt
         "security": if optional_auth { json!([]) } else { security(false) },
     });
     if let Some(b) = body {
-        o["requestBody"] = json!({ "required": true, "content": { "application/json": { "schema": b } } });
+        o["requestBody"] =
+            json!({ "required": true, "content": { "application/json": { "schema": b } } });
     }
     o
 }
@@ -232,60 +317,147 @@ fn platform_paths(paths: &mut Map<String, Value>) {
     let mut put = |p: &str, item: Value| {
         paths.insert(p.to_string(), item);
     };
-    put("/healthz", json!({ "get": op("Liveness + database ping", "platform", None, "`{ ok, version }`", false, true) }));
-    put("/api/v1/capabilities", json!({ "get": op("Capabilities exposed on the HTTP door", "platform", None, "`{ items, apps }`", false, true) }));
-    put("/api/openapi.json", json!({ "get": op("This document", "platform", None, "OpenAPI 3.1 JSON", false, true) }));
-    put("/api/v1/auth/signup", json!({ "post": op("Create an account", "auth", Some(s(json!({ "email": { "type": "string", "format": "email" }, "password": { "type": "string", "minLength": 10 }, "display_name": { "type": "string" } }), &["email", "password"])), "The new user", false, true) }));
-    put("/api/v1/auth/login", json!({ "post": op("Sign in (sets the session cookie, returns the session token)", "auth", Some(s(json!({ "email": { "type": "string" }, "password": { "type": "string" } }), &["email", "password"])), "`{ user, token }`", false, true) }));
-    put("/api/v1/auth/logout", json!({ "post": op("End the session", "auth", None, "`{ ok }`", false, false) }));
-    put("/api/v1/auth/me", json!({ "get": op("The signed-in user and their workspaces", "auth", None, "User", false, false) }));
-    put("/api/v1/auth/tokens", json!({
-        "get": op("List your API tokens (never the secret)", "auth", None, "`{ items: [{ id, name, prefix, tenant_id, created_at, last_used_at, expires_at }] }`", false, false),
-        "post": op("Create an API token (shown once). Needs a login session, not another token.", "auth", Some(s(json!({ "name": { "type": "string" }, "tenant_id": { "type": ["string", "null"], "format": "uuid", "description": "Pin the token to one workspace." }, "expires_in_days": { "type": ["integer", "null"], "minimum": 1, "maximum": 3650 } }), &["name"])), "`{ id, token, ... }`", false, false),
-    }));
-    put("/api/v1/auth/tokens/{id}", json!({ "delete": { "summary": "Revoke an API token", "tags": ["auth"], "parameters": [id_param()],
-        "responses": merge(json!({ "200": { "description": "`{ ok }`", "content": { "application/json": { "schema": { "type": "object" } } } } }), error_responses(false, true)), "security": security(false) } }));
-    put("/api/v1/tenants", json!({
-        "get": op("Your workspaces", "tenancy", None, "`{ items }`", false, false),
-        "post": op("Create a workspace (you become owner)", "tenancy", Some(s(json!({ "slug": { "type": "string" }, "name": { "type": "string" } }), &["slug", "name"])), "The workspace", false, false),
-    }));
-    put("/api/v1/t/{slug}", json!({ "get": op("Workspace details and your roles", "tenancy", None, "Workspace", true, false) }));
-    put("/api/v1/t/{slug}/members", json!({ "get": op("Members of the workspace", "tenancy", None, "`{ items }`", true, false) }));
-    put("/api/v1/t/{slug}/members/{user_id}", json!({
-        "patch": { "summary": "Set a member's roles (admin)", "tags": ["tenancy"], "parameters": [slug_param(), json!({ "name": "user_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } })],
-            "requestBody": { "required": true, "content": { "application/json": { "schema": s(json!({ "roles": { "type": "array", "items": { "type": "string" } } }), &["roles"]) } } },
-            "responses": merge(json!({ "200": { "description": "`{ ok }`", "content": { "application/json": { "schema": { "type": "object" } } } } }), error_responses(true, true)), "security": security(false) },
-        "delete": { "summary": "Remove a member (admin)", "tags": ["tenancy"], "parameters": [slug_param(), json!({ "name": "user_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } })],
-            "responses": merge(json!({ "200": { "description": "`{ ok }`", "content": { "application/json": { "schema": { "type": "object" } } } } }), error_responses(true, true)), "security": security(false) },
-    }));
-    put("/api/v1/t/{slug}/invites", json!({ "post": op("Invite a person by email (admin)", "tenancy", Some(s(json!({ "email": { "type": "string", "format": "email" }, "roles": { "type": "array", "items": { "type": "string" }, "default": ["member"] } }), &["email"])), "The invite", true, false) }));
-    put("/api/v1/invites/accept", json!({ "post": op("Accept an invite", "tenancy", Some(s(json!({ "token": { "type": "string" } }), &["token"])), "`{ tenant }`", false, false) }));
-    put("/api/v1/t/{slug}/notifications", json!({ "get": op("Your notifications in this workspace", "notify", None, "`{ items }`", true, false) }));
-    put("/api/v1/t/{slug}/notifications/{id}/read", json!({ "post": { "summary": "Mark a notification read", "tags": ["notify"], "parameters": [slug_param(), id_param()],
-        "responses": merge(json!({ "200": { "description": "`{ ok }`", "content": { "application/json": { "schema": { "type": "object" } } } } }), error_responses(true, true)), "security": security(false) } }));
-    put("/api/v1/t/{slug}/events", json!({ "get": { "summary": "Server-sent events of the workspace (realtime)", "tags": ["realtime"], "parameters": [slug_param()],
-        "responses": merge(json!({ "200": { "description": "`text/event-stream`", "content": { "text/event-stream": { "schema": { "type": "string" } } } } }), error_responses(true, false)), "security": security(false) } }));
-    put("/mcp", json!({ "post": { "summary": "MCP (Model Context Protocol), Streamable HTTP, workspace from the token pin (else use `/mcp/{slug}`)", "tags": ["mcp"], "parameters": [],
+    put(
+        "/healthz",
+        json!({ "get": op("Liveness + database ping", "platform", None, "`{ ok, version }`", false, true) }),
+    );
+    put(
+        "/api/v1/capabilities",
+        json!({ "get": op("Capabilities exposed on the HTTP door", "platform", None, "`{ items, apps }`", false, true) }),
+    );
+    put(
+        "/api/openapi.json",
+        json!({ "get": op("This document", "platform", None, "OpenAPI 3.1 JSON", false, true) }),
+    );
+    put(
+        "/api/v1/auth/signup",
+        json!({ "post": op("Create an account", "auth", Some(s(json!({ "email": { "type": "string", "format": "email" }, "password": { "type": "string", "minLength": 10 }, "display_name": { "type": "string" } }), &["email", "password"])), "The new user", false, true) }),
+    );
+    put(
+        "/api/v1/auth/login",
+        json!({ "post": op("Sign in (sets the session cookie, returns the session token)", "auth", Some(s(json!({ "email": { "type": "string" }, "password": { "type": "string" } }), &["email", "password"])), "`{ user, token }`", false, true) }),
+    );
+    put(
+        "/api/v1/auth/logout",
+        json!({ "post": op("End the session", "auth", None, "`{ ok }`", false, false) }),
+    );
+    put(
+        "/api/v1/auth/me",
+        json!({ "get": op("The signed-in user and their workspaces", "auth", None, "User", false, false) }),
+    );
+    put(
+        "/api/v1/auth/tokens",
+        json!({
+            "get": op("List your API tokens (never the secret)", "auth", None, "`{ items: [{ id, name, prefix, tenant_id, created_at, last_used_at, expires_at }] }`", false, false),
+            "post": op("Create an API token (shown once). Needs a login session, not another token.", "auth", Some(s(json!({ "name": { "type": "string" }, "tenant_id": { "type": ["string", "null"], "format": "uuid", "description": "Pin the token to one workspace." }, "expires_in_days": { "type": ["integer", "null"], "minimum": 1, "maximum": 3650 } }), &["name"])), "`{ id, token, ... }`", false, false),
+        }),
+    );
+    put(
+        "/api/v1/auth/tokens/{id}",
+        json!({ "delete": { "summary": "Revoke an API token", "tags": ["auth"], "parameters": [id_param()],
+        "responses": merge(json!({ "200": { "description": "`{ ok }`", "content": { "application/json": { "schema": { "type": "object" } } } } }), error_responses(false, true)), "security": security(false) } }),
+    );
+    put(
+        "/api/v1/tenants",
+        json!({
+            "get": op("Your workspaces", "tenancy", None, "`{ items }`", false, false),
+            "post": op("Create a workspace (you become owner)", "tenancy", Some(s(json!({ "slug": { "type": "string" }, "name": { "type": "string" } }), &["slug", "name"])), "The workspace", false, false),
+        }),
+    );
+    put(
+        "/api/v1/t/{slug}",
+        json!({ "get": op("Workspace details and your roles", "tenancy", None, "Workspace", true, false) }),
+    );
+    put(
+        "/api/v1/t/{slug}/meta",
+        json!({ "get": op("App, model, view and workflow definitions in the shape the web UI kit reads", "platform", None, "`{ apps: [{ app, version, title, models, views, workflows? }] }`", true, false) }),
+    );
+    put(
+        "/api/v1/t/{slug}/members",
+        json!({ "get": op("Members of the workspace", "tenancy", None, "`{ items }`", true, false) }),
+    );
+    put(
+        "/api/v1/t/{slug}/members/{user_id}",
+        json!({
+            "patch": { "summary": "Set a member's roles (admin)", "tags": ["tenancy"], "parameters": [slug_param(), json!({ "name": "user_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } })],
+                "requestBody": { "required": true, "content": { "application/json": { "schema": s(json!({ "roles": { "type": "array", "items": { "type": "string" } } }), &["roles"]) } } },
+                "responses": merge(json!({ "200": { "description": "`{ ok }`", "content": { "application/json": { "schema": { "type": "object" } } } } }), error_responses(true, true)), "security": security(false) },
+            "delete": { "summary": "Remove a member (admin)", "tags": ["tenancy"], "parameters": [slug_param(), json!({ "name": "user_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } })],
+                "responses": merge(json!({ "200": { "description": "`{ ok }`", "content": { "application/json": { "schema": { "type": "object" } } } } }), error_responses(true, true)), "security": security(false) },
+        }),
+    );
+    put(
+        "/api/v1/t/{slug}/invites",
+        json!({ "post": op("Invite a person by email (admin)", "tenancy", Some(s(json!({ "email": { "type": "string", "format": "email" }, "roles": { "type": "array", "items": { "type": "string" }, "default": ["member"] } }), &["email"])), "The invite", true, false) }),
+    );
+    put(
+        "/api/v1/invites/accept",
+        json!({ "post": op("Accept an invite", "tenancy", Some(s(json!({ "token": { "type": "string" } }), &["token"])), "`{ tenant }`", false, false) }),
+    );
+    put(
+        "/api/v1/t/{slug}/notifications",
+        json!({ "get": op("Your notifications in this workspace", "notify", None, "`{ items }`", true, false) }),
+    );
+    put(
+        "/api/v1/t/{slug}/notifications/{id}/read",
+        json!({ "post": { "summary": "Mark a notification read", "tags": ["notify"], "parameters": [slug_param(), id_param()],
+        "responses": merge(json!({ "200": { "description": "`{ ok }`", "content": { "application/json": { "schema": { "type": "object" } } } } }), error_responses(true, true)), "security": security(false) } }),
+    );
+    put(
+        "/api/v1/t/{slug}/events",
+        json!({ "get": { "summary": "Server-sent events of the workspace (realtime)", "tags": ["realtime"], "parameters": [slug_param()],
+        "responses": merge(json!({ "200": { "description": "`text/event-stream`", "content": { "text/event-stream": { "schema": { "type": "string" } } } } }), error_responses(true, false)), "security": security(false) } }),
+    );
+    put(
+        "/mcp",
+        json!({ "post": { "summary": "MCP (Model Context Protocol), Streamable HTTP, workspace from the token pin (else use `/mcp/{slug}`)", "tags": ["mcp"], "parameters": [],
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "description": "A JSON-RPC 2.0 message or batch." } } } },
         "responses": { "200": { "description": "JSON-RPC response", "content": { "application/json": { "schema": { "type": "object" } } } }, "202": { "description": "Accepted (notification)" }, "401": problem_response("No or invalid credential."), "405": problem_response("Only POST is supported.") },
-        "security": security(false) } }));
-    put("/mcp/{slug}", json!({ "post": { "summary": "MCP for one workspace", "tags": ["mcp"], "parameters": [slug_param()],
+        "security": security(false) } }),
+    );
+    put(
+        "/mcp/{slug}",
+        json!({ "post": { "summary": "MCP for one workspace", "tags": ["mcp"], "parameters": [slug_param()],
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "description": "A JSON-RPC 2.0 message or batch." } } } },
         "responses": { "200": { "description": "JSON-RPC response", "content": { "application/json": { "schema": { "type": "object" } } } }, "202": { "description": "Accepted (notification)" }, "401": problem_response("No or invalid credential."), "404": problem_response("Workspace not found or not a member.") },
-        "security": security(false) } }));
+        "security": security(false) } }),
+    );
 }
 
 /// The whole document. `server_url` becomes `servers[0]` when given.
 pub fn build(kernel: &Kernel, server_url: Option<&str>) -> Value {
     let mut paths = Map::new();
     platform_paths(&mut paths);
+    for (p, m, id) in [
+        ("/api/v1/auth/signup", "post", "signup"),
+        ("/api/v1/auth/login", "post", "login"),
+        ("/api/v1/auth/logout", "post", "logout"),
+        ("/api/v1/auth/me", "get", "me"),
+        ("/api/v1/tenants", "get", "listTenants"),
+        ("/api/v1/tenants", "post", "createTenant"),
+        ("/api/v1/t/{slug}/meta", "get", "getMeta"),
+        ("/api/v1/t/{slug}/notifications", "get", "listNotifications"),
+        ("/api/v1/t/{slug}/members", "get", "listMembers"),
+    ] {
+        if let Some(op) = paths.get_mut(p).and_then(|i| i.get_mut(m)) {
+            op["operationId"] = json!(id);
+        }
+    }
 
     let mut caps = kernel.capabilities(Door::Http);
     caps.sort_by(|a, b| a.id.cmp(&b.id));
-    let mut tags: std::collections::BTreeSet<String> = ["platform", "auth", "tenancy", "notify", "realtime", "mcp"].iter().map(|s| s.to_string()).collect();
+    let mut tags: std::collections::BTreeSet<String> =
+        ["platform", "auth", "tenancy", "notify", "realtime", "mcp"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
     for c in &caps {
         tags.insert(c.owner.clone());
-        let path = if c.tenant_scoped { format!("/api/v1/t/{{slug}}/cap/{}", c.id) } else { format!("/api/v1/cap/{}", c.id) };
+        let path = if c.tenant_scoped {
+            format!("/api/v1/t/{{slug}}/cap/{}", c.id)
+        } else {
+            format!("/api/v1/cap/{}", c.id)
+        };
         paths.insert(path, json!({ "post": cap_operation(c) }));
     }
 

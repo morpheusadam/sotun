@@ -28,13 +28,14 @@ use serde_json::{Value, json};
 use sotun_auth::MaybeUser;
 use sotun_authz::PolicySet;
 use sotun_core::{ApiResult, Config, Json};
-use sotun_store::{PgStore, StoreHandle};
 use sotun_kernel::{CapabilityDescriptor, Ctx, Kernel, Manifest, Plugin, Registrar, handler};
+use sotun_store::{PgStore, StoreHandle};
 use sotun_tenancy::TenantCtx;
 use sotun_types::{Door, Principal, Result};
 use sqlx::PgPool;
 
 pub mod mcp_http;
+pub mod meta;
 pub mod openapi;
 pub mod rest;
 
@@ -72,7 +73,12 @@ pub struct SystemPlugin;
 
 impl Plugin for SystemPlugin {
     fn manifest(&self) -> Manifest {
-        Manifest { id: "sotun".into(), version: env!("CARGO_PKG_VERSION").into(), title: "Sotun platform".into(), depends_on: vec![] }
+        Manifest {
+            id: "sotun".into(),
+            version: env!("CARGO_PKG_VERSION").into(),
+            title: "Sotun platform".into(),
+            depends_on: vec![],
+        }
     }
     fn build(&self, r: &mut Registrar) -> Result<()> {
         r.capability(
@@ -84,10 +90,16 @@ impl Plugin for SystemPlugin {
             }),
         );
         r.capability(
-            CapabilityDescriptor::query("sotun.me.whoami", "The calling principal", json!({ "type": "object" }))
-                .describe("User id, active tenant and roles of the caller.")
-                .global(),
-            handler(|ctx: Ctx, _input: Value| async move { Ok(serde_json::to_value(&ctx.principal).unwrap_or(Value::Null)) }),
+            CapabilityDescriptor::query(
+                "sotun.me.whoami",
+                "The calling principal",
+                json!({ "type": "object" }),
+            )
+            .describe("User id, active tenant and roles of the caller.")
+            .global(),
+            handler(|ctx: Ctx, _input: Value| async move {
+                Ok(serde_json::to_value(&ctx.principal).unwrap_or(Value::Null))
+            }),
         );
         Ok(())
     }
@@ -97,8 +109,13 @@ impl Plugin for SystemPlugin {
 pub fn load_apps(apps_dir: &Path) -> Result<(Vec<sotun_model::AppDef>, PolicySet)> {
     let mut apps = vec![];
     let mut policies = PolicySet::platform_defaults();
-    let Ok(rd) = std::fs::read_dir(apps_dir) else { return Ok((apps, policies)) };
-    let mut dirs: Vec<_> = rd.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.join("app.yaml").is_file()).collect();
+    let Ok(rd) = std::fs::read_dir(apps_dir) else {
+        return Ok((apps, policies));
+    };
+    let mut dirs: Vec<_> = rd
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.join("app.yaml").is_file())
+        .collect();
     dirs.sort();
     for d in dirs {
         let app = sotun_model::load_app(&d)?;
@@ -115,7 +132,11 @@ pub fn load_apps(apps_dir: &Path) -> Result<(Vec<sotun_model::AppDef>, PolicySet
 
 pub fn build_kernel(cfg: &Config, pool: &PgPool) -> Result<Kernel> {
     let (apps, policies) = load_apps(&cfg.apps_dir)?;
-    let store = PgStore::new(pool.clone(), Some(cfg.owner_database_url.clone()), apps.clone());
+    let store = PgStore::new(
+        pool.clone(),
+        Some(cfg.owner_database_url.clone()),
+        apps.clone(),
+    );
     let mut b = Kernel::builder()
         .plugin(SystemPlugin)
         .resource(pool.clone())
@@ -141,20 +162,27 @@ pub fn router(state: AppState) -> Router {
         .merge(sotun_tenancy::router())
         .merge(sotun_notify::router())
         .merge(sotun_realtime::router())
+        .merge(meta::router())
         .merge(rest::router())
         .merge(mcp_http::router());
     let web = Path::new("web/dist");
     let app = if web.join("index.html").is_file() {
-        api.fallback_service(tower_http::services::ServeDir::new(web).fallback(tower_http::services::ServeFile::new(web.join("index.html"))))
+        api.fallback_service(
+            tower_http::services::ServeDir::new(web)
+                .fallback(tower_http::services::ServeFile::new(web.join("index.html"))),
+        )
     } else {
         api
     };
-    app.layer(tower_http::trace::TraceLayer::new_for_http()).with_state(state)
+    app.layer(tower_http::trace::TraceLayer::new_for_http())
+        .with_state(state)
 }
 
 async fn healthz(State(pool): State<PgPool>) -> ApiResult<Json<Value>> {
     sotun_db::ping(&pool).await?;
-    Ok(Json(json!({ "ok": true, "version": env!("CARGO_PKG_VERSION") })))
+    Ok(Json(
+        json!({ "ok": true, "version": env!("CARGO_PKG_VERSION") }),
+    ))
 }
 
 async fn capabilities(State(kernel): State<Kernel>) -> Json<Value> {
@@ -172,11 +200,15 @@ pub(crate) fn parse_body(body: &[u8]) -> Result<Value> {
     if body.iter().all(|b| b.is_ascii_whitespace()) {
         return Ok(json!({}));
     }
-    serde_json::from_slice(body).map_err(|e| sotun_types::Error::bad_request("request.invalid_json").detail(e.to_string()))
+    serde_json::from_slice(body)
+        .map_err(|e| sotun_types::Error::bad_request("request.invalid_json").detail(e.to_string()))
 }
 
 pub(crate) fn idem(headers: &HeaderMap) -> Option<String> {
-    headers.get("idempotency-key").and_then(|v| v.to_str().ok()).map(|s| s.to_string())
+    headers
+        .get("idempotency-key")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.to_string())
 }
 
 async fn call_global(
@@ -186,7 +218,9 @@ async fn call_global(
     headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> ApiResult<Json<Value>> {
-    let principal = user.map(|u| u.principal()).unwrap_or_else(Principal::anonymous);
+    let principal = user
+        .map(|u| u.principal())
+        .unwrap_or_else(Principal::anonymous);
     let ctx = Ctx::new(&kernel, principal, Door::Http).with_idempotency_key(idem(&headers));
     let input = parse_body(&body)?;
     Ok(Json(kernel.execute(ctx, &id, input).await?))
@@ -208,13 +242,30 @@ async fn call_tenant(
 pub async fn serve(cfg: Config) -> Result<()> {
     let pool = sotun_db::connect(&cfg.database_url, 20).await?;
     let kernel = build_kernel(&cfg, &pool)?;
-    tracing::info!(capabilities = kernel.capabilities(Door::Internal).len(), apps = kernel.manifests().len(), "kernel built");
+    tracing::info!(
+        capabilities = kernel.capabilities(Door::Internal).len(),
+        apps = kernel.manifests().len(),
+        "kernel built"
+    );
     // job worker + cron scheduler + notification delivery (the engine adds its job handlers)
     let (apps, _) = load_apps(&cfg.apps_dir)?;
-    let _background = sotun_engine::spawn_background(&kernel, &pool, apps, vec![Arc::new(sotun_notify::LogNotifier)], sotun_jobs::Worker::new(pool.clone()));
+    let _background = sotun_engine::spawn_background(
+        &kernel,
+        &pool,
+        apps,
+        vec![Arc::new(sotun_notify::LogNotifier)],
+        sotun_jobs::Worker::new(pool.clone()),
+    );
     let mcp = sotun_mcp::McpServer::new(kernel.clone());
-    let state = AppState { pool, cfg: cfg.clone(), kernel, mcp };
-    let listener = tokio::net::TcpListener::bind(cfg.bind).await.map_err(|e| sotun_types::Error::unavailable().detail(format!("bind {}: {e}", cfg.bind)))?;
+    let state = AppState {
+        pool,
+        cfg: cfg.clone(),
+        kernel,
+        mcp,
+    };
+    let listener = tokio::net::TcpListener::bind(cfg.bind)
+        .await
+        .map_err(|e| sotun_types::Error::unavailable().detail(format!("bind {}: {e}", cfg.bind)))?;
     tracing::info!(bind = %cfg.bind, "sotun listening");
     axum::serve(listener, router(state))
         .with_graceful_shutdown(shutdown())
@@ -228,7 +279,8 @@ async fn shutdown() {
     };
     #[cfg(unix)]
     let term = async {
-        if let Ok(mut s) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+        if let Ok(mut s) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        {
             s.recv().await;
         }
     };
