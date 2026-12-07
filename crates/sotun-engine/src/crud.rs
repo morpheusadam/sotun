@@ -6,17 +6,19 @@ use std::sync::Arc;
 use serde_json::{Map, Value, json};
 use sotun_kernel::{Ctx, Event};
 use sotun_model::{Filter, ModelDef};
-use sotun_store::{Access, ModelRef, Query, Record, StoreHandle};
+use sotun_store::{Access, ModelRef, Page, Query, Record, StoreHandle};
 use sotun_types::{Error, FieldError, Result};
 use uuid::Uuid;
 
 use crate::access::access_for;
+use crate::common::user_of;
+use crate::computed::{self, Plan};
 
-fn invalid(path: &str, code: &str, msg: impl Into<String>) -> Error {
+pub(crate) fn invalid(path: &str, code: &str, msg: impl Into<String>) -> Error {
     Error::validation(vec![FieldError::new(path, code, msg)])
 }
 
-fn object(input: &Value) -> Result<&Map<String, Value>> {
+pub(crate) fn object(input: &Value) -> Result<&Map<String, Value>> {
     static EMPTY: std::sync::OnceLock<Map<String, Value>> = std::sync::OnceLock::new();
     match input {
         Value::Object(o) => Ok(o),
@@ -25,7 +27,7 @@ fn object(input: &Value) -> Result<&Map<String, Value>> {
     }
 }
 
-fn unknown_keys(o: &Map<String, Value>, allowed: &[&str]) -> Result<()> {
+pub(crate) fn unknown_keys(o: &Map<String, Value>, allowed: &[&str]) -> Result<()> {
     let errs: Vec<FieldError> = o
         .keys()
         .filter(|k| !allowed.contains(&k.as_str()))
@@ -40,14 +42,14 @@ fn unknown_keys(o: &Map<String, Value>, allowed: &[&str]) -> Result<()> {
     if errs.is_empty() { Ok(()) } else { Err(Error::validation(errs)) }
 }
 
-fn id_of(o: &Map<String, Value>) -> Result<Uuid> {
+pub(crate) fn id_of(o: &Map<String, Value>) -> Result<Uuid> {
     match o.get("id") {
         Some(Value::String(s)) => Uuid::parse_str(s).map_err(|_| invalid("/id", "validation.format", "`id` must be a UUID")),
         _ => Err(invalid("/id", "validation.required", "`id` is required")),
     }
 }
 
-fn version_of(o: &Map<String, Value>) -> Result<i64> {
+pub(crate) fn version_of(o: &Map<String, Value>) -> Result<i64> {
     match o.get("version").and_then(Value::as_i64) {
         Some(v) if v >= 1 => Ok(v),
         _ => Err(Error::validation(vec![
@@ -56,7 +58,7 @@ fn version_of(o: &Map<String, Value>) -> Result<i64> {
     }
 }
 
-fn fields_of(o: &Map<String, Value>) -> Result<Record> {
+pub(crate) fn fields_of(o: &Map<String, Value>) -> Result<Record> {
     match o.get("fields") {
         Some(Value::Object(f)) => Ok(f.clone()),
         Some(_) => Err(invalid("/fields", "validation.type", "`fields` must be an object of field values")),
@@ -64,7 +66,7 @@ fn fields_of(o: &Map<String, Value>) -> Result<Record> {
     }
 }
 
-fn string_list(v: &Value, path: &str) -> Result<Vec<String>> {
+pub(crate) fn string_list(v: &Value, path: &str) -> Result<Vec<String>> {
     let bad = || invalid(path, "validation.type", "expected a list of names");
     match v {
         Value::Array(a) => a.iter().map(|x| x.as_str().map(String::from).ok_or_else(bad)).collect(),
@@ -73,7 +75,7 @@ fn string_list(v: &Value, path: &str) -> Result<Vec<String>> {
     }
 }
 
-fn query_of(o: &Map<String, Value>) -> Result<Query> {
+pub(crate) fn query_of(o: &Map<String, Value>) -> Result<Query> {
     let mut q = Query::default();
     if let Some(f) = o.get("filter").filter(|f| !f.is_null()) {
         q.filter = Some(Filter::from_value(f).map_err(|e| Error::bad_request("query.bad_filter").detail(e))?);
@@ -97,13 +99,81 @@ fn query_of(o: &Map<String, Value>) -> Result<Query> {
     Ok(q)
 }
 
-fn emit(ctx: &Ctx, m: &ModelRef, verb: &str, rec: &Record) {
+pub(crate) fn emit(ctx: &Ctx, m: &ModelRef, verb: &str, rec: &Record) {
     let payload = json!({ "app": m.app, "model": m.model, "id": rec.get("id"), "version": rec.get("version") });
     let kind = format!("{}.{}.{verb}.v1", m.app, m.model);
     ctx.kernel().emit(ctx, Event::new(kind, ctx.principal.tenant_id, payload));
 }
 
-pub async fn run(ctx: Ctx, m: ModelRef, model: Arc<ModelDef>, verb: &'static str, input: Value) -> Result<Value> {
+/// Add the virtual computed fields to a record the store returned (all of them, masked by `read`).
+pub(crate) fn finish(ctx: &Ctx, model: &ModelDef, plan: &Plan, a: &Access, mut rec: Record) -> Record {
+    plan.apply(model, user_of(ctx).as_deref(), a.read.as_deref(), None, &mut rec);
+    rec
+}
+
+/// `list` with virtual computed fields.
+pub(crate) async fn list_records(ctx: &Ctx, store: &StoreHandle, m: &ModelRef, model: &ModelDef, plan: &Plan, mut q: Query, a: &Access) -> Result<Page> {
+    let w = plan.widen(a, q.fields.take());
+    q.fields = w.fields.clone();
+    let mut page = store.list(&ctx.principal, m, &q, a).await?;
+    let user = user_of(ctx);
+    for item in &mut page.items {
+        plan.apply(model, user.as_deref(), a.read.as_deref(), w.needed.as_ref(), item);
+        computed::strip(item, &w.helpers);
+    }
+    Ok(page)
+}
+
+/// The input of a create after the engine added the stored computed fields, and the access that
+/// lets the store write them.
+pub(crate) fn stored_for_create(ctx: &Ctx, model: &ModelDef, plan: &Plan, fields: &Record, a: &Access) -> Result<(Record, Access)> {
+    plan.reject_stored(fields)?;
+    let mut ea = a.clone();
+    let mut input = fields.clone();
+    if !plan.stored.is_empty() {
+        let mut base = plan.create_scratch(model, fields);
+        plan.apply(model, user_of(ctx).as_deref(), None, None, &mut base);
+        plan.eval_stored(model, &base, &mut input, user_of(ctx).as_deref(), &mut ea.engine_fields);
+    }
+    Ok((input, ea))
+}
+
+/// The patch of an update after the engine added the stored computed fields (it reads the current
+/// record when there are any), and the access that lets the store write them.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn stored_for_update(ctx: &Ctx, store: &StoreHandle, m: &ModelRef, model: &ModelDef, plan: &Plan, id: Uuid, fields: &Record, a: &Access) -> Result<(Record, Access)> {
+    plan.reject_stored(fields)?;
+    let mut ea = a.clone();
+    let mut patch = fields.clone();
+    if !plan.stored.is_empty() {
+        let mut base = computed::current(store, &ctx.principal, m, id, a).await?;
+        for (k, v) in fields {
+            base.insert(k.clone(), v.clone());
+        }
+        plan.apply(model, user_of(ctx).as_deref(), None, None, &mut base);
+        plan.eval_stored(model, &base, &mut patch, user_of(ctx).as_deref(), &mut ea.engine_fields);
+    }
+    Ok((patch, ea))
+}
+
+/// `create` with stored computed fields; emits `created`.
+pub(crate) async fn create_record(ctx: &Ctx, store: &StoreHandle, m: &ModelRef, model: &ModelDef, plan: &Plan, fields: &Record, a: &Access) -> Result<Record> {
+    let (input, ea) = stored_for_create(ctx, model, plan, fields, a)?;
+    let rec = store.create(&ctx.principal, m, &input, &ea).await?;
+    emit(ctx, m, "created", &rec);
+    Ok(finish(ctx, model, plan, a, rec))
+}
+
+/// `update` with stored computed fields; emits `updated`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn update_record(ctx: &Ctx, store: &StoreHandle, m: &ModelRef, model: &ModelDef, plan: &Plan, id: Uuid, version: i64, fields: &Record, a: &Access) -> Result<Record> {
+    let (patch, ea) = stored_for_update(ctx, store, m, model, plan, id, fields, a).await?;
+    let rec = store.update(&ctx.principal, m, id, version, &patch, &ea).await?;
+    emit(ctx, m, "updated", &rec);
+    Ok(finish(ctx, model, plan, a, rec))
+}
+
+pub async fn run(ctx: Ctx, m: ModelRef, model: Arc<ModelDef>, plan: Arc<Plan>, verb: &'static str, input: Value) -> Result<Value> {
     let store = ctx.resource::<StoreHandle>()?;
     let cap = format!("{}.{}.{verb}", m.app, m.model);
     let a: Access = access_for(&ctx, &cap, &model)?;
@@ -112,36 +182,33 @@ pub async fn run(ctx: Ctx, m: ModelRef, model: Arc<ModelDef>, verb: &'static str
     match verb {
         "list" => {
             unknown_keys(o, &["filter", "sort", "limit", "cursor", "include_archived", "fields"])?;
-            let page = store.list(p, &m, &query_of(o)?, &a).await?;
+            let page = list_records(&ctx, &store, &m, &model, &plan, query_of(o)?, &a).await?;
             Ok(json!({ "items": page.items, "next_cursor": page.next_cursor }))
         }
         "get" => {
             unknown_keys(o, &["id", "fields"])?;
-            Ok(Value::Object(store.get(p, &m, id_of(o)?, &a).await?))
+            let rec = store.get(p, &m, id_of(o)?, &a).await?;
+            Ok(Value::Object(finish(&ctx, &model, &plan, &a, rec)))
         }
         "create" => {
             unknown_keys(o, &["fields"])?;
-            let rec = store.create(p, &m, &fields_of(o)?, &a).await?;
-            emit(&ctx, &m, "created", &rec);
-            Ok(Value::Object(rec))
+            Ok(Value::Object(create_record(&ctx, &store, &m, &model, &plan, &fields_of(o)?, &a).await?))
         }
         "update" => {
             unknown_keys(o, &["id", "version", "fields"])?;
-            let rec = store.update(p, &m, id_of(o)?, version_of(o)?, &fields_of(o)?, &a).await?;
-            emit(&ctx, &m, "updated", &rec);
-            Ok(Value::Object(rec))
+            Ok(Value::Object(update_record(&ctx, &store, &m, &model, &plan, id_of(o)?, version_of(o)?, &fields_of(o)?, &a).await?))
         }
         "delete" => {
             unknown_keys(o, &["id", "version"])?;
             let rec = store.delete(p, &m, id_of(o)?, version_of(o)?, &a).await?;
             emit(&ctx, &m, "deleted", &rec);
-            Ok(Value::Object(rec))
+            Ok(Value::Object(finish(&ctx, &model, &plan, &a, rec)))
         }
         _ => {
             unknown_keys(o, &["id"])?;
             let rec = store.restore(p, &m, id_of(o)?, &a).await?;
             emit(&ctx, &m, "restored", &rec);
-            Ok(Value::Object(rec))
+            Ok(Value::Object(finish(&ctx, &model, &plan, &a, rec)))
         }
     }
 }

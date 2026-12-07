@@ -22,7 +22,9 @@ use crate::coerce::prepare;
 use crate::ddl::{self, Live, LiveCol, LiveTable, Plan, StepKind};
 use crate::names::{hash8, join_table, q, qt, schema_name, tenant_of_schema};
 use crate::sql::{Compiler, Shape, SortKey, Typed, apply, keyset, push};
-use crate::{Access, DEFAULT_LIMIT, MAX_LIMIT, Page, Query, Record, RecordStore};
+use crate::{Access, AggregateResult, AggregateSpec, DEFAULT_LIMIT, MAX_LIMIT, Page, Query, Record, RecordStore};
+
+mod aggregate;
 
 const STATEMENT_TIMEOUT_MS: &str = "15000";
 
@@ -295,14 +297,14 @@ fn out_fields<'m>(model: &'m ModelDef, a: &Access, requested: Option<&[String]>,
             if !readable(a, name) {
                 return Err(Error::forbidden("forbidden.field").detail(format!("you may not read `{name}`")));
             }
-            if f.compute.is_none() && !out.contains(&k.as_str()) {
+            if !f.is_virtual_computed() && !out.contains(&k.as_str()) {
                 out.push(k);
             }
         }
         return Ok(out);
     }
     for (k, f) in &model.fields {
-        if f.compute.is_some() || !readable(a, k) {
+        if f.is_virtual_computed() || !readable(a, k) {
             continue;
         }
         if f.is_stored() || all_relations {
@@ -518,7 +520,7 @@ impl PgStore {
         let (_, schema) = self.ensure(p).await?;
         let shape = self.shape(m, &schema)?;
         let model = shape.model;
-        let prep = prepare(model, input, true, a.write.as_deref())?;
+        let prep = prepare(model, input, true, a.write.as_deref(), &a.engine_fields)?;
         let fields = out_fields(model, a, None, true)?;
         let id = Uuid::now_v7();
         let mut binds: Vec<Typed> = vec![];
@@ -544,7 +546,7 @@ impl PgStore {
         let (_, schema) = self.ensure(p).await?;
         let shape = self.shape(m, &schema)?;
         let model = shape.model;
-        let prep = prepare(model, patch, false, a.write.as_deref())?;
+        let prep = prepare(model, patch, false, a.write.as_deref(), &a.engine_fields)?;
         if prep.cols.is_empty() && prep.m2m.is_empty() {
             return Err(Error::unprocessable("validation.empty").detail("the patch has no fields to change"));
         }
@@ -655,5 +657,11 @@ impl RecordStore for PgStore {
     }
     fn restore<'a>(&'a self, p: &'a Principal, m: &'a ModelRef, id: Uuid, a: &'a Access) -> BoxFuture<'a, Result<Record>> {
         Box::pin(self.restore_impl(p, m, id, a))
+    }
+    fn aggregate<'a>(&'a self, p: &'a Principal, m: &'a ModelRef, spec: &'a AggregateSpec, a: &'a Access) -> BoxFuture<'a, Result<AggregateResult>> {
+        Box::pin(self.aggregate_impl(p, m, spec, a))
+    }
+    fn tenants(&self) -> BoxFuture<'_, Result<Vec<Uuid>>> {
+        Box::pin(self.tenant_schemas())
     }
 }

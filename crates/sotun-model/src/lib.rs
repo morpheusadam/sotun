@@ -6,12 +6,19 @@
 //! `apps/crm/models/lead.yaml/fields/amount/type`, so an agent or a person can fix it without
 //! guessing. One run reports every problem, not only the first.
 
+pub mod behaviour;
+pub mod validate_behaviour;
+pub mod cron;
+pub mod expr;
 pub mod filter;
 pub mod loader;
 pub mod types;
 pub mod util;
 pub mod validate;
 
+pub use behaviour::{Bucket, GroupBy, JobDef, MeasureDef, MeasureOp, NotificationDef, ReportDef, StateList, TransitionDef, TransitionTier, WorkflowDef};
+pub use cron::Cron;
+pub use expr::Expr;
 pub use filter::{Filter, Op};
 pub use loader::{load_app, norm};
 pub use types::{

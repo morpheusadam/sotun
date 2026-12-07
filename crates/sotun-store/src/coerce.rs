@@ -309,7 +309,10 @@ pub struct Prepared {
 }
 
 /// Validate a whole input object against the model. All problems are reported together.
-pub fn prepare(model: &ModelDef, input: &serde_json::Map<String, Value>, creating: bool, write: Option<&[String]>) -> Result<Prepared, sotun_types::Error> {
+///
+/// `engine` names fields the engine writes itself (readonly or stored-computed fields): they skip
+/// the readonly and write-mask checks. Virtual computed fields and one2many lists are never writable.
+pub fn prepare(model: &ModelDef, input: &serde_json::Map<String, Value>, creating: bool, write: Option<&[String]>, engine: &[String]) -> Result<Prepared, sotun_types::Error> {
     use sotun_model::RESERVED;
     use sotun_types::Error;
     let mut errs: Vec<FieldError> = vec![];
@@ -329,11 +332,13 @@ pub fn prepare(model: &ModelDef, input: &serde_json::Map<String, Value>, creatin
             errs.push(fe(&path, "validation.unknown_field", format!("the model has no field `{k}`")).hint(hint));
             continue;
         };
-        if f.compute.is_some() || f.ty == FieldType::One2many || f.readonly {
+        let by_engine = engine.iter().any(|x| x == k);
+        if f.is_virtual_computed() || f.ty == FieldType::One2many || (!by_engine && (f.compute.is_some() || f.readonly)) {
             errs.push(fe(&path, "validation.readonly", format!("`{k}` cannot be written through the API")).hint(if f.ty == FieldType::One2many { "change the records that point here instead" } else { "it is computed or read-only" }));
             continue;
         }
         if let Some(w) = write
+            && !by_engine
             && !w.iter().any(|x| x == k)
         {
             denied.push(fe(&path, "forbidden.field", format!("you may not write `{k}`")));

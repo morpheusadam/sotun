@@ -18,10 +18,10 @@ pub const MAX_IDENT: usize = 63;
 pub struct Sink(pub Vec<FieldError>);
 
 impl Sink {
-    fn add(&mut self, path: impl Into<String>, code: &str, msg: impl Into<String>) {
+    pub(crate) fn add(&mut self, path: impl Into<String>, code: &str, msg: impl Into<String>) {
         self.0.push(FieldError::new(path, code, msg));
     }
-    fn hint(&mut self, path: impl Into<String>, code: &str, msg: impl Into<String>, hint: impl Into<String>) {
+    pub(crate) fn hint(&mut self, path: impl Into<String>, code: &str, msg: impl Into<String>, hint: impl Into<String>) {
         self.0.push(FieldError::new(path, code, msg).hint(hint));
     }
     fn push_unique(&mut self, e: FieldError) {
@@ -34,14 +34,14 @@ impl Sink {
     }
 }
 
-fn did_you_mean<'a>(word: &str, candidates: impl IntoIterator<Item = &'a str>, fallback: &str) -> String {
+pub(crate) fn did_you_mean<'a>(word: &str, candidates: impl IntoIterator<Item = &'a str>, fallback: &str) -> String {
     match suggest(word, candidates) {
         Some(s) => format!("did you mean `{s}`?"),
         None => fallback.to_string(),
     }
 }
 
-fn i18n_empty(t: &I18n) -> bool {
+pub(crate) fn i18n_empty(t: &I18n) -> bool {
     match t {
         I18n::Plain(s) => s.trim().is_empty(),
         I18n::Map(m) => m.values().all(|s| s.trim().is_empty()),
@@ -89,6 +89,10 @@ pub fn check_app(app: &AppDef, base: &str, s: &mut Sink) {
     for (vk, v) in &app.views {
         check_view(app, base, vk, v, s);
     }
+    crate::validate_behaviour::check_workflows(app, base, s);
+    crate::validate_behaviour::check_reports(app, base, s);
+    crate::validate_behaviour::check_notifications(app, base, s);
+    crate::validate_behaviour::check_jobs(app, base, s);
     check_policies(app, base, s);
 }
 
@@ -105,14 +109,14 @@ fn scalar_column(m: &ModelDef, name: &str) -> std::result::Result<(), String> {
     }
     match m.fields.get(name) {
         None => Err(format!("no field `{name}`")),
-        Some(f) if f.compute.is_some() => Err(format!("`{name}` is computed and has no column")),
+        Some(f) if f.is_virtual_computed() => Err(format!("`{name}` is computed on read and has no column")),
         Some(f) if matches!(f.ty, FieldType::One2many | FieldType::Many2many) => Err(format!("`{name}` is a to-many relation and has no column")),
         Some(f) if matches!(f.ty, FieldType::Json | FieldType::File) => Err(format!("`{name}` is {} and cannot be ordered or indexed", f.ty.as_str())),
         Some(_) => Ok(()),
     }
 }
 
-fn field_names(m: &ModelDef) -> Vec<&str> {
+pub(crate) fn field_names(m: &ModelDef) -> Vec<&str> {
     m.fields.keys().map(|k| k.as_str()).chain(RESERVED.iter().copied()).collect()
 }
 
@@ -207,6 +211,7 @@ fn check_model(app: &AppDef, base: &str, mk: &str, m: &ModelDef, s: &mut Sink) {
             s.hint(&p, "definition.bad_rename", format!("model `{old}` still exists, so it was not renamed"), "remove renamed_from, or delete the old model");
         }
     }
+    crate::validate_behaviour::check_compute_cycles(m, &mp, s);
 }
 
 fn check_column_list(m: &ModelDef, cols: &[String], path: &str, code: &str, s: &mut Sink) {
@@ -346,11 +351,13 @@ fn check_field(app: &AppDef, mk: &str, m: &ModelDef, fk: &str, f: &FieldDef, fp:
         if ty.is_relation() || matches!(ty, FieldType::Json | FieldType::File) {
             s.add(format!("{fp}/compute"), "definition.bad_compute", format!("a computed field cannot be {}", ty.as_str()));
         }
-        if f.required || f.default.is_some() || f.unique || f.index {
-            s.hint(fp, "definition.bad_compute", "a computed field cannot be required, unique, indexed or have a default", "remove those keys; the value is derived");
+        if f.required || f.default.is_some() || f.unique || (f.index && !f.stored) {
+            s.hint(fp, "definition.bad_compute", "a computed field cannot be required, unique or have a default, and only a stored one can be indexed", "remove those keys; the value is derived");
         }
+        crate::validate_behaviour::check_compute(m, fk, f, fp, s);
+    } else if f.stored {
+        crate::validate_behaviour::check_compute(m, fk, f, fp, s);
     }
-
     if matches!(ty, FieldType::Json | FieldType::File) && (f.unique || f.index) {
         s.hint(fp, "definition.not_applicable", format!("{} fields cannot be unique or indexed", ty.as_str()), "remove `unique`/`index`");
     }
@@ -399,7 +406,7 @@ fn default_hint(ty: FieldType) -> &'static str {
     }
 }
 
-fn check_default(f: &FieldDef, d: &Value) -> std::result::Result<(), String> {
+pub(crate) fn check_default(f: &FieldDef, d: &Value) -> std::result::Result<(), String> {
     match f.ty {
         FieldType::String | FieldType::Text | FieldType::Email | FieldType::Phone | FieldType::Url => {
             let Some(t) = d.as_str() else { return Err("default must be text".into()) };
@@ -598,6 +605,15 @@ fn matched_models<'a>(app: &'a AppDef, pattern: &str, path: &str, s: &mut Sink) 
         return None;
     }
     let Some(model_part) = parts.get(1) else { return Some(app.models.keys().map(|k| k.as_str()).collect()) };
+    if *model_part == "report" {
+        if let Some(rk) = parts.get(2)
+            && !rk.contains('*')
+            && !app.reports.contains_key(*rk)
+        {
+            s.hint(path, "policy.unknown_report", format!("`{pattern}`: app `{}` has no report `{rk}`", app.app), did_you_mean(rk, app.reports.keys().map(|k| k.as_str()), "reports live in reports/<key>.yaml"));
+        }
+        return Some(vec![]);
+    }
     let models: Vec<&str> = if *model_part == "*" {
         app.models.keys().map(|k| k.as_str()).collect()
     } else if let Some(prefix) = model_part.strip_suffix('*') {
@@ -614,6 +630,8 @@ fn matched_models<'a>(app: &'a AppDef, pattern: &str, path: &str, s: &mut Sink) 
     if let Some(verb) = parts.get(2)
         && !verb.contains('*')
         && !STANDARD_VERBS.contains(verb)
+        && !crate::validate_behaviour::IO_VERBS.contains(verb)
+        && !app.workflows.values().any(|w| w.transitions.contains_key(*verb))
     {
         let renamed = match *verb {
             "read" | "view" | "show" => Some("list or get"),

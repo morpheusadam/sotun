@@ -14,7 +14,8 @@
 | 3 | `sotun-authz` | YAML `PolicySet`, implements `Authorizer`. |
 | 3 | `sotun-jobs`, `sotun-notify`, `sotun-realtime` | Job queue, notifications, SSE. |
 | 4 | `sotun-store` | `RecordStore` trait + Postgres impl: DDL plan/apply per tenant schema, filter and query compiler, versioned writes (M2). Owner-role DDL lives only here (D-M2-02). |
-| 4 | `sotun-engine` | `AppPlugin`: app definition -> CRUD capabilities, row scopes and field masks from policies (M2); workflows and reports follow (M4). |
+| 4 | `sotun-io` | CSV/JSON reading and writing for import/export: parsing, limits, formula-injection guard. No database code (M4). |
+| 4 | `sotun-engine` | `AppPlugin`: app definition -> CRUD capabilities, row scopes and field masks from policies (M2); workflows, computed fields, reports, import/export, notification rules and the job scheduler (M4). |
 | 5 | `sotun-server`, `sotun-mcp`, `sotun-cli` | Doors. |
 
 ## Request flow

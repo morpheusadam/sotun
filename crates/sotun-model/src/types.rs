@@ -4,6 +4,7 @@
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
+use crate::behaviour::{JobDef, NotificationDef, ReportDef, WorkflowDef};
 use crate::filter::Filter;
 
 /// Localised text: either a plain string (English) or a map `{ en: "...", fa: "..." }`.
@@ -38,6 +39,18 @@ pub struct AppDef {
     /// Filled by `load_app` from `views/*.yaml` (key = file stem); may also be inline.
     #[serde(default)]
     pub views: IndexMap<String, ViewDef>,
+    /// Filled from `workflows/*.yaml` (key = file stem = model key); may also be inline.
+    #[serde(default)]
+    pub workflows: IndexMap<String, WorkflowDef>,
+    /// Filled from `reports/*.yaml` (key = file stem); may also be inline.
+    #[serde(default)]
+    pub reports: IndexMap<String, ReportDef>,
+    /// Filled from `notifications/*.yaml` (key = file stem); may also be inline.
+    #[serde(default)]
+    pub notifications: IndexMap<String, NotificationDef>,
+    /// Filled from `jobs/*.yaml` (key = file stem); may also be inline.
+    #[serde(default)]
+    pub jobs: IndexMap<String, JobDef>,
     /// Raw `policies.yaml` (parsed by `sotun-authz`; `sotun-model` only cross-checks it).
     #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
     pub policies: Option<serde_json::Value>,
@@ -98,7 +111,7 @@ impl ModelDef {
         }
         self.fields.iter().find(|(_, f)| f.ty == FieldType::String).map(|(k, _)| k.as_str())
     }
-    /// Fields that have a column in the model table (not o2m, m2m or computed).
+    /// Fields that have a column in the model table (not o2m, m2m or virtual computed).
     pub fn stored_fields(&self) -> impl Iterator<Item = (&String, &FieldDef)> {
         self.fields.iter().filter(|(_, f)| f.is_stored())
     }
@@ -172,9 +185,14 @@ pub struct FieldDef {
     pub scale: Option<u8>,
     #[serde(default)]
     pub help: Option<I18n>,
-    /// Computed fields (read-only, not stored in M2), expression language defined in M4.
+    /// Computed field: an expression over the other fields of the record (see `expr.rs`).
+    /// Read-only. Evaluated when the record is read, unless `stored` is true.
     #[serde(default)]
     pub compute: Option<String>,
+    /// Computed fields only: keep the value in a column, recalculated on every write. Stored
+    /// computed fields can be filtered, sorted, indexed and used in reports.
+    #[serde(default)]
+    pub stored: bool,
     /// Single-column unique constraint.
     #[serde(default)]
     pub unique: bool,
@@ -198,7 +216,11 @@ pub struct FieldDef {
 impl FieldDef {
     /// True when the field has a column in the model table.
     pub fn is_stored(&self) -> bool {
-        self.compute.is_none() && !matches!(self.ty, FieldType::One2many | FieldType::Many2many)
+        (self.compute.is_none() || self.stored) && !matches!(self.ty, FieldType::One2many | FieldType::Many2many)
+    }
+    /// A computed field that is evaluated on read and has no column.
+    pub fn is_virtual_computed(&self) -> bool {
+        self.compute.is_some() && !self.stored
     }
     pub fn on_delete(&self) -> OnDelete {
         self.on_delete.unwrap_or_default()

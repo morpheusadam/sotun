@@ -10,8 +10,10 @@ apps/crm/
   models/lead.yaml    # one model per file, file stem = model key
   policies.yaml       # permissions (sotun-authz)
   views/*.yaml        # M5 (list, form, kanban, calendar)
-  workflows/*.yaml    # M4
-  reports/*.yaml      # M4
+  workflows/*.yaml    # state machines, one per model (M4)
+  reports/*.yaml      # group-by reports (M4)
+  notifications/*.yaml  # event -> notify rules (M4)
+  jobs/*.yaml         # scheduled capability runs (M4)
 ```
 
 Unknown keys are rejected with a "did you mean" hint, so a typo never silently does nothing.
@@ -72,8 +74,8 @@ fields:
 | `file` | jsonb | the JSON object returned by the file upload | storage arrives in a later milestone |
 
 Common options: `required`, `default`, `label`, `help`, `unique`, `index`, `readonly` (not writable
-through the API), `renamed_from` (rename the column instead of drop + add), `compute` (M4; not
-stored).
+through the API), `renamed_from` (rename the column instead of drop + add), `compute` (an expression,
+read only; see Computed fields) with `stored: true` to keep it in a column.
 
 ### Columns every table has (do not declare)
 
@@ -84,7 +86,8 @@ be written.
 ### Capabilities
 
 Each model gets `<app>.<model>.list|get|create|update|delete` and, with `archive: true`,
-`<app>.<model>.restore`. Workflow transitions come later as `<app>.<model>.<transition>` (M4).
+`<app>.<model>.restore`. Workflow transitions are `<app>.<model>.<transition>`, reports `<app>.report.<key>`, and every
+model also has `<app>.<model>.export` and `<app>.<model>.import` (see the M4 sections below).
 See `docs/api.md` for inputs and the REST routes.
 
 ## Filter language
@@ -138,3 +141,196 @@ Field masks (`fields`)
   all-fields default. `read:` / `write:` set one direction only. Masks of several matching rules are
   unioned. Reading a masked field leaves it out of the answer; writing one is
   `403 forbidden.field`.
+
+## Computed fields (M4)
+```yaml
+# models/line.yaml
+fields:
+  quantity:   { type: int, required: true }
+  unit_price: { type: money, required: true }
+  discount:   { type: decimal, default: 0 }
+  total:      { type: money, compute: "round(quantity * unit_price * (1 - discount / 100), 2)", stored: true }
+  age_days:   { type: int, compute: "days_between(created_at, today())" }
+```
+- `compute: "<expression>"` makes the field read only. By default it is **virtual**: no column, the
+  engine evaluates it after every read (list, get, create, update, workflow results, exports,
+  notifications) in dependency order. A virtual field is left out of a record when a field it reads
+  is missing, for instance hidden by the caller's field mask. Virtual fields cannot be filtered,
+  sorted, indexed or reported on.
+- `stored: true` gives the field a real column (type from `type`). The engine recomputes it on every
+  create, update, workflow transition and import row, so it can be filtered, sorted and used in
+  reports. Callers cannot write it (`422 validation.readonly`). An expression that depends on the
+  clock (`today()`, `now()`) cannot be stored.
+- The type of the field must match what the expression returns (`decimal`/`money`/`int` for
+  numbers, `string`/`text`/`enum` for text, `bool`, `date`, `datetime`). The validator type-checks
+  every expression and rejects unknown fields, cycles and wrong argument counts, with a path and a hint.
+
+### Expression language
+```text
+round(quantity * unit_price * (1 - discount / 100), 2)
+if(status == 'won', amount, 0)
+days_between(created_at, today())
+```
+- Numbers are decimals, never floats. Literals: `12`, `0.15`, `'text'` or `"text"`, `true`, `false`, `null`.
+  Identifiers are field keys or system columns (`created_at`, `created_by`, `version`, ...).
+- Operators, loosest to tightest: `or ||`, `and &&`, `not !`, `== != < <= > >=`, `+ -`, `* / %`, unary `-`.
+- `null` propagates through arithmetic. Ordering comparisons with `null` are unknown, which `if`, `and`,
+  `or` and `not` treat as false. Division by zero is `null`. `x == null` tests for a missing value.
+- Dates: `date + days`, `date - days`, `date - date` (days). `today()` is the UTC date, `now()` the UTC time.
+- Functions: `round(x, n)` `floor` `ceil` `abs` `min(a, b, ..)` `max` `coalesce(a, b, ..)` `if(cond, a, b)`
+  `concat(a, b, ..)` `len` `upper` `lower` `trim` `today()` `now()` `user()` `days_between(a, b)` `year`
+  `month` `day`. At most 2000 characters. There is no way to call anything else: the evaluator
+  cannot reach the database, the network or the file system.
+
+## workflows/<key>.yaml (M4)
+A state machine over one `enum` field of one model (one workflow per model). Every transition becomes the capability
+`<app>.<model>.<transition>` on every door (REST, MCP, CLI) and emits events.
+```yaml
+# workflows/deal.yaml  (file stem = workflow key)
+model: deal                    # the model it drives
+field: stage                   # an enum field; must be readonly: true and have a default
+title: { en: Deal pipeline }
+final: [won, lost]             # no transition may leave these
+transitions:
+  qualify:
+    from: new                  # a state, a list of states, or "*"
+    to: qualified
+    roles: [sales]             # empty = anyone the policies allow; tenant admins and operators always pass
+  win:
+    title: { en: Mark as won }
+    from: [qualified, proposal]
+    to: won
+    guard: { amount: { gt: 0 } }               # filter language, checked on the current record
+    guard_message: { en: The deal needs an amount }
+    require: [amount, close_date]              # must be set after the move (record or input)
+    accept: [close_date, amount]               # fields the caller may send with the call
+    set: { closed_by: "=user()", closed_on: "=today()", probability: 100 }   # "=expr" or a literal
+    event: deal_won            # default: the target state; emitted as crm.deal.deal_won.v1
+    tier: post                 # draft | post (default) | admin
+```
+Capability input: `{ id, version?, fields? }`. `version` is optional; when sent, a stale one is
+`412 record.version_conflict`. Output: the record after the move. Checks run in this order and
+stop at the first failure:
+
+| Step | Failure |
+|---|---|
+| policy access (and the caller's row scope) | 403 `authz.denied` |
+| `fields` not in `accept` | 422 `workflow.field_not_accepted` |
+| record archived | 409 `workflow.archived` |
+| record in a `final` state | 409 `workflow.final_state` |
+| record not in `from` | 409 `workflow.invalid_transition` |
+| caller lacks a role in `roles` | 403 `workflow.role_required` |
+| `guard` does not match | 409 `workflow.guard_failed` |
+| `require` field empty after `accept` + `set` + the new state | 422 `workflow.required` |
+
+The move is one versioned update (stored computed fields are recomputed). Events after commit:
+`<app>.<model>.<event>.v1` and `<app>.<model>.transitioned.v1` with
+`{app, model, id, version, transition, from, to}`. The validator checks that the field exists and is
+an enum with a default, that every state exists, that `set`/`require`/`accept` name real writable
+fields, that a transition id does not collide with a standard verb or another model's capability,
+and that `final` states have no outgoing transitions. `roles` are matched against the caller's roles (`Principal::has_role`).
+
+## reports/<key>.yaml (M4)
+Group by, aggregate and bucket dates. Exposed as the query capability `<app>.report.<key>`.
+```yaml
+model: deal
+title: { en: Pipeline by month }
+filter: { stage: { ne: lost } }          # fixed; $user and $tenant are substituted
+group_by:
+  - owner
+  - { field: close_date, bucket: month, as: month }   # day | week | month | quarter | year
+measures:
+  deals:  { op: count }
+  value:  { op: sum, field: amount }                  # count | count_distinct | sum | avg | min | max
+  biggest: { op: max, field: amount }
+sort: [-value, month]                    # output columns, "-" = descending; default: group columns
+limit: 500                               # default 1000, max 10000
+totals: true                             # add a totals row over the whole filtered set
+```
+Capability input: `{ filter?, limit?, include_archived? }` (the caller's filter is ANDed with the
+fixed one, plus the policy row scope). Output: `{ rows: [{<group columns>, <measures>}], totals? }`.
+Money and decimal measures come back as strings with the field's scale. Group and measure fields must
+be stored fields (a virtual computed field cannot be aggregated; make it `stored: true`). Fields the
+caller's mask hides cannot be grouped or aggregated either.
+
+## notifications/<key>.yaml (M4)
+Runs on the event bus and tells people when something happens.
+```yaml
+model: deal
+on: crm.deal.deal_won.v1       # exact kind, or a prefix ending in `*`: crm.deal.*
+when: { amount: { gte: 10000 } }   # optional, filter language on the record ($user is not available)
+to: [owner, created_by]            # a user field of the record, created_by, updated_by, or a user uuid
+channel: inbox                     # default; or the name of a registered channel (email, sms, ...)
+title: { en: "Deal won: {name}", fa: "معامله بسته شد: {name}" }
+body:  { en: "{name} closed at {amount}" }
+```
+The record is read as the system (every field, virtual computed fields applied) after the event, so
+the text always shows current values; `{field}` placeholders are filled from it. Recipients are
+deduplicated and a missing recipient is skipped. `inbox` writes the in-app notification in one
+transaction; every other channel is queued as a `notify.deliver` job (retried with backoff) and
+delivered by the registered `Notifier` of that name; an unknown channel fails the job visibly instead
+of dropping the message. The server registers the log notifier; email/SMS providers plug in later.
+
+## jobs/<key>.yaml (M4)
+A capability run on a schedule, once per tenant, as the system.
+```yaml
+schedule: "0 6 * * 1-5"        # five-field cron in UTC, or @hourly @daily @weekly @monthly @yearly
+capability: crm.deal.expire_stale   # any capability, e.g. a workflow transition on a filtered set, or a report
+input: {}
+enabled: true
+title: { en: Expire stale deals }
+```
+Cron: `minute hour day-of-month month day-of-week`; each field takes `*`, `*/n`, `a`, `a-b`, `a-b/n`,
+`a/n` and comma lists; day-of-week is 0-7 (0 and 7 = Sunday); when both day fields are restricted a
+time matches when either does. The scheduler ticks every 30 seconds, looks back 10 minutes, and
+records each (job, tenant, slot) once in `sotun.jobs` under an advisory lock, so several server
+processes never double-run a slot and a restart does not skip one. The run executes through the
+normal kernel path (policy, audit, events) as an operator principal of that tenant, on the internal door.
+A job whose definition was removed is dropped quietly; one that fails is retried with backoff.
+
+## Import and export (M4)
+Every model gets two more capabilities.
+
+| Capability | Kind / tier | Input | Output |
+|---|---|---|---|
+| `<app>.<model>.export` | query / read | `{format: csv\|json, filter?, sort?, include_archived?, limit?, fields?}` | `{format, count, truncated, columns, data}` (csv: text; json: `rows` array) |
+| `<app>.<model>.import` | command / draft | `{format, data, mode?: create\|upsert, key?, dry_run?, on_error?: skip\|stop}` | `{dry_run, total, created, updated, failed, skipped?, ignored_columns, errors, errors_truncated?}` |
+
+- Export pages through the normal list path, so row scopes and field masks apply. It returns at most
+  20000 rows (`truncated: true` when there were more). Columns: `id`, every readable field (computed
+  ones too; `one2many` is left out), `created_at`, `updated_at`; `many2many` values are id lists. CSV cells that start with `=`, `+`, `-`,
+  `@` get a leading `'` (spreadsheet formula-injection guard); import strips it again.
+- Import `format: csv` takes the file text (header row required, RFC 4180 quoting, comma delimited);
+  `json` takes an array of objects (or a JSON string of one). At most 5000 rows and 5 MB.
+- `mode: create` (default) inserts every row. `mode: upsert` updates the record whose `key` field
+  (default `id`; any stored `unique` field) equals the row's value, else inserts it. Rows are
+  validated like a normal create/update (types, required, enum, ref existence, unique). System,
+  computed and `readonly` columns in the file are ignored and listed in `ignored_columns`, so an
+  exported file can be imported again; any other unknown column is `import.unknown_column`. Empty
+  CSV cells mean "not given".
+- `on_error: skip` (default) carries on and reports each bad row; `stop` ends at the first one.
+  Each row commits on its own through the same create/update path as the REST routes, so events,
+  audit, versions and workflows' stored fields behave as for single writes. `dry_run: true` only
+  type-checks rows, so unique and foreign-key violations show up on the real run, not the dry one.
+- Row errors are `{row, code, message, errors[]}` (`row` is the position in the file: for CSV the
+  header is row 1 so data starts at 2; for JSON it is the array index + 1), at most 500 returned.
+  Codes: `import.not_found`, `import.ambiguous_key`, `import.missing_key`, `import.bad_value`, plus the
+  usual `validation.*`, `conflict.duplicate` and foreign-key codes of single writes. File-level 422s: `import.key_missing`,
+  `import.bad_key`, `import.unknown_column`, `import.duplicate_column`, `import.too_many_rows`,
+  `import.too_large`, `import.bad_json`, `import.bad_csv`, `import.empty`.
+- A summary event `<app>.<model>.imported.v1` `{created, updated, failed, mode}` is emitted once.
+- The crate `sotun-io` holds the CSV/JSON parsing and writing (no database code).
+
+## Where behaviour files may live, and how they are checked
+`workflows/`, `reports/`, `notifications/` and `jobs/` hold one definition per file (the file stem is
+its key). The same maps can be written inline in `app.yaml` under `workflows:`, `reports:`,
+`notifications:` and `jobs:`; a key defined in both places is `definition.duplicate_<kind>`.
+`sotun validate` reports every problem at once with the file path and a hint. Codes, by area:
+
+| Area | Codes |
+|---|---|
+| computed | `definition.bad_compute`, `definition.compute_cycle`, `definition.not_applicable`, `definition.unknown_field` |
+| workflows | `workflow.bad_field`, `bad_state_field`, `state_not_readonly`, `no_initial_state`, `no_transitions`, `unknown_state`, `bad_from`, `bad_role`, `bad_value`, `bad_expression`, `leaves_final`, `reserved_verb`, `reserved_event`, `duplicate` |
+| reports | `report.bad_field`, `bad_group`, `bad_bucket`, `bad_sort`, `bad_limit`, `no_measures`, `missing_field`, `duplicate_column`, `model_named_report` |
+| notifications | `notification.bad_event`, `bad_recipient`, `no_recipients`, `bad_placeholder` |
+| jobs | `job.bad_schedule`, `bad_capability`, `unknown_capability`, `bad_input` |

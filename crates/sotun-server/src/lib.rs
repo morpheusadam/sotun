@@ -209,7 +209,9 @@ pub async fn serve(cfg: Config) -> Result<()> {
     let pool = sotun_db::connect(&cfg.database_url, 20).await?;
     let kernel = build_kernel(&cfg, &pool)?;
     tracing::info!(capabilities = kernel.capabilities(Door::Internal).len(), apps = kernel.manifests().len(), "kernel built");
-    let _worker = sotun_jobs::Worker::new(pool.clone()).spawn();
+    // job worker + cron scheduler + notification delivery (the engine adds its job handlers)
+    let (apps, _) = load_apps(&cfg.apps_dir)?;
+    let _background = sotun_engine::spawn_background(&kernel, &pool, apps, vec![Arc::new(sotun_notify::LogNotifier)], sotun_jobs::Worker::new(pool.clone()));
     let mcp = sotun_mcp::McpServer::new(kernel.clone());
     let state = AppState { pool, cfg: cfg.clone(), kernel, mcp };
     let listener = tokio::net::TcpListener::bind(cfg.bind).await.map_err(|e| sotun_types::Error::unavailable().detail(format!("bind {}: {e}", cfg.bind)))?;

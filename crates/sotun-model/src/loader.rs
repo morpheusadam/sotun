@@ -8,10 +8,12 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use sotun_types::{Error, FieldError, Result};
 
+use crate::behaviour::{JobDef, NotificationDef, ReportDef, WorkflowDef};
 use crate::types::{AppDef, ModelDef, ViewDef};
 use crate::util::suggest;
 
-/// Load `app.yaml`, `models/*.yaml`, `views/*.yaml` and `policies.yaml` of one app folder.
+/// Load `app.yaml`, `models/*.yaml`, `views/*.yaml`, `workflows/*.yaml`, `reports/*.yaml`,
+/// `notifications/*.yaml`, `jobs/*.yaml` and `policies.yaml` of one app folder.
 ///
 /// All syntax and shape errors (unknown keys and types, wrong value kinds, missing fields) are
 /// collected and returned together as one `422 validation.failed`. Semantic checks (references,
@@ -25,6 +27,10 @@ pub fn load_app(dir: &Path) -> Result<AppDef> {
     let app = parse::<AppDef>(&src, &format!("{base}/app.yaml"), &mut errs);
     let models = load_dir::<ModelDef>(&dir.join("models"), &format!("{base}/models"), &mut errs);
     let views = load_dir::<ViewDef>(&dir.join("views"), &format!("{base}/views"), &mut errs);
+    let workflows = load_dir::<WorkflowDef>(&dir.join("workflows"), &format!("{base}/workflows"), &mut errs);
+    let reports = load_dir::<ReportDef>(&dir.join("reports"), &format!("{base}/reports"), &mut errs);
+    let notifications = load_dir::<NotificationDef>(&dir.join("notifications"), &format!("{base}/notifications"), &mut errs);
+    let jobs = load_dir::<JobDef>(&dir.join("jobs"), &format!("{base}/jobs"), &mut errs);
     let policies = load_policies(&dir.join("policies.yaml"), &format!("{base}/policies.yaml"), &mut errs);
 
     let Some(mut app) = app else {
@@ -47,8 +53,26 @@ pub fn load_app(dir: &Path) -> Result<AppDef> {
             app.views.insert(k, v);
         }
     }
+    merge(&mut app.workflows, workflows, &base, "workflows", "workflow", &mut errs);
+    merge(&mut app.reports, reports, &base, "reports", "report", &mut errs);
+    merge(&mut app.notifications, notifications, &base, "notifications", "notification", &mut errs);
+    merge(&mut app.jobs, jobs, &base, "jobs", "job", &mut errs);
     app.policies = policies;
     if errs.is_empty() { Ok(app) } else { Err(Error::validation(errs)) }
+}
+
+/// Move file-based definitions into the app; a key that is also defined inline is an error.
+fn merge<T>(into: &mut IndexMap<String, T>, from: IndexMap<String, T>, base: &str, dir: &str, what: &str, errs: &mut Vec<FieldError>) {
+    for (k, v) in from {
+        if into.contains_key(&k) {
+            errs.push(
+                FieldError::new(format!("{base}/{dir}/{k}.yaml"), format!("definition.duplicate_{what}"), format!("{what} `{k}` is also defined inline in app.yaml"))
+                    .hint(format!("keep the {what} in one place: either app.yaml or {dir}/<key>.yaml")),
+            );
+        } else {
+            into.insert(k, v);
+        }
+    }
 }
 
 /// Forward-slash path text, the same on every platform.

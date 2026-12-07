@@ -253,7 +253,7 @@ impl Shape<'_> {
         }
         for key in fields {
             let Some(f) = self.model.fields.get(*key) else { continue };
-            if f.compute.is_some() {
+            if f.is_virtual_computed() {
                 continue;
             }
             if f.is_stored() {

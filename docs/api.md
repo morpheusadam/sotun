@@ -98,3 +98,18 @@ sotun migrate [--tenant <uuid>] [--allow-destructive] [--platform-only]
 tenant is created in the database on its first request; `--tenant` takes the uuid.
 
 M3 doors (MCP, `/api/openapi.json`, remote CLI, tokens): see `doors.md`.
+
+## Behaviour capabilities (M4)
+| Capability | Kind / tier | Input | Output |
+|---|---|---|---|
+| `<app>.<model>.<transition>` | command / `post` (or the transition's `tier`) | `{id, version?, fields?}` | the record after the move |
+| `<app>.report.<key>` | query / read | `{filter?, limit?, include_archived?}` | `{rows, totals?}` |
+| `<app>.<model>.export` | query / read | `{format, filter?, sort?, include_archived?, limit?, fields?}` | `{format, count, truncated, columns, data}` |
+| `<app>.<model>.import` | command / draft | `{format, data, mode?, key?, dry_run?, on_error?}` | `{dry_run, total, created, updated, failed, errors, ...}` |
+
+Transition errors: 403 `workflow.role_required`, 409 `workflow.invalid_transition`,
+`workflow.final_state`, `workflow.archived`, `workflow.guard_failed`, 422 `workflow.required`,
+`workflow.field_not_accepted`, 412 `record.version_conflict`. Events: `<app>.<model>.<event>.v1` and
+`<app>.<model>.transitioned.v1`. Computed fields appear in every record the API returns (virtual ones
+only when all inputs are readable by the caller); `stored` ones can be filtered and sorted, and writing
+either kind is `422 validation.readonly`. Full details and examples: `definition-reference.md`.

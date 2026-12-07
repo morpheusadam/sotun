@@ -20,6 +20,7 @@ use sotun_model::Filter;
 use sotun_types::{Door, Principal, Result};
 use uuid::Uuid;
 
+pub mod aggregate;
 pub mod catalog;
 pub mod coerce;
 pub mod ddl;
@@ -27,6 +28,7 @@ pub mod names;
 mod pg;
 pub mod sql;
 
+pub use aggregate::{AggregateResult, AggregateSpec, GroupSpec, MeasureSpec};
 pub use catalog::{Catalog, ModelRef};
 pub use ddl::{Plan, Step, StepKind, plan_fresh};
 pub use pg::PgStore;
@@ -48,12 +50,16 @@ pub struct Access {
     pub write: Option<Vec<String>>,
     pub door: Door,
     pub request_id: Option<String>,
+    /// Fields the engine itself writes in this call (workflow state, stored computed fields):
+    /// exempt from the `readonly`, `compute` and `write` checks. Set only by engine code, never
+    /// from caller input.
+    pub engine_fields: Vec<String>,
 }
 
 impl Access {
     /// Unrestricted access through `door`.
     pub fn new(door: Door) -> Self {
-        Self { scope: None, read: None, write: None, door, request_id: None }
+        Self { scope: None, read: None, write: None, door, request_id: None, engine_fields: vec![] }
     }
 }
 
@@ -98,6 +104,14 @@ pub trait RecordStore: Send + Sync {
 
     /// Bring an archived record back.
     fn restore<'a>(&'a self, p: &'a Principal, m: &'a ModelRef, id: Uuid, a: &'a Access) -> BoxFuture<'a, Result<Record>>;
+
+    /// Group and aggregate (reports). Scope and the read allow-list apply like in `list`.
+    fn aggregate<'a>(&'a self, p: &'a Principal, m: &'a ModelRef, spec: &'a AggregateSpec, a: &'a Access) -> BoxFuture<'a, Result<AggregateResult>>;
+
+    /// Tenants that have records (used by the job scheduler). Stores without a tenant list return none.
+    fn tenants(&self) -> BoxFuture<'_, Result<Vec<Uuid>>> {
+        Box::pin(async { Ok(vec![]) })
+    }
 }
 
 /// The store as a kernel resource (resources are looked up by concrete type).

@@ -1,0 +1,122 @@
+//! A small cron parser for scheduled jobs. Five fields, evaluated in UTC:
+//! `minute hour day-of-month month day-of-week`.
+//!
+//! Each field takes `*`, `*/n`, `a`, `a-b`, `a-b/n`, `a/n` and comma lists of those. Day-of-week is
+//! `0-7` (0 and 7 are Sunday). When both day-of-month and day-of-week are restricted, a time
+//! matches when either one matches (classic cron). The macros `@hourly @daily @weekly @monthly
+//! @yearly` are accepted.
+
+use time::{Duration, OffsetDateTime};
+
+/// A parsed schedule.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cron {
+    minute: u64,
+    hour: u32,
+    dom: u32,
+    month: u16,
+    dow: u8,
+    dom_any: bool,
+    dow_any: bool,
+}
+
+impl Cron {
+    /// Parse a schedule. The error says which field is wrong and why.
+    pub fn parse(src: &str) -> Result<Cron, String> {
+        let src = src.trim();
+        let expanded = match src {
+            "@hourly" => "0 * * * *",
+            "@daily" | "@midnight" => "0 0 * * *",
+            "@weekly" => "0 0 * * 0",
+            "@monthly" => "0 0 1 * *",
+            "@yearly" | "@annually" => "0 0 1 1 *",
+            s => s,
+        };
+        let parts: Vec<&str> = expanded.split_whitespace().collect();
+        if parts.len() != 5 {
+            return Err(format!("expected 5 fields (minute hour day-of-month month day-of-week), found {}", parts.len()));
+        }
+        let minute = field(parts[0], 0, 59, "minute")?;
+        let hour = field(parts[1], 0, 23, "hour")?;
+        let dom = field(parts[2], 1, 31, "day-of-month")?;
+        let month = field(parts[3], 1, 12, "month")?;
+        let dow_raw = field(parts[4], 0, 7, "day-of-week")?;
+        // 7 is Sunday too
+        let dow = (if dow_raw >> 7 & 1 == 1 { (dow_raw & 0x7f) | 1 } else { dow_raw & 0x7f }) as u8;
+        Ok(Cron {
+            minute,
+            hour: hour as u32,
+            dom: dom as u32,
+            month: month as u16,
+            dow,
+            dom_any: parts[2] == "*",
+            dow_any: parts[4] == "*",
+        })
+    }
+
+    /// Does the minute of `t` (UTC) match?
+    pub fn matches(&self, t: OffsetDateTime) -> bool {
+        let t = t.to_offset(time::UtcOffset::UTC);
+        if self.minute >> t.minute() & 1 == 0 || self.hour >> t.hour() & 1 == 0 || self.month >> (t.month() as u8) & 1 == 0 {
+            return false;
+        }
+        let dom_ok = self.dom >> t.day() & 1 == 1;
+        let dow_ok = self.dow >> t.weekday().number_days_from_sunday() & 1 == 1;
+        match (self.dom_any, self.dow_any) {
+            (true, true) => true,
+            (true, false) => dow_ok,
+            (false, true) => dom_ok,
+            (false, false) => dom_ok || dow_ok,
+        }
+    }
+
+    /// The most recent matching minute at or before `now`, looking back at most `lookback_min`
+    /// minutes. The result has seconds and nanoseconds cleared.
+    pub fn latest_slot(&self, now: OffsetDateTime, lookback_min: u32) -> Option<OffsetDateTime> {
+        let now = now.to_offset(time::UtcOffset::UTC);
+        let base = now.replace_second(0).ok()?.replace_nanosecond(0).ok()?;
+        (0..=lookback_min as i64).map(|i| base - Duration::minutes(i)).find(|t| self.matches(*t))
+    }
+}
+
+/// Parse one field into a bit set (bit n = value n allowed).
+fn field(src: &str, lo: u32, hi: u32, name: &str) -> Result<u64, String> {
+    let mut bits = 0u64;
+    for item in src.split(',') {
+        if item.is_empty() {
+            return Err(format!("{name}: empty list item in `{src}`"));
+        }
+        let (range, step) = match item.split_once('/') {
+            Some((r, s)) => {
+                let n: u32 = s.parse().map_err(|_| format!("{name}: step `{s}` is not a number"))?;
+                if n == 0 {
+                    return Err(format!("{name}: step must be at least 1"));
+                }
+                (r, n)
+            }
+            None => (item, 1),
+        };
+        let (from, to) = if range == "*" {
+            (lo, hi)
+        } else if let Some((a, b)) = range.split_once('-') {
+            (num(a, name)?, num(b, name)?)
+        } else {
+            let v = num(range, name)?;
+            // `a/n` means from a to the end
+            if item.contains('/') { (v, hi) } else { (v, v) }
+        };
+        if from < lo || to > hi || from > to {
+            return Err(format!("{name}: `{item}` is outside {lo}-{hi}"));
+        }
+        let mut v = from;
+        while v <= to {
+            bits |= 1u64 << v;
+            v += step;
+        }
+    }
+    Ok(bits)
+}
+
+fn num(s: &str, name: &str) -> Result<u32, String> {
+    s.parse().map_err(|_| format!("{name}: `{s}` is not a number"))
+}

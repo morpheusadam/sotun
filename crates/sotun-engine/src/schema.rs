@@ -1,7 +1,7 @@
 //! JSON Schemas of the generated capabilities (what MCP tools and OpenAPI render).
 
 use serde_json::{Map, Value, json};
-use sotun_model::{FieldDef, FieldType, ModelDef};
+use sotun_model::{FieldDef, FieldType, ModelDef, TransitionDef};
 
 const UUID_PATTERN: &str = "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$";
 
@@ -195,6 +195,110 @@ pub fn list_output(model: &ModelDef) -> Value {
         "properties": {
             "items": { "type": "array", "items": record_schema(model) },
             "next_cursor": { "type": ["string", "null"], "description": "pass as `cursor` for the next page; null on the last page" },
+        },
+    })
+}
+
+// ------------------------------------------------------------------------------ behaviour (M4)
+
+pub fn transition_input(model: &ModelDef, t: &TransitionDef) -> Value {
+    let mut props = Map::new();
+    props.insert("id".into(), uuid_schema());
+    props.insert("version".into(), json!({ "type": "integer", "minimum": 1, "description": "the `version` you read; optional, default: the current one" }));
+    if !t.accept.is_empty() {
+        let all = writable(model);
+        let accepted: Map<String, Value> = all.into_iter().filter(|(k, _)| t.accept.contains(k)).collect();
+        props.insert("fields".into(), json!({ "type": "object", "additionalProperties": false, "properties": accepted, "description": "values to set together with the transition" }));
+    }
+    json!({ "type": "object", "required": ["id"], "additionalProperties": false, "properties": props })
+}
+
+pub fn report_input() -> Value {
+    json!({
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+            "filter": { "type": "object", "description": "extra filter, combined (AND) with the report's own; same language as `list`" },
+            "limit": { "type": "integer", "minimum": 1, "maximum": 10000, "description": "maximum rows; default: the report's own limit or 1000" },
+            "include_archived": { "type": "boolean", "default": false },
+        },
+    })
+}
+
+pub fn report_output() -> Value {
+    json!({
+        "type": "object",
+        "required": ["rows"],
+        "properties": {
+            "rows": { "type": "array", "items": { "type": "object" }, "description": "one object per group: group columns, then measures. decimal and money results are strings" },
+            "totals": { "type": "object", "description": "one row over the whole filtered set (only when the report asks for totals)" },
+        },
+    })
+}
+
+pub fn export_input(model: &ModelDef) -> Value {
+    json!({
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+            "format": { "type": "string", "enum": ["csv", "json"], "default": "csv" },
+            "filter": { "type": "object", "description": "same language as `list`" },
+            "sort": { "type": "array", "items": { "type": "string" } },
+            "include_archived": { "type": "boolean", "default": false },
+            "limit": { "type": "integer", "minimum": 1, "maximum": MAX_EXPORT_ROWS, "description": "maximum rows" },
+            "fields": { "type": "array", "items": { "type": "string", "enum": model.fields.keys().collect::<Vec<_>>() }, "description": "columns to export; default: every readable field" },
+        },
+    })
+}
+
+pub const MAX_EXPORT_ROWS: usize = 20_000;
+
+pub fn export_output() -> Value {
+    json!({
+        "type": "object",
+        "required": ["format", "count", "truncated", "columns"],
+        "properties": {
+            "format": { "type": "string" },
+            "count": { "type": "integer" },
+            "truncated": { "type": "boolean", "description": "true when more rows matched than the export limit" },
+            "columns": { "type": "array", "items": { "type": "string" } },
+            "data": { "type": "string", "description": "the CSV text (format csv)" },
+            "rows": { "type": "array", "items": { "type": "object" }, "description": "the records (format json)" },
+        },
+    })
+}
+
+pub fn import_input(model: &ModelDef) -> Value {
+    let keys: Vec<&String> = model.fields.iter().filter(|(_, f)| f.unique && f.compute.is_none()).map(|(k, _)| k).collect();
+    json!({
+        "type": "object",
+        "required": ["format", "data"],
+        "additionalProperties": false,
+        "properties": {
+            "format": { "type": "string", "enum": ["csv", "json"] },
+            "data": { "type": ["string", "array", "object"], "description": "csv: the file text with a header row. json: an array of objects (or { items: [...] }), as a value or as text" },
+            "mode": { "type": "string", "enum": ["create", "upsert"], "default": "create", "description": "upsert updates the record whose `key` matches and creates the rest" },
+            "key": { "type": "string", "default": "id", "description": format!("upsert match column: `id` or a unique field ({})", keys.iter().map(|k| k.as_str()).collect::<Vec<_>>().join(", ")) },
+            "dry_run": { "type": "boolean", "default": false, "description": "validate every row, write nothing" },
+            "on_error": { "type": "string", "enum": ["skip", "stop"], "default": "skip", "description": "skip: keep going and report failed rows; stop: end at the first failed row" },
+        },
+    })
+}
+
+pub fn import_output() -> Value {
+    json!({
+        "type": "object",
+        "required": ["dry_run", "total", "created", "updated", "failed", "errors"],
+        "properties": {
+            "dry_run": { "type": "boolean" },
+            "total": { "type": "integer", "description": "rows read from the file" },
+            "created": { "type": "integer" },
+            "updated": { "type": "integer" },
+            "failed": { "type": "integer" },
+            "skipped": { "type": "integer", "description": "rows not tried because on_error is `stop`" },
+            "ignored_columns": { "type": "array", "items": { "type": "string" } },
+            "errors": { "type": "array", "items": { "type": "object", "properties": { "row": { "type": "integer" }, "code": { "type": "string" }, "message": { "type": "string" }, "errors": { "type": "array", "items": { "type": "object" } } } } },
+            "errors_truncated": { "type": "boolean", "description": "only the first errors are listed" },
         },
     })
 }

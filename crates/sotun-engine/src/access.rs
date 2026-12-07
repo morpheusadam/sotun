@@ -87,7 +87,7 @@ pub fn access_for(ctx: &Ctx, cap: &str, model: &ModelDef) -> Result<Access> {
     if permits.is_empty() {
         return Err(Error::forbidden("authz.denied").detail(format!("no policy permits `{cap}`")));
     }
-    let all: Vec<String> = model.fields.iter().filter(|(_, f)| f.compute.is_none()).map(|(k, _)| k.clone()).collect();
+    let all: Vec<String> = model.fields.iter().filter(|(_, f)| !f.is_virtual_computed()).map(|(k, _)| k.clone()).collect();
 
     let mut scopes: Vec<Filter> = vec![];
     let mut unrestricted = false;

@@ -30,6 +30,8 @@ strsim = "0.11"
 indexmap = { version = "2", features = ["serde"] }
 uuid = { version = "1", features = ["v4", "v7", "serde"] }
 time = { version = "0.3", features = ["serde", "formatting", "parsing"] }
+rust_decimal = { version = "1", default-features = false, features = ["std"] }
+csv = "1"
 
 # crypto
 argon2 = "0.6"
@@ -58,6 +60,7 @@ sotun-realtime = { path = "crates/sotun-realtime" }
 sotun-model = { path = "crates/sotun-model" }
 sotun-store = { path = "crates/sotun-store" }
 sotun-engine = { path = "crates/sotun-engine" }
+sotun-io = { path = "crates/sotun-io" }
 sotun-server = { path = "crates/sotun-server" }
 sotun-mcp = { path = "crates/sotun-mcp" }
 sotun-cli = { path = "crates/sotun-cli" }

@@ -14,6 +14,8 @@
 //! Operators: `eq ne lt lte gt gte in nin like ilike is_null`. `like`/`ilike` use SQL wildcards
 //! `%` and `_` (text types only). In policies a string value `"$user"` means the caller's user id.
 
+use std::cmp::Ordering;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use sotun_types::FieldError;
@@ -134,6 +136,41 @@ impl Filter {
         }
     }
 
+    /// Does a record (a JSON object as the store returns it) satisfy the filter? A missing field
+    /// counts as null; comparisons with null are false (as in SQL) except `is_null`.
+    pub fn matches(&self, model: &ModelDef, rec: &Map<String, Value>) -> bool {
+        match self {
+            Filter::And(v) => v.iter().all(|f| f.matches(model, rec)),
+            Filter::Or(v) => v.iter().any(|f| f.matches(model, rec)),
+            Filter::Not(f) => !f.matches(model, rec),
+            Filter::Cmp { field, op, value } => {
+                let ty = system_column_type(field).or_else(|| model.fields.get(field).map(|f| f.ty)).unwrap_or(FieldType::String);
+                let cur = rec.get(field).unwrap_or(&Value::Null);
+                let null = cur.is_null();
+                let lhs = crate::expr::from_json(cur, ty);
+                let rhs = |v: &Value| crate::expr::from_json(v, ty);
+                let eq = |v: &Value| crate::expr::cmp_vals(&lhs, &rhs(v)) == Some(Ordering::Equal);
+                let ord = || crate::expr::cmp_vals(&lhs, &rhs(value));
+                match op {
+                    Op::IsNull => value.as_bool().unwrap_or(true) == null,
+                    _ if null => false,
+                    Op::Eq => eq(value),
+                    Op::Ne => !eq(value),
+                    Op::Lt => ord() == Some(Ordering::Less),
+                    Op::Lte => matches!(ord(), Some(Ordering::Less | Ordering::Equal)),
+                    Op::Gt => ord() == Some(Ordering::Greater),
+                    Op::Gte => matches!(ord(), Some(Ordering::Greater | Ordering::Equal)),
+                    Op::In => value.as_array().is_some_and(|a| a.iter().any(eq)),
+                    Op::Nin => value.as_array().is_some_and(|a| !a.iter().any(eq)),
+                    Op::Like | Op::Ilike => match (cur.as_str(), value.as_str()) {
+                        (Some(text), Some(pat)) => like(pat, text, *op == Op::Ilike),
+                        _ => false,
+                    },
+                }
+            }
+        }
+    }
+
     /// Replace `$name` string values using `vars` (e.g. `$user`). Unknown names stay as they are.
     pub fn substitute(&self, vars: &dyn Fn(&str) -> Option<Value>) -> Filter {
         fn sub(v: &Value, vars: &dyn Fn(&str) -> Option<Value>) -> Value {
@@ -183,6 +220,34 @@ impl Filter {
     }
 }
 
+/// SQL `LIKE`: `%` matches any run of characters, `_` exactly one.
+fn like(pattern: &str, text: &str, ci: bool) -> bool {
+    let fold = |s: &str| -> Vec<char> { if ci { s.to_lowercase().chars().collect() } else { s.chars().collect() } };
+    let (p, t) = (fold(pattern), fold(text));
+    let (mut pi, mut ti) = (0usize, 0usize);
+    let (mut star, mut mark) = (None::<usize>, 0usize);
+    while ti < t.len() {
+        if pi < p.len() && (p[pi] == '_' || (p[pi] != '%' && p[pi] == t[ti])) {
+            pi += 1;
+            ti += 1;
+        } else if pi < p.len() && p[pi] == '%' {
+            star = Some(pi);
+            mark = ti;
+            pi += 1;
+        } else if let Some(s) = star {
+            pi = s + 1;
+            mark += 1;
+            ti = mark;
+        } else {
+            return false;
+        }
+    }
+    while pi < p.len() && p[pi] == '%' {
+        pi += 1;
+    }
+    pi == p.len()
+}
+
 /// Type of a filterable column: a reserved column or a stored field. `Err((code, message, hint))`.
 fn column_type(model: &ModelDef, field: &str) -> Result<FieldType, (&'static str, String, String)> {
     if let Some(t) = system_column_type(field) {
@@ -190,7 +255,11 @@ fn column_type(model: &ModelDef, field: &str) -> Result<FieldType, (&'static str
     }
     match model.fields.get(field) {
         Some(f) if f.is_stored() => Ok(f.ty),
-        Some(f) if f.compute.is_some() => Err(("filter.computed_field", format!("`{field}` is computed and cannot be filtered"), "filter on a stored field".into())),
+        Some(f) if f.is_virtual_computed() => Err((
+            "filter.computed_field",
+            format!("`{field}` is computed on read and cannot be filtered"),
+            "filter on a stored field, or add `stored: true` to the computed field".into(),
+        )),
         Some(_) => Err(("filter.relation_field", format!("`{field}` is a to-many relation and cannot be filtered"), "filter on the many2one field of the other model".into())),
         None => {
             let known: Vec<&str> = model.fields.keys().map(|s| s.as_str()).chain(crate::types::RESERVED.iter().copied()).collect();
