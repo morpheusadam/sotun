@@ -1,0 +1,70 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+license = "LicenseRef-AllRightsReserved"
+publish = false
+repository = "https://github.com/morpheusadam/sotun"
+
+[workspace.dependencies]
+# async + web
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "time", "sync", "io-std", "io-util"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
+futures-util = "0.3"
+axum = { version = "0.8", features = ["macros"] }
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.7", features = ["trace", "fs", "cors", "request-id", "timeout", "limit", "util"] }
+
+# database (runtime queries only: no compile-time DB needed)
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "postgres", "uuid", "time", "json", "macros", "migrate"] }
+
+# data
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml = "0.9"
+indexmap = { version = "2", features = ["serde"] }
+uuid = { version = "1", features = ["v4", "v7", "serde"] }
+time = { version = "0.3", features = ["serde", "formatting", "parsing"] }
+
+# crypto
+argon2 = "0.6"
+sha2 = "0.11"
+base64 = "0.22"
+rand = "0.10"
+
+# errors, logging, cli
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["json", "env-filter"] }
+clap = { version = "4", features = ["derive", "env"] }
+dotenvy = "0.15"
+
+# workspace crates (layering rules: docs/framework-rules.md)
+sotun-types = { path = "crates/sotun-types", default-features = false }
+sotun-kernel = { path = "crates/sotun-kernel" }
+sotun-core = { path = "crates/sotun-core" }
+sotun-db = { path = "crates/sotun-db" }
+sotun-auth = { path = "crates/sotun-auth" }
+sotun-tenancy = { path = "crates/sotun-tenancy" }
+sotun-authz = { path = "crates/sotun-authz" }
+sotun-jobs = { path = "crates/sotun-jobs" }
+sotun-notify = { path = "crates/sotun-notify" }
+sotun-realtime = { path = "crates/sotun-realtime" }
+sotun-model = { path = "crates/sotun-model" }
+sotun-store = { path = "crates/sotun-store" }
+sotun-engine = { path = "crates/sotun-engine" }
+sotun-server = { path = "crates/sotun-server" }
+sotun-mcp = { path = "crates/sotun-mcp" }
+sotun-cli = { path = "crates/sotun-cli" }
+
+# argon2id is unusably slow unoptimised; dev builds hash in milliseconds with this.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3
+
+[profile.dev]
+debug = "line-tables-only"

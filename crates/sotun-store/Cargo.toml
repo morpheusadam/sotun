@@ -1,0 +1,15 @@
+[package]
+name = "sotun-store"
+description = "Record store (M2/M3): RecordStore trait over tenant model tables (CRUD, query, optimistic concurrency)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+sotun-types.workspace = true
+sotun-model.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+futures-util.workspace = true

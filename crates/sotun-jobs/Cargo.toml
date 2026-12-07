@@ -1,0 +1,19 @@
+[package]
+name = "sotun-jobs"
+description = "Platform: durable background jobs in Postgres (FOR UPDATE SKIP LOCKED), retries with backoff."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+sotun-types = { workspace = true, features = ["sqlx"] }
+sotun-db.workspace = true
+sqlx.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+time.workspace = true
+tokio.workspace = true
+futures-util.workspace = true
+tracing.workspace = true

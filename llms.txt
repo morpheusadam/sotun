@@ -1,0 +1,20 @@
+# Sotun
+
+> Agent-first, model-driven engine for multi-tenant business apps. Rust (axum, sqlx, Postgres RLS),
+> YAML app definitions, three doors (HTTP, MCP, CLI). Every action is a kernel capability with id
+> `<owner>.<aggregate>.<verb>`; errors are problem+json with a stable `code`.
+
+## Docs
+- [AGENTS.md](AGENTS.md): rules for agents changing this repo
+- [docs/architecture.md](docs/architecture.md): crates, layers, request flow, data model
+- [docs/framework-rules.md](docs/framework-rules.md): layering and coding rules
+- [docs/definition-reference.md](docs/definition-reference.md): YAML app definition language
+- [docs/agent-guide.md](docs/agent-guide.md): using Sotun as an agent (HTTP, CLI, MCP)
+- [docs/DECISIONS.md](docs/DECISIONS.md): decision log
+- [docs/ROADMAP.md](docs/ROADMAP.md): milestones M1-M7
+- [docs/STATUS.md](docs/STATUS.md): current state
+
+## API
+- `GET /api/v1/capabilities`: descriptors (id, title, input_schema, tier, doors)
+- `POST /api/v1/cap/{id}`: call a global capability
+- `POST /api/v1/t/{slug}/cap/{id}`: call a tenant capability

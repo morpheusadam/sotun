@@ -1,0 +1,14 @@
+[package]
+name = "sotun-authz"
+description = "Platform: YAML role policies (permit/forbid by capability pattern, door); implements kernel Authorizer."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+sotun-types.workspace = true
+sotun-kernel.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_yaml.workspace = true

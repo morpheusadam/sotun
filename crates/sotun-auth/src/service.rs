@@ -1,0 +1,225 @@
+use axum::extract::{FromRef, FromRequestParts};
+use axum::http::{Method, request::Parts};
+use serde::Serialize;
+use sotun_core::secret::{bearer, cookie_value, hash_secret, new_secret};
+use sotun_core::{ApiError, Config};
+use sotun_types::{Error, Principal, Result};
+use sqlx::PgPool;
+use time::{Duration, OffsetDateTime};
+use uuid::Uuid;
+
+use crate::password;
+
+pub const SESSION_COOKIE: &str = "sotun_session";
+pub const SESSION_DAYS: i64 = 30;
+pub const API_TOKEN_PREFIX: &str = "stn_";
+
+#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+pub struct User {
+    pub id: Uuid,
+    pub email: String,
+    pub display_name: String,
+    pub locale: String,
+    pub is_operator: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AuthVia {
+    Cookie,
+    Bearer,
+    ApiToken,
+}
+
+/// The authenticated caller of an HTTP request.
+#[derive(Debug, Clone, Serialize)]
+pub struct AuthUser {
+    pub user: User,
+    pub via: AuthVia,
+    /// Set when an API token is pinned to one tenant.
+    pub token_tenant: Option<Uuid>,
+}
+
+impl AuthUser {
+    /// Principal without a tenant (tenancy adds tenant + roles).
+    pub fn principal(&self) -> Principal {
+        Principal { user_id: Some(self.user.id), tenant_id: None, roles: vec![], operator: self.user.is_operator }
+    }
+}
+
+fn normalize_email(email: &str) -> Result<String> {
+    let e = email.trim().to_lowercase();
+    let ok = e.len() <= 254 && e.split_once('@').is_some_and(|(a, d)| !a.is_empty() && d.contains('.'));
+    if !ok {
+        return Err(Error::validation(vec![sotun_types::FieldError::new("/email", "auth.invalid_email", "not a valid email address")]));
+    }
+    Ok(e)
+}
+
+async fn hash_blocking(pw: String) -> Result<String> {
+    tokio::task::spawn_blocking(move || password::hash(&pw)).await.map_err(|_| Error::internal())?
+}
+
+/// Create a user. The first user ever created becomes the platform operator.
+pub async fn signup(pool: &PgPool, email: &str, pw: &str, display_name: &str) -> Result<User> {
+    let email = normalize_email(email)?;
+    password::validate(pw)?;
+    let hash = hash_blocking(pw.to_string()).await?;
+    let user = sqlx::query_as::<_, User>(
+        "insert into sotun.users (id, email, display_name, password_hash, is_operator)
+         values ($1, $2, $3, $4, not exists (select 1 from sotun.users))
+         returning id, email, display_name, locale, is_operator",
+    )
+    .bind(Uuid::now_v7())
+    .bind(&email)
+    .bind(display_name.trim())
+    .bind(hash)
+    .fetch_one(pool)
+    .await
+    .map_err(|e| {
+        let e = Error::from(e);
+        if e.code == "conflict.duplicate" { Error::conflict("auth.email_taken") } else { e }
+    })?;
+    Ok(user)
+}
+
+/// Check credentials and open a session. Returns the clear session value.
+pub async fn login(pool: &PgPool, email: &str, pw: &str, ip: Option<String>, ua: Option<String>) -> Result<(String, User)> {
+    let email = email.trim().to_lowercase();
+    let row: Option<(Uuid, Option<String>, Option<OffsetDateTime>)> =
+        sqlx::query_as("select id, password_hash, disabled_at from sotun.users where lower(email) = $1")
+            .bind(&email)
+            .fetch_optional(pool)
+            .await?;
+    let phc = row.as_ref().and_then(|r| r.1.clone()).unwrap_or_else(|| password::dummy_hash().to_string());
+    let pw2 = pw.to_string();
+    let ok = tokio::task::spawn_blocking(move || password::verify(&pw2, &phc)).await.unwrap_or(false);
+    let Some((user_id, Some(_), None)) = row.filter(|_| ok) else {
+        return Err(Error::unauthorized().detail("wrong email or password"));
+    };
+    let clear = open_session(pool, user_id, ip, ua).await?;
+    let user = load_user(pool, user_id).await?;
+    Ok((clear, user))
+}
+
+pub async fn open_session(pool: &PgPool, user_id: Uuid, ip: Option<String>, ua: Option<String>) -> Result<String> {
+    let (clear, hash) = new_secret();
+    sqlx::query("insert into sotun.sessions (id_hash, user_id, expires_at, ip, user_agent) values ($1, $2, $3, $4, $5)")
+        .bind(&hash[..])
+        .bind(user_id)
+        .bind(OffsetDateTime::now_utc() + Duration::days(SESSION_DAYS))
+        .bind(ip)
+        .bind(ua)
+        .execute(pool)
+        .await?;
+    Ok(clear)
+}
+
+pub async fn logout(pool: &PgPool, session_value: &str) -> Result<()> {
+    if let Some(h) = hash_secret(session_value) {
+        sqlx::query("delete from sotun.sessions where id_hash = $1").bind(&h[..]).execute(pool).await?;
+    }
+    Ok(())
+}
+
+pub async fn load_user(pool: &PgPool, id: Uuid) -> Result<User> {
+    Ok(sqlx::query_as::<_, User>(
+        "select id, email, display_name, locale, is_operator from sotun.users where id = $1 and disabled_at is null",
+    )
+    .bind(id)
+    .fetch_one(pool)
+    .await?)
+}
+
+/// Create an API token; returns `(id, clear "stn_..." value)`. The value is shown once.
+pub async fn create_api_token(pool: &PgPool, user_id: Uuid, name: &str, tenant_id: Option<Uuid>, days: Option<i64>) -> Result<(Uuid, String)> {
+    let (clear, hash) = new_secret();
+    let id = Uuid::now_v7();
+    sqlx::query(
+        "insert into sotun.api_tokens (id, user_id, tenant_id, name, token_hash, prefix, expires_at) values ($1,$2,$3,$4,$5,$6,$7)",
+    )
+    .bind(id)
+    .bind(user_id)
+    .bind(tenant_id)
+    .bind(name.trim())
+    .bind(&hash[..])
+    .bind(&clear[..6])
+    .bind(days.map(|d| OffsetDateTime::now_utc() + Duration::days(d)))
+    .execute(pool)
+    .await?;
+    Ok((id, format!("{API_TOKEN_PREFIX}{clear}")))
+}
+
+/// Resolve the caller from headers; `Ok(None)` when no credential was sent.
+pub async fn resolve(pool: &PgPool, parts: &Parts) -> Result<Option<AuthUser>> {
+    let (value, via) = match bearer(&parts.headers) {
+        Some(t) if t.starts_with(API_TOKEN_PREFIX) => (t[API_TOKEN_PREFIX.len()..].to_string(), AuthVia::ApiToken),
+        Some(t) => (t, AuthVia::Bearer),
+        None => match cookie_value(&parts.headers, SESSION_COOKIE) {
+            Some(c) => (c, AuthVia::Cookie),
+            None => return Ok(None),
+        },
+    };
+    let hash = hash_secret(&value).ok_or_else(Error::unauthorized)?;
+    let (user_id, token_tenant): (Uuid, Option<Uuid>) = if via == AuthVia::ApiToken {
+        sqlx::query_as(
+            "update sotun.api_tokens set last_used_at = now() where token_hash = $1 and revoked_at is null
+             and (expires_at is null or expires_at > now()) returning user_id, tenant_id",
+        )
+        .bind(&hash[..])
+        .fetch_optional(pool)
+        .await?
+        .ok_or_else(Error::unauthorized)?
+    } else {
+        let (uid,): (Uuid,) = sqlx::query_as(
+            "update sotun.sessions set last_seen_at = now() where id_hash = $1 and expires_at > now() returning user_id",
+        )
+        .bind(&hash[..])
+        .fetch_optional(pool)
+        .await?
+        .ok_or_else(Error::unauthorized)?;
+        (uid, None)
+    };
+    if via == AuthVia::Cookie && !matches!(parts.method, Method::GET | Method::HEAD | Method::OPTIONS) && parts.headers.get("x-sotun").is_none() {
+        return Err(Error::forbidden("auth.csrf").detail("cookie-authenticated writes must send the X-Sotun header"));
+    }
+    let user = load_user(pool, user_id).await.map_err(|_| Error::unauthorized())?;
+    Ok(Some(AuthUser { user, via, token_tenant }))
+}
+
+impl<S> FromRequestParts<S> for AuthUser
+where
+    S: Send + Sync,
+    PgPool: FromRef<S>,
+{
+    type Rejection = ApiError;
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> std::result::Result<Self, Self::Rejection> {
+        if let Some(u) = parts.extensions.get::<AuthUser>() {
+            return Ok(u.clone());
+        }
+        let pool = PgPool::from_ref(state);
+        let u = resolve(&pool, parts).await?.ok_or_else(Error::unauthorized)?;
+        parts.extensions.insert(u.clone());
+        Ok(u)
+    }
+}
+
+/// Optional caller: `MaybeUser(None)` when no credential was sent; a bad credential is still 401.
+pub struct MaybeUser(pub Option<AuthUser>);
+
+impl<S> FromRequestParts<S> for MaybeUser
+where
+    S: Send + Sync,
+    PgPool: FromRef<S>,
+{
+    type Rejection = ApiError;
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> std::result::Result<Self, Self::Rejection> {
+        let pool = PgPool::from_ref(state);
+        Ok(MaybeUser(resolve(&pool, parts).await?))
+    }
+}
+
+/// Is `Secure` needed on cookies for this config?
+pub fn secure(cfg: &Config) -> bool {
+    cfg.secure_cookies()
+}

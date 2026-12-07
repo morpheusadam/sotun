@@ -1,0 +1,22 @@
+[package]
+name = "sotun-auth"
+description = "Platform: users, password login, sessions (cookie or bearer), API tokens, AuthUser extractor."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+sotun-types = { workspace = true, features = ["sqlx"] }
+sotun-core.workspace = true
+sotun-db.workspace = true
+axum.workspace = true
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+uuid.workspace = true
+time.workspace = true
+argon2.workspace = true
+rand.workspace = true
+tracing.workspace = true

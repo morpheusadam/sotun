@@ -1,0 +1,19 @@
+[package]
+name = "sotun-tenancy"
+description = "Platform: workspaces (tenants), memberships with roles, invites, TenantCtx extractor."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+sotun-types = { workspace = true, features = ["sqlx"] }
+sotun-core.workspace = true
+sotun-db.workspace = true
+sotun-auth.workspace = true
+axum.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+uuid.workspace = true
+time.workspace = true

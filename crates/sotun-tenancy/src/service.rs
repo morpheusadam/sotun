@@ -1,0 +1,237 @@
+use std::collections::HashMap;
+
+use axum::extract::{FromRef, FromRequestParts, Path};
+use axum::http::request::Parts;
+use serde::Serialize;
+use sotun_auth::AuthUser;
+use sotun_core::ApiError;
+use sotun_types::{Error, FieldError, Principal, Result, is_valid_slug};
+use sqlx::PgPool;
+use time::{Duration, OffsetDateTime};
+use uuid::Uuid;
+
+#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+pub struct Tenant {
+    pub id: Uuid,
+    pub slug: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+pub struct Member {
+    pub user_id: Uuid,
+    pub email: String,
+    pub display_name: String,
+    pub roles: Vec<String>,
+}
+
+pub const BUILTIN_ROLES: &[&str] = &["owner", "admin", "member"];
+
+/// Request context for `/api/v1/t/{slug}/...` routes.
+#[derive(Debug, Clone)]
+pub struct TenantCtx {
+    pub tenant: Tenant,
+    pub principal: Principal,
+    pub auth: AuthUser,
+}
+
+impl TenantCtx {
+    pub fn require_admin(&self) -> Result<()> {
+        if self.principal.is_tenant_admin() { Ok(()) } else { Err(Error::forbidden("tenant.admin_required")) }
+    }
+}
+
+/// Resolve a tenant by slug for a user; `None` when it does not exist or the user is no member.
+pub async fn resolve(pool: &PgPool, user_id: Uuid, slug: &str) -> Result<Option<(Tenant, Vec<String>)>> {
+    let mut tx = sotun_db::begin_scoped(pool, Some(user_id), None).await?;
+    let row: Option<(Uuid, String, String, Vec<String>)> = sqlx::query_as(
+        "select t.id, t.slug, t.name, m.roles from sotun.tenants t
+         join sotun.memberships m on m.tenant_id = t.id and m.user_id = sotun.uid()
+         where t.slug = $1",
+    )
+    .bind(slug)
+    .fetch_optional(tx.conn())
+    .await?;
+    tx.commit().await?;
+    Ok(row.map(|(id, slug, name, roles)| (Tenant { id, slug, name }, roles)))
+}
+
+impl<S> FromRequestParts<S> for TenantCtx
+where
+    S: Send + Sync,
+    PgPool: FromRef<S>,
+{
+    type Rejection = ApiError;
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> std::result::Result<Self, Self::Rejection> {
+        let auth = AuthUser::from_request_parts(parts, state).await?;
+        let Path(params) = Path::<HashMap<String, String>>::from_request_parts(parts, state)
+            .await
+            .map_err(|_| Error::bad_request("tenant.slug_missing"))?;
+        let slug = params.get("slug").ok_or_else(|| Error::bad_request("tenant.slug_missing"))?;
+        let pool = PgPool::from_ref(state);
+        let (tenant, roles) = resolve(&pool, auth.user.id, slug).await?.ok_or_else(|| Error::not_found("tenant.not_found"))?;
+        if let Some(pin) = auth.token_tenant
+            && pin != tenant.id
+        {
+            return Err(Error::forbidden("auth.token_tenant_mismatch").into());
+        }
+        let principal = Principal { user_id: Some(auth.user.id), tenant_id: Some(tenant.id), roles, operator: auth.user.is_operator };
+        Ok(TenantCtx { tenant, principal, auth })
+    }
+}
+
+/// Create a workspace; the creator becomes `owner`.
+pub async fn create_tenant(pool: &PgPool, user_id: Uuid, slug: &str, name: &str) -> Result<Tenant> {
+    let slug = slug.trim().to_lowercase();
+    let mut errs = vec![];
+    if !is_valid_slug(&slug) {
+        errs.push(FieldError::new("/slug", "tenant.invalid_slug", "2-48 chars: a-z, 0-9, '-'").hint("e.g. `acme-ltd`"));
+    }
+    if name.trim().is_empty() {
+        errs.push(FieldError::new("/name", "tenant.name_required", "name is required"));
+    }
+    if !errs.is_empty() {
+        return Err(Error::validation(errs));
+    }
+    let id = Uuid::now_v7();
+    let mut tx = sotun_db::begin_scoped(pool, Some(user_id), Some(id)).await?;
+    let t = sqlx::query_as::<_, Tenant>(
+        "insert into sotun.tenants (id, slug, name, created_by) values ($1, $2, $3, sotun.uid()) returning id, slug, name",
+    )
+    .bind(id)
+    .bind(&slug)
+    .bind(name.trim())
+    .fetch_one(tx.conn())
+    .await
+    .map_err(|e| {
+        let e = Error::from(e);
+        if e.code == "conflict.duplicate" { Error::conflict("tenant.slug_taken") } else { e }
+    })?;
+    sqlx::query("insert into sotun.memberships (tenant_id, user_id, roles) values ($1, sotun.uid(), '{owner}')")
+        .bind(id)
+        .execute(tx.conn())
+        .await?;
+    tx.commit().await?;
+    Ok(t)
+}
+
+pub async fn my_tenants(pool: &PgPool, user_id: Uuid) -> Result<Vec<(Tenant, Vec<String>)>> {
+    let mut tx = sotun_db::begin_scoped(pool, Some(user_id), None).await?;
+    let rows: Vec<(Uuid, String, String, Vec<String>)> = sqlx::query_as(
+        "select t.id, t.slug, t.name, m.roles from sotun.memberships m join sotun.tenants t on t.id = m.tenant_id
+         where m.user_id = sotun.uid() order by t.name",
+    )
+    .fetch_all(tx.conn())
+    .await?;
+    tx.commit().await?;
+    Ok(rows.into_iter().map(|(id, slug, name, roles)| (Tenant { id, slug, name }, roles)).collect())
+}
+
+pub async fn members(pool: &PgPool, p: &Principal) -> Result<Vec<Member>> {
+    let mut tx = sotun_db::begin(pool, p).await?;
+    let rows = sqlx::query_as::<_, Member>(
+        "select m.user_id, u.email, u.display_name, m.roles from sotun.memberships m join sotun.users u on u.id = m.user_id
+         where m.tenant_id = sotun.tid() order by u.email",
+    )
+    .fetch_all(tx.conn())
+    .await?;
+    tx.commit().await?;
+    Ok(rows)
+}
+
+fn check_roles(roles: &[String]) -> Result<()> {
+    let bad: Vec<FieldError> = roles
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| !(BUILTIN_ROLES.contains(&r.as_str()) || r.split('.').all(sotun_types::is_valid_key) && r.contains('.')))
+        .map(|(i, r)| FieldError::new(format!("/roles/{i}"), "tenant.invalid_role", format!("`{r}` is not a role")).hint("owner, admin, member or <app>.<role>"))
+        .collect();
+    if roles.is_empty() || !bad.is_empty() { Err(Error::validation(bad)) } else { Ok(()) }
+}
+
+pub async fn set_roles(pool: &PgPool, p: &Principal, user_id: Uuid, roles: Vec<String>) -> Result<()> {
+    check_roles(&roles)?;
+    if roles.iter().any(|r| r == "owner") && !p.has_role("owner") && !p.operator {
+        return Err(Error::forbidden("tenant.owner_required"));
+    }
+    let mut tx = sotun_db::begin(pool, p).await?;
+    let n = sqlx::query("update sotun.memberships set roles = $2 where tenant_id = sotun.tid() and user_id = $1")
+        .bind(user_id)
+        .bind(&roles)
+        .execute(tx.conn())
+        .await?
+        .rows_affected();
+    ensure_owner_left(&mut tx).await?;
+    tx.commit().await?;
+    if n == 0 { Err(Error::not_found("tenant.member_not_found")) } else { Ok(()) }
+}
+
+pub async fn remove_member(pool: &PgPool, p: &Principal, user_id: Uuid) -> Result<()> {
+    let mut tx = sotun_db::begin(pool, p).await?;
+    sqlx::query("delete from sotun.memberships where tenant_id = sotun.tid() and user_id = $1")
+        .bind(user_id)
+        .execute(tx.conn())
+        .await?;
+    ensure_owner_left(&mut tx).await?;
+    tx.commit().await
+}
+
+async fn ensure_owner_left(tx: &mut sotun_db::Tx) -> Result<()> {
+    let (n,): (i64,) = sqlx::query_as("select count(*) from sotun.memberships where tenant_id = sotun.tid() and 'owner' = any(roles)")
+        .fetch_one(tx.conn())
+        .await?;
+    if n == 0 { Err(Error::conflict("tenant.last_owner").detail("a workspace needs at least one owner")) } else { Ok(()) }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Create an invite; returns the clear token (shown once, sent by the inviter).
+pub async fn invite(pool: &PgPool, p: &Principal, email: &str, roles: Vec<String>) -> Result<(Uuid, String)> {
+    check_roles(&roles)?;
+    let (clear, hash) = sotun_core::secret::new_secret();
+    let id = Uuid::now_v7();
+    let mut tx = sotun_db::begin(pool, p).await?;
+    sqlx::query(
+        "insert into sotun.invites (id, tenant_id, email, roles, token_hash, invited_by, expires_at)
+         values ($1, sotun.tid(), $2, $3, $4, sotun.uid(), $5)",
+    )
+    .bind(id)
+    .bind(email.trim().to_lowercase())
+    .bind(&roles)
+    .bind(&hash[..])
+    .bind(OffsetDateTime::now_utc() + Duration::days(7))
+    .execute(tx.conn())
+    .await?;
+    tx.commit().await?;
+    Ok((id, clear))
+}
+
+/// Accept an invite as the signed-in user; returns the tenant.
+pub async fn accept_invite(pool: &PgPool, user_id: Uuid, token: &str) -> Result<Tenant> {
+    let hash = sotun_core::secret::hash_secret(token).ok_or_else(|| Error::bad_request("invite.invalid"))?;
+    let mut tx = sotun_db::begin_scoped(pool, Some(user_id), None).await?;
+    tx.set_local("sotun.invite_hash", &hex(&hash)).await?;
+    let (inv_id, tenant_id, roles): (Uuid, Uuid, Vec<String>) = sqlx::query_as(
+        "select id, tenant_id, roles from sotun.invites where token_hash = $1 and accepted_at is null and expires_at > now()",
+    )
+    .bind(&hash[..])
+    .fetch_optional(tx.conn())
+    .await?
+    .ok_or_else(|| Error::bad_request("invite.invalid"))?;
+    tx.scope_tenant(tenant_id).await?;
+    sqlx::query(
+        "insert into sotun.memberships (tenant_id, user_id, roles) values (sotun.tid(), sotun.uid(), $1)
+         on conflict (tenant_id, user_id) do update set roles = excluded.roles",
+    )
+    .bind(&roles)
+    .execute(tx.conn())
+    .await?;
+    sqlx::query("update sotun.invites set accepted_at = now() where id = $1").bind(inv_id).execute(tx.conn()).await?;
+    let t = sqlx::query_as::<_, Tenant>("select id, slug, name from sotun.tenants where id = sotun.tid()")
+        .fetch_one(tx.conn())
+        .await?;
+    tx.commit().await?;
+    Ok(t)
+}

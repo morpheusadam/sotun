@@ -1,0 +1,174 @@
+//! # sotun-authz
+//!
+//! Capability-level authorization. A [`PolicySet`] is loaded from YAML (one file per app,
+//! `apps/<app>/policies.yaml`, merged) and installed into the kernel with
+//! `Kernel::builder().authorizer(policy_set)`.
+//!
+//! Evaluation for `(principal, capability, door)`:
+//! 1. platform operator -> allow;
+//! 2. any matching `forbid` rule -> deny (`authz.forbidden`), forbid always wins;
+//! 3. tenant `owner`/`admin` -> allow;
+//! 4. any matching `permit` rule -> allow;
+//! 5. otherwise deny (`authz.denied`). Default deny.
+//!
+//! A rule matches when one of its `roles` is held (`"*"` = any signed-in user, `"anyone"` =
+//! also anonymous), one of its `capabilities` patterns matches the id (`crm.lead.*`,
+//! `crm.*.read`, `*`), and (if given) the door is in `doors`.
+//!
+//! `when` (row conditions such as `{ owner: true }`) and `fields` (field masks) are carried
+//! for the record engine (M2/M3: `sotun-engine` applies them as SQL filters / projections);
+//! this crate only decides capability access.
+//!
+//! ```yaml
+//! permit:
+//!   - roles: [crm.sales]
+//!     capabilities: [crm.lead.*, crm.contact.read, crm.contact.list]
+//!   - roles: [member]
+//!     capabilities: ["*.read", "*.list"]
+//! forbid:
+//!   - roles: [crm.intern]
+//!     capabilities: [crm.lead.delete]
+//!     doors: [mcp, ai]
+//! ```
+
+use serde::{Deserialize, Serialize};
+use sotun_kernel::{Authorizer, CapabilityDescriptor, Ctx};
+use sotun_types::{Door, Error, FieldError, Principal, Result};
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Rule {
+    pub roles: Vec<String>,
+    pub capabilities: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub doors: Vec<Door>,
+    /// Row condition for the record engine (opaque here).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<serde_json::Value>,
+    /// Field allow-list / mask for the record engine (opaque here).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fields: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PolicySet {
+    #[serde(default)]
+    pub permit: Vec<Rule>,
+    #[serde(default)]
+    pub forbid: Vec<Rule>,
+}
+
+impl PolicySet {
+    /// Built-in platform rules: everybody may call `sotun.system.*` queries; signed-in users
+    /// may read their own platform data (`sotun.me.*`).
+    pub fn platform_defaults() -> Self {
+        PolicySet {
+            permit: vec![
+                Rule { roles: vec!["anyone".into()], capabilities: vec!["sotun.system.*".into()], ..Default::default() },
+                Rule { roles: vec!["*".into()], capabilities: vec!["sotun.me.*".into()], ..Default::default() },
+            ],
+            forbid: vec![],
+        }
+    }
+
+    /// Parse one YAML policy file; errors carry `/permit/0/roles`-style paths.
+    pub fn from_yaml(src: &str, file: &str) -> Result<Self> {
+        let set: PolicySet = serde_yaml::from_str(src).map_err(|e| {
+            Error::validation(vec![
+                FieldError::new(file, "policy.parse", e.to_string()).hint("see docs/definition-reference.md#policies"),
+            ])
+        })?;
+        set.validate(file)?;
+        Ok(set)
+    }
+
+    pub fn validate(&self, file: &str) -> Result<()> {
+        let mut errs = vec![];
+        for (kind, rules) in [("permit", &self.permit), ("forbid", &self.forbid)] {
+            for (i, r) in rules.iter().enumerate() {
+                if r.roles.is_empty() {
+                    errs.push(FieldError::new(format!("{file}/{kind}/{i}/roles"), "policy.roles_empty", "at least one role"));
+                }
+                if r.capabilities.is_empty() {
+                    errs.push(FieldError::new(format!("{file}/{kind}/{i}/capabilities"), "policy.capabilities_empty", "at least one capability pattern"));
+                }
+                for (j, c) in r.capabilities.iter().enumerate() {
+                    if !c.split('.').all(|s| s == "*" || sotun_types::is_valid_key(s)) {
+                        errs.push(
+                            FieldError::new(format!("{file}/{kind}/{i}/capabilities/{j}"), "policy.bad_pattern", format!("`{c}` is not a capability pattern"))
+                                .hint("dot-separated snake_case segments or `*`, e.g. `crm.lead.*`"),
+                        );
+                    }
+                }
+            }
+        }
+        if errs.is_empty() { Ok(()) } else { Err(Error::validation(errs)) }
+    }
+
+    pub fn merge(mut self, other: PolicySet) -> Self {
+        self.permit.extend(other.permit);
+        self.forbid.extend(other.forbid);
+        self
+    }
+
+    /// The decision, without the kernel (used by the CLI `sotun policy check` and by tests).
+    pub fn decide(&self, p: &Principal, capability: &str, door: Door) -> Result<()> {
+        if p.operator {
+            return Ok(());
+        }
+        if self.forbid.iter().any(|r| matches(r, p, capability, door)) {
+            return Err(Error::forbidden("authz.forbidden").detail(format!("`{capability}` is forbidden for your role")));
+        }
+        if p.tenant_id.is_some() && p.is_tenant_admin() {
+            return Ok(());
+        }
+        if self.permit.iter().any(|r| matches(r, p, capability, door)) {
+            return Ok(());
+        }
+        if p.user_id.is_none() {
+            return Err(Error::unauthorized());
+        }
+        Err(Error::forbidden("authz.denied").detail(format!("no policy permits `{capability}`")))
+    }
+
+    /// Rules that permit this capability for this principal: the record engine reads their
+    /// `when` / `fields` to build row filters and field masks.
+    pub fn matching_permits<'a>(&'a self, p: &'a Principal, capability: &'a str, door: Door) -> impl Iterator<Item = &'a Rule> + 'a {
+        self.permit.iter().filter(move |r| matches(r, p, capability, door))
+    }
+}
+
+fn matches(r: &Rule, p: &Principal, capability: &str, door: Door) -> bool {
+    let role_ok = r.roles.iter().any(|role| match role.as_str() {
+        "anyone" => true,
+        "*" => p.user_id.is_some(),
+        other => p.has_role(other),
+    });
+    role_ok && (r.doors.is_empty() || r.doors.contains(&door)) && r.capabilities.iter().any(|pat| pattern_match(pat, capability))
+}
+
+/// Segment-wise match; `*` matches one segment, a trailing `*` matches the rest.
+pub fn pattern_match(pattern: &str, id: &str) -> bool {
+    if pattern == "*" {
+        return true;
+    }
+    let pat: Vec<&str> = pattern.split('.').collect();
+    let seg: Vec<&str> = id.split('.').collect();
+    for (i, p) in pat.iter().enumerate() {
+        if *p == "*" && i == pat.len() - 1 {
+            return seg.len() >= pat.len();
+        }
+        match seg.get(i) {
+            Some(s) if *p == "*" || p == s => {}
+            _ => return false,
+        }
+    }
+    pat.len() == seg.len()
+}
+
+impl Authorizer for PolicySet {
+    fn authorize(&self, ctx: &Ctx, cap: &CapabilityDescriptor) -> Result<()> {
+        self.decide(&ctx.principal, &cap.id, ctx.door)
+    }
+}
