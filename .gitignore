@@ -9,3 +9,4 @@ web/dist/
 .DS_Store
 .pgdata/
 *.tsbuildinfo
+.pgsuper
