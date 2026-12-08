@@ -55,6 +55,11 @@ constraints:                  # database CHECKs written in the filter language
     check: { amount: { gte: 0 } }
     message: { en: Amount cannot be negative }
 renamed_from: old_model_key   # rename the table instead of drop + create
+parent:                       # this model is a child of another one (lines of an entry)
+  field: entry                # a required `ref` to the parent model; it cannot change later
+  editable_when: { status: { eq: draft } }   # children are writable only while the parent matches
+  locked_message: { en: The entry is posted }
+  inherit: { date: date }     # child field: parent field, always equal to the parent's value
 fields:
   name:    { type: string, required: true, max: 200, label: { en: Name, fa: نام } }
   email:   { type: email, unique: true }
@@ -62,6 +67,8 @@ fields:
   amount:  { type: money, scale: 2, min: 0 }
   company: { type: ref, to: company, on_delete: restrict }     # many2one
   tags:    { type: many2many, to: tag }
+  total:   { type: money, scale: 2, readonly: true, rollup: { from: line, via: entry, sum: amount } }
+  account: { type: ref, to: account, ref_where: { active: true }, ref_message: { en: The account is closed } }
   notes:   { type: text }
 ```
 
@@ -87,6 +94,32 @@ fields:
 
 گزینه‌های مشترک: `required`، `default`، `label`، `help`، `unique`، `index`، `readonly` (از راه API نوشتنی نیست)، `renamed_from` (به‌جای حذف و افزودن، ستون را تغییر نام می‌دهد)، `compute` (یک عبارت، فقط خواندنی؛ بخش «فیلدهای محاسبه‌شده» را ببینید) با `stored: true` برای نگه‌داشتن آن در یک ستون.
 
+### پیوند والد، جمع‌بندی (roll-up) و `ref_where`
+- `parent` (کلید مدل) مدل را فرزندِ مدل دیگری از همان اپ می‌کند. `field` باید یک `ref` با
+  `required: true` به آن باشد؛ تغییر بعدی آن `422 validation.immutable` می‌دهد. `editable_when`
+  فیلتری روی والد است (بدون متغیر `$`): تا وقتی والد با آن نمی‌خواند، ساختن، ویرایش، حذف یا
+  بازگرداندن فرزند `409 parent.locked` همراه با `locked_message` می‌دهد. `inherit` یک فیلد فرزند را
+  به فیلدی از والد با همان نوع ساده‌ی ذخیره‌شده وصل می‌کند (همان `values` برای enum؛ فرزند decimal یا
+  money دست‌کم `scale` والد را لازم دارد؛ نه محاسبه‌شده، نه roll-up). اگر نیاید از والد کپی
+  می‌شود؛ مقدار متفاوت `422 validation.inherited` می‌دهد (اعداد اعشاری به‌صورت عدد مقایسه می‌شوند،
+  پس `1.5` با `1.50` برابر است)؛ تغییر فیلد والد مقدار را در همه‌ی فرزندان در همان تراکنش عوض می‌کند.
+- `rollup: { from, via, sum }` (گزینه‌ی فیلد) یک عدد ذخیره‌شده را برابر جمعِ رکوردهای فرزندِ زنده
+  (بایگانی‌نشده) نگه می‌دارد: `from` مدل فرزند، `via` فیلد `ref` آن که به این مدل اشاره می‌کند، و
+  `sum` یک فیلد ذخیره‌شده‌ی `int`، `decimal` یا `money` از فرزند (اگر نیاید: شمارش فرزندان). فیلد
+  باید `readonly: true` و از نوع `int`، `decimal` یا `money` باشد (شمارش `int` می‌خواهد) و نمی‌تواند
+  محاسبه‌شده، اجباری یا یکتا باشد. فیلدِ جمع‌شونده نباید رقم اعشار بیشتری از roll-up داشته باشد و
+  خودش نمی‌تواند roll-up یا فیلد ارث‌برده باشد. ذخیره‌ساز roll-up را در همان تراکنشِ هر نوشتنِ
+  فرزند به‌روز می‌کند (اول ردیف والد قفل می‌شود) و در مهاجرت پر می‌کند؛ هر به‌روزرسانی یک واحد
+  به `version` والد اضافه می‌کند.
+- فیلد محاسبه‌شده‌ی ذخیره‌شده (`stored: true`) نمی‌تواند roll-up یا فیلد ارث‌برده را بخواند، نه
+  مستقیم و نه از راه فیلدهای محاسبه‌شده‌ی دیگر: ذخیره‌ساز آن‌ها را بعد از محاسبه می‌نویسد.
+- `ref_where` (گزینه‌ی یک `ref` به مدلی از همان اپ) فیلتری است که رکورد مقصد باید با آن بخواند
+  (بدون متغیر `$`) و هنگام ساختن و هر بار نوشتن مرجع بررسی می‌شود. مقصدی که نخواند یا بایگانی
+  شده باشد `422 validation.ref_rejected` همراه با `ref_message` می‌دهد.
+- خطاهای تعریف: `definition.bad_parent`، `definition.bad_rollup`،
+  `definition.constraint_variable` (متغیر `$` در `editable_when` یا `ref_where`)،
+  `definition.not_applicable` (`locked_message` بدون `editable_when`، `ref_message` بدون
+  `ref_where`)، `definition.unknown_field` و `definition.unknown_model`.
 ### ستون‌هایی که هر جدول دارد (تعریفشان نکنید)
 
 `id` (‏uuid v7)، `tenant_id`، `created_at`، `created_by`، `updated_at`، `updated_by`، `archived_at`، `version` (از ۱ شروع می‌شود و با هر تغییر یکی زیاد می‌شود). این‌ها در پالایه و مرتب‌سازی قابل استفاده‌اند؛ نوشتنی نیستند.
