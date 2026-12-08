@@ -177,6 +177,24 @@ pub fn email_key(raw: &str) -> String {
     e
 }
 
+/// The limiter key of a client address (SEC-8): an IPv4-mapped IPv6 address is its IPv4, any other
+/// IPv6 address is cut to its /64 (one subscriber owns a whole /64, so a limit on the full address
+/// could be dodged by rotating the low 64 bits), and anything that is not an address shares the
+/// `unknown` bucket.
+pub fn ip_key(raw: &str) -> String {
+    match raw.trim().parse::<IpAddr>() {
+        Ok(IpAddr::V4(a)) => a.to_string(),
+        Ok(IpAddr::V6(a)) => match a.to_ipv4_mapped() {
+            Some(v4) => v4.to_string(),
+            None => {
+                let s = a.segments();
+                format!("{:x}:{:x}:{:x}:{:x}::/64", s[0], s[1], s[2], s[3])
+            }
+        },
+        Err(_) => UNKNOWN_KEY.to_string(),
+    }
+}
+
 /// One reserved login attempt. The slot is counted when [`login_begin`] returns and stays counted
 /// unless the attempt succeeds ([`LoginAttempt::success`]) or ends for a reason that is not a
 /// wrong password ([`LoginAttempt::release`]). Dropping it counts as a failure.
@@ -191,6 +209,8 @@ pub struct LoginAttempt {
 /// per-address cap and the per-account cap, atomically per limiter. `429` when any is full.
 pub fn login_begin(email: &str, ip: Option<&str>) -> Result<LoginAttempt, Error> {
     let email = email_key(email);
+    let ip = ip.map(ip_key);
+    let ip = ip.as_deref();
     let acct = format!("{email}\n{}", ip.unwrap_or(UNKNOWN_KEY));
     login_acct().check_and_record(&acct).map_err(too_many)?;
     if let Some(ip) = ip
@@ -237,8 +257,9 @@ impl LoginAttempt {
 /// Count a sign-up attempt; refuse past the hourly cap. An unknown address (no `ConnectInfo`)
 /// shares one `unknown` bucket instead of escaping the limit.
 pub fn signup_guard(ip: Option<&str>) -> Result<(), Error> {
+    let key = ip.map(ip_key);
     signup_ip()
-        .check_and_record(ip.unwrap_or(UNKNOWN_KEY))
+        .check_and_record(key.as_deref().unwrap_or(UNKNOWN_KEY))
         .map_err(too_many)
 }
 
@@ -411,6 +432,31 @@ mod tests {
         let ok = login_begin(email, Some("203.0.113.77")).expect("the owner's own address is free");
         ok.success();
         assert!(login_begin(email, Some("198.51.100.1")).is_err());
+    }
+
+    #[test]
+    fn ipv6_addresses_share_a_limiter_key_per_64_and_mapped_v4_is_plain_v4() {
+        assert_eq!(
+            ip_key("2001:db8:1:2:aaaa:bbbb:cccc:dddd"),
+            ip_key("2001:db8:1:2::1")
+        );
+        assert_ne!(ip_key("2001:db8:1:2::1"), ip_key("2001:db8:1:3::1"));
+        assert_eq!(ip_key("::ffff:203.0.113.9"), "203.0.113.9");
+        assert_eq!(ip_key("203.0.113.9"), "203.0.113.9");
+        assert_eq!(ip_key("not-an-ip"), UNKNOWN_KEY);
+    }
+
+    #[test]
+    fn rotating_the_low_ipv6_bits_does_not_dodge_the_account_block() {
+        let email = "victim-v6@example.com";
+        for i in 0..10 {
+            drop(login_begin(email, Some(&format!("2001:db8:aa:bb::{i:x}"))).expect("under cap"));
+        }
+        assert!(
+            login_begin(email, Some("2001:db8:aa:bb:dead:beef:0:1")).is_err(),
+            "the same /64 is one client"
+        );
+        assert!(login_begin(email, Some("2001:db8:aa:cc::1")).is_ok());
     }
 
     #[test]

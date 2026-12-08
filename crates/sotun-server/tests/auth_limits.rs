@@ -274,3 +274,77 @@ async fn api_tokens_default_to_90_days_and_never_exceed_a_year() {
         assert_eq!(v["errors"][0]["path"], "/expires_in_days", "{v}");
     }
 }
+
+#[tokio::test]
+async fn an_ipv6_client_cannot_rotate_inside_its_own_64() {
+    let Some(h) = harness!() else { return };
+    let app = app(&h, false);
+    // the same /64 is one client: ten signups, the eleventh from another address of it is refused
+    for i in 0..10 {
+        let peer = format!("[2001:db8:77:1::{:x}]", i + 1);
+        assert_eq!(signup(&app, Some(&peer), None).await, StatusCode::OK, "{i}");
+    }
+    let s = signup(&app, Some("[2001:db8:77:1:aaaa:bbbb:cccc:dddd]"), None).await;
+    assert_eq!(s, StatusCode::TOO_MANY_REQUESTS, "same /64");
+    // a different /64 is a different client
+    assert_eq!(
+        signup(&app, Some("[2001:db8:77:2::1]"), None).await,
+        StatusCode::OK
+    );
+}
+
+#[tokio::test]
+async fn an_ipv4_mapped_address_is_the_same_client_as_the_plain_one() {
+    let Some(h) = harness!() else { return };
+    let app = app(&h, false);
+    for i in 0..5 {
+        let peer = if i % 2 == 0 {
+            "198.51.100.140".to_string()
+        } else {
+            "[::ffff:198.51.100.140]".to_string()
+        };
+        assert_eq!(signup(&app, Some(&peer), None).await, StatusCode::OK, "{i}");
+    }
+    for i in 0..5 {
+        let peer = if i % 2 == 0 {
+            "[::ffff:198.51.100.140]"
+        } else {
+            "198.51.100.140"
+        };
+        assert_eq!(signup(&app, Some(peer), None).await, StatusCode::OK, "{i}");
+    }
+    assert_eq!(
+        signup(&app, Some("[::ffff:198.51.100.140]"), None).await,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+}
+
+#[tokio::test]
+async fn the_service_gives_every_token_an_expiry_whoever_asks() {
+    let Some(h) = harness!() else { return };
+    let a = h.actor("svc-token").await;
+    let days_left = |id: Uuid| {
+        let owner = h.owner.clone();
+        async move {
+            sqlx::query_scalar::<_, f64>(
+                "select extract(epoch from (expires_at - now()))::float8 / 86400 from sotun.api_tokens where id = $1",
+            )
+            .bind(id)
+            .fetch_one(&owner)
+            .await
+            .expect("expires_at must be set")
+        }
+    };
+    // the CLI path calls the service directly, with no value: 90 days, never "forever"
+    let (id, _) = sotun_auth::service::create_api_token(&h.pool, a.user_id, "cli", None, None)
+        .await
+        .unwrap();
+    let d = days_left(id).await;
+    assert!((d - 90.0).abs() < 0.1, "{d}");
+    for days in [366, 3650, 0, -1] {
+        let r = sotun_auth::service::create_api_token(&h.pool, a.user_id, "cli", None, Some(days))
+            .await;
+        let e = r.expect_err("out of range must be refused");
+        assert_eq!(e.status, 422, "{days}");
+    }
+}

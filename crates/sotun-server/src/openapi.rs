@@ -349,7 +349,7 @@ fn platform_paths(paths: &mut Map<String, Value>) {
         "/api/v1/auth/tokens",
         json!({
             "get": op("List your API tokens (never the secret)", "auth", None, "`{ items: [{ id, name, prefix, tenant_id, created_at, last_used_at, expires_at }] }`", false, false),
-            "post": op("Create an API token (shown once). Needs a login session, not another token.", "auth", Some(s(json!({ "name": { "type": "string" }, "tenant_id": { "type": ["string", "null"], "format": "uuid", "description": "Pin the token to one workspace." }, "expires_in_days": { "type": ["integer", "null"], "minimum": 1, "maximum": 3650 } }), &["name"])), "`{ id, token, ... }`", false, false),
+            "post": op("Create an API token (shown once). Needs a login session, not another token.", "auth", Some(s(json!({ "name": { "type": "string" }, "tenant_id": { "type": ["string", "null"], "format": "uuid", "description": "Pin the token to one workspace." }, "expires_in_days": { "type": ["integer", "null"], "minimum": 1, "maximum": 365, "default": 90, "description": "Days until the token expires; 90 when left out." } }), &["name"])), "`{ id, token, ... }`", false, false),
         }),
     );
     put(

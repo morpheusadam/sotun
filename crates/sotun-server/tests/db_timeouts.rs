@@ -72,3 +72,63 @@ async fn migrate_does_not_leak_its_zero_timeout_into_the_pool() {
     sotun_db::migrate_with(&pool, &m).await.unwrap();
     assert_eq!(show(&pool, "statement_timeout").await, "200ms");
 }
+
+/// SEC-7: a migration may wait longer than the pool's short `lock_timeout` (another instance
+/// holding its table or the migrator's advisory lock); `migrate_with` must widen it, then put it back.
+#[tokio::test]
+async fn migrate_waits_for_a_lock_longer_than_the_pool_lock_timeout() {
+    let Ok(owner) = std::env::var("SOTUN_TEST_OWNER_DATABASE_URL") else {
+        eprintln!("SKIPPED db_timeouts: SOTUN_TEST_OWNER_DATABASE_URL is not set");
+        return;
+    };
+    const VERSION: i64 = 9_000_000_001;
+    let t = sotun_db::DbTimeouts {
+        lock: "300ms".into(),
+        ..Default::default()
+    };
+    let pool = sotun_db::connect_with(&owner, 1, &t).await.unwrap();
+    let other = sotun_db::connect(&owner, 2).await.unwrap();
+    sqlx::query("create table if not exists sotun_lock_probe (id int)")
+        .execute(&other)
+        .await
+        .unwrap();
+    let dir = std::env::temp_dir().join(format!("sotun-migrate-probe-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join(format!("{VERSION}_lock_probe.sql")),
+        "lock table sotun_lock_probe in access exclusive mode;",
+    )
+    .unwrap();
+    let mut m = sqlx::migrate::Migrator::new(dir.as_path()).await.unwrap();
+    m.set_ignore_missing(true);
+
+    // another session holds the table for 1.2 s: longer than the 300 ms pool timeout
+    let holder = {
+        let other = other.clone();
+        tokio::spawn(async move {
+            let mut tx = other.begin().await.unwrap();
+            sqlx::query("lock table sotun_lock_probe in access exclusive mode")
+                .execute(&mut *tx)
+                .await
+                .unwrap();
+            tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+            tx.commit().await.unwrap();
+        })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    let res = sotun_db::migrate_with(&pool, &m).await;
+    holder.await.unwrap();
+    // leave the shared test database as found (a stray version would break the real migrator)
+    sqlx::query("delete from _sqlx_migrations where version = $1")
+        .bind(VERSION)
+        .execute(&other)
+        .await
+        .unwrap();
+    sqlx::query("drop table if exists sotun_lock_probe")
+        .execute(&other)
+        .await
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    res.expect("the migration must wait for the lock, not give up after the pool's 300ms");
+    assert_eq!(show(&pool, "lock_timeout").await, "300ms", "restored");
+}

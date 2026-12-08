@@ -24,6 +24,7 @@ models:
       title:   { type: string, max: 100 }
       owner:   { type: ref, to: sotun.user }
       account: { type: ref, to: account, ref_where: { active: { eq: true } } }
+      watchers: { type: many2many, to: sotun.user }
 ";
 
 /// The shared harness, with the `refs` app loaded instead of the fixture apps.
@@ -173,5 +174,40 @@ async fn a_user_ref_must_be_a_member_of_this_workspace() {
     let (s, v) = patch(&h, &a, "task", id, json!({ "owner": b.user_id })).await;
     rejected(s, &v, "owner");
     let (s, v) = patch(&h, &a, "task", id, json!({ "owner": mate.user_id })).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+}
+
+#[tokio::test]
+async fn a_many2many_user_list_only_accepts_members_of_this_workspace() {
+    let Some(h) = refs_harness().await else {
+        return;
+    };
+    let a = h.actor("m2muser").await;
+    let b = h.actor("m2muser-b").await;
+    let mate = h.member(&a, "m2muser-mate", &["member"]).await;
+
+    // members are fine, an empty list too
+    let t = post_ok(
+        &h,
+        &a,
+        "task",
+        json!({ "title": "ok", "watchers": [a.user_id, mate.user_id] }),
+    )
+    .await;
+    post_ok(&h, &a, "task", json!({ "title": "none", "watchers": [] })).await;
+
+    // one foreign user hidden among members: refused, and the same as a user that does not exist
+    let mixed = json!({ "title": "x", "watchers": [a.user_id, b.user_id] });
+    let (s, v) = post(&h, &a, "task", mixed).await;
+    let cross = rejected(s, &v, "watchers");
+    let ghost = json!({ "title": "x", "watchers": [Uuid::new_v4()] });
+    let (s, v) = post(&h, &a, "task", ghost).await;
+    assert_eq!(cross, rejected(s, &v, "watchers"), "same answer for both");
+
+    // an update cannot add one either, and a refused update leaves the list as it was
+    let id = t["id"].as_str().unwrap();
+    let (s, v) = patch(&h, &a, "task", id, json!({ "watchers": [b.user_id] })).await;
+    rejected(s, &v, "watchers");
+    let (s, v) = patch(&h, &a, "task", id, json!({ "watchers": [mate.user_id] })).await;
     assert_eq!(s, StatusCode::OK, "{v}");
 }

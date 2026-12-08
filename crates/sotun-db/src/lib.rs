@@ -111,15 +111,17 @@ pub async fn migrate(owner_pool: &PgPool) -> Result<()> {
 /// [`migrate`] with an explicit migrator (tests).
 pub async fn migrate_with(owner_pool: &PgPool, migrator: &sqlx::migrate::Migrator) -> Result<()> {
     let mut conn = owner_pool.acquire().await?;
-    sqlx::query("set statement_timeout = 0")
-        .execute(&mut *conn)
-        .await?;
+    // A migration may run long (no statement timeout) and a second instance waits for its
+    // advisory lock: the pool's short `lock_timeout` would abort that wait, so widen it too.
+    for s in ["set statement_timeout = 0", "set lock_timeout = '10min'"] {
+        sqlx::query(s).execute(&mut *conn).await?;
+    }
     let run = migrator.run(&mut *conn).await;
-    if sqlx::query("reset statement_timeout")
-        .execute(&mut *conn)
-        .await
-        .is_err()
-    {
+    let mut reset_failed = false;
+    for s in ["reset statement_timeout", "reset lock_timeout"] {
+        reset_failed |= sqlx::query(s).execute(&mut *conn).await.is_err();
+    }
+    if reset_failed {
         conn.close_on_drop(); // never hand back a connection without a timeout
     }
     run.map_err(|e| {

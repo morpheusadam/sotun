@@ -61,7 +61,7 @@ carry one request's identity into the next.
 |---|---|---|
 | Session cookie `sotun_session` | Browser | 30 days, `HttpOnly`, `SameSite=Lax`, `Secure` when `SOTUN_ENV=prod`. |
 | Session value as Bearer | CLI, scripts | Same value as the cookie, sent as `Authorization: Bearer <value>`. |
-| API token `stn_...` | Agents, integrations | Created with `POST /api/v1/auth/tokens`. Shown once. Optional workspace pin and expiry (`expires_in_days`). Revoke at any time. |
+| API token `stn_...` | Agents, integrations | Created with `POST /api/v1/auth/tokens`. Shown once. Optional workspace pin. Every token expires: 90 days unless `expires_in_days` says otherwise, at most 365 (the REST API and the CLI share this rule). Revoke at any time. |
 
 Only `sha256(secret)` is stored. A database leak does not reveal usable tokens or session values.
 
@@ -173,7 +173,7 @@ The container image runs as a non-root user; the compose file adds `read_only: t
 | `SOTUN_DB_POOL_MAX` | 20 | Connections per process. |
 | Login failures | 10 per 10 min per email, 30 per 10 min per client IP | Further attempts get `429` with `Retry-After`. A success clears the email counter. In-memory, per process. |
 | Sign-up | 10 per hour per client IP | `429` after that. |
-| `SOTUN_TRUST_PROXY` | `false` | When `true`, the client IP is the first `X-Forwarded-For` entry; set it only behind a proxy that overwrites that header. Otherwise the TCP peer address is used. |
+| `SOTUN_TRUST_PROXY` | `false` | When `true`, the client IP is the rightmost valid `X-Forwarded-For` entry (the one your proxy appended; entries to its left are client-controlled and ignored). Set it only behind a proxy you control. IPv6 clients are limited per /64. Otherwise the TCP peer address is used. |
 | `SOTUN_MAX_TENANTS_PER_USER` | 10 | Workspaces one user may own (`403 tenant.quota_exceeded`); `0` = unlimited. Operators are exempt. |
 | Job handler | 10 min | A handler that panics or runs longer is a failed attempt and goes through the normal retry. Jobs stuck in `running` are recovered every minute. |
 

@@ -152,11 +152,6 @@ fn require_session(user: &AuthUser) -> sotun_types::Result<()> {
     Ok(())
 }
 
-/// Lifetime of an API token when the caller gives none.
-const TOKEN_DEFAULT_DAYS: i64 = 90;
-/// Longest lifetime an API token can be given.
-const TOKEN_MAX_DAYS: i64 = 365;
-
 async fn create_token(
     State(pool): State<PgPool>,
     user: AuthUser,
@@ -173,22 +168,10 @@ async fn create_token(
             .into(),
         );
     }
-    // A token never lives forever: no value means 90 days, the longest allowed is a year.
-    let days = i.expires_in_days.unwrap_or(TOKEN_DEFAULT_DAYS);
-    if !(1..=TOKEN_MAX_DAYS).contains(&days) {
-        return Err(
-            sotun_types::Error::validation(vec![sotun_types::FieldError::new(
-                "/expires_in_days",
-                "auth.token_days_range",
-                format!(
-                    "1 to {TOKEN_MAX_DAYS} days, or leave it out for {TOKEN_DEFAULT_DAYS} days"
-                ),
-            )])
-            .into(),
-        );
-    }
+    // A token never lives forever: the service gives no value 90 days and refuses more than a year.
     let (id, token) =
-        service::create_api_token(&pool, user.user.id, &i.name, i.tenant_id, Some(days)).await?;
+        service::create_api_token(&pool, user.user.id, &i.name, i.tenant_id, i.expires_in_days)
+            .await?;
     Ok(Json(
         json!({ "id": id, "token": token, "note": "shown once; store it now" }),
     ))

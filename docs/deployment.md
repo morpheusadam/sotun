@@ -152,7 +152,7 @@ different secrets; do not put the file with real values into version control.
 | `SOTUN_DATA_DIR` | `./data` | Files the engine writes. |
 | `SOTUN_APPS_DIR` | `./apps` | Where app folders are read from. |
 | `SOTUN_DB_POOL_MAX` | `20` | Maximum database connections in the pool. |
-| `SOTUN_TRUST_PROXY` | off | `1`, `true`, `yes` or `on`: take the client address for rate limits from `X-Forwarded-For`. Set it only behind a proxy you control that overwrites that header. |
+| `SOTUN_TRUST_PROXY` | off | `1`, `true`, `yes` or `on`: take the client address for rate limits from the rightmost valid `X-Forwarded-For` entry (the one your proxy appended). Set it only behind a proxy you control. |
 | `SOTUN_MAX_TENANTS_PER_USER` | `10` | Most workspaces one user can create. |
 | `SOTUN_REQUEST_TIMEOUT_SECS` | `60` | A request that takes longer is answered with `408`. |
 | `SOTUN_BODY_LIMIT_BYTES` | `8388608` | Largest request body (8 MiB). A larger body is a `400 request.invalid_json`, not a 413. |
