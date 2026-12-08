@@ -21,7 +21,7 @@
 //! shared helpers in this module (`read_one`, `write_m2m`, `miss`).
 
 use std::collections::{HashMap, HashSet};
-use std::sync::RwLock;
+use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use base64::Engine;
@@ -81,11 +81,11 @@ const BOOTSTRAP: [&str; 3] = [
 /// The SQLite record store. Cheap to share behind an `Arc`.
 pub struct SqliteStore {
     pool: SqlitePool,
-    catalog: Catalog,
+    catalog: Arc<Catalog>,
     /// The non-destructive migration runs once per process, on first use.
     migrated: OnceCell<()>,
     /// Serialises writers inside this process (SQLite has one writer at a time anyway).
-    gate: Mutex<()>,
+    gate: Arc<Mutex<()>>,
     /// Tenants already registered in `sotun_tenants` by this process.
     known: RwLock<HashSet<Uuid>>,
 }
@@ -208,9 +208,9 @@ impl SqliteStore {
         warn_unported(&catalog);
         Ok(Self {
             pool,
-            catalog,
+            catalog: Arc::new(catalog),
             migrated: OnceCell::new(),
-            gate: Mutex::new(()),
+            gate: Arc::new(Mutex::new(())),
             known: RwLock::new(HashSet::new()),
         })
     }
@@ -237,27 +237,42 @@ impl SqliteStore {
     /// Bring the file to the definitions. Destructive steps (drops) run only with
     /// `allow_destructive`. Returns how many steps were applied.
     pub async fn migrate(&self, allow_destructive: bool) -> Result<usize> {
-        let _g = self.gate.lock().await;
-        self.migrate_locked(allow_destructive).await
+        let g = Arc::clone(&self.gate).lock_owned().await;
+        self.migrate_locked(g, allow_destructive).await
     }
 
-    async fn migrate_locked(&self, allow_destructive: bool) -> Result<usize> {
-        let mut c = self.pool.acquire().await.db()?;
-        if !allow_destructive && ddl::up_to_date(&mut c, &self.catalog).await? {
-            return Ok(0);
-        }
-        let planned = ddl::plan(&mut c, &self.catalog).await?;
-        if !allow_destructive {
-            for s in planned
-                .plan
-                .steps
-                .iter()
-                .filter(|s| s.kind == crate::StepKind::Destructive)
-            {
-                tracing::warn!(step = %s.summary, "destructive step not applied; run the migration with --allow-destructive");
+    async fn migrate_locked(
+        &self,
+        gate: tokio::sync::OwnedMutexGuard<()>,
+        allow_destructive: bool,
+    ) -> Result<usize> {
+        // Runs as its own task: a migration holds a transaction with foreign keys off on one
+        // connection, and a caller that is dropped half way (a client hanging up) must not
+        // hand that connection back to the pool in this state.
+        let (pool, catalog) = (self.pool.clone(), Arc::clone(&self.catalog));
+        tokio::spawn(async move {
+            // held until the migration has finished, even when the caller is gone: the next
+            // caller must plan against the file as this one leaves it
+            let _gate = gate;
+            let mut c = pool.acquire().await.db()?;
+            if !allow_destructive && ddl::up_to_date(&mut c, &catalog).await? {
+                return Ok(0);
             }
-        }
-        ddl::run(&mut c, &self.catalog, &planned, allow_destructive).await
+            let planned = ddl::plan(&mut c, &catalog).await?;
+            if !allow_destructive {
+                for s in planned
+                    .plan
+                    .steps
+                    .iter()
+                    .filter(|s| s.kind == crate::StepKind::Destructive)
+                {
+                    tracing::warn!(step = %s.summary, "destructive step not applied; run the migration with --allow-destructive");
+                }
+            }
+            ddl::run(&mut c, &catalog, &planned, allow_destructive).await
+        })
+        .await
+        .map_err(|_| Error::internal())?
     }
 
     /// Resolve the caller's tenant, migrate once, and register the tenant (a local file has no
@@ -266,8 +281,8 @@ impl SqliteStore {
         let tenant = p.require_tenant()?;
         self.migrated
             .get_or_try_init(|| async {
-                let _g = self.gate.lock().await;
-                self.migrate_locked(false).await.map(|_| ())
+                let g = Arc::clone(&self.gate).lock_owned().await;
+                self.migrate_locked(g, false).await.map(|_| ())
             })
             .await?;
         let known = self.known.read().is_ok_and(|k| k.contains(&tenant));

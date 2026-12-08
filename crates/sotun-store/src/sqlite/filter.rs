@@ -20,6 +20,9 @@ use crate::sql::{Bind, SortKey, Typed};
 
 const MAX_DEPTH: usize = 24;
 const MAX_IN: usize = 500;
+/// SQLite refuses statements with more bound values than its variable limit (32766); stay far
+/// below it so an oversized filter answers 422 instead of a database error.
+const MAX_BINDS: usize = 5_000;
 
 /// A value as SQLite stores it.
 #[derive(Debug, Clone, PartialEq)]
@@ -191,6 +194,10 @@ impl Compiler<'_> {
     }
 
     fn node(&mut self, f: &Filter, depth: usize) -> Result<String> {
+        if self.binds.len() > MAX_BINDS {
+            return Err(Error::unprocessable("filter.too_large")
+                .detail("the filter compares against too many values"));
+        }
         if depth > MAX_DEPTH {
             return Err(
                 Error::unprocessable("filter.too_deep").detail("the filter is nested too deeply")

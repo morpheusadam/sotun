@@ -907,3 +907,249 @@ async fn concurrent_writers_do_not_lose_updates() {
     st.close().await;
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[tokio::test]
+async fn a_report_over_the_row_cap_is_refused_and_a_filter_narrows_it() {
+    let st = mem().await;
+    let p = who(Uuid::now_v7());
+    let tenant = p.tenant_id.unwrap();
+    new_customer(&st, &p, "seed").await;
+    // 250 001 more rows in one statement: every column but id and name copies the seed row.
+    use sqlx::Row;
+    let cols: Vec<String> = sqlx::query("select name from pragma_table_info('shop_customer')")
+        .fetch_all(st.pool())
+        .await
+        .unwrap()
+        .iter()
+        .map(|r| r.get::<String, _>(0))
+        .collect();
+    let list = cols
+        .iter()
+        .map(|c| format!("\"{c}\""))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let vals = cols
+        .iter()
+        .map(|c| match c.as_str() {
+            "id" => "printf('00000000-0000-7000-8000-%012x', i)".to_string(),
+            "name" => "'bulk-' || i".to_string(),
+            c => format!("(select \"{c}\" from shop_customer where name = 'seed')"),
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    let sql = format!(
+        "insert into shop_customer ({list}) with recursive n(i) as          (select 1 union all select i + 1 from n where i < 250001) select {vals} from n"
+    );
+    sqlx::query(sqlx::AssertSqlSafe(sql))
+        .execute(st.pool())
+        .await
+        .unwrap();
+    let n: i64 = sqlx::query("select count(*) from shop_customer where tenant_id = ?1")
+        .bind(tenant.to_string())
+        .fetch_one(st.pool())
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(n, 250_002);
+
+    let spec = AggregateSpec {
+        measures: vec![MeasureSpec {
+            name: "n".into(),
+            op: MeasureOp::Count,
+            field: None,
+        }],
+        limit: 10,
+        ..Default::default()
+    };
+    let e = st
+        .aggregate(&p, &customer(), &spec, &acc())
+        .await
+        .unwrap_err();
+    assert_eq!((e.status, e.code.as_str()), (422, "report.too_large"));
+
+    let mut narrow = spec.clone();
+    narrow.filter = Some(sotun_model::Filter::from_value(&json!({ "name": "seed" })).unwrap());
+    let r = st
+        .aggregate(&p, &customer(), &narrow, &acc())
+        .await
+        .unwrap();
+    assert_eq!(r.rows.len(), 1);
+    assert_eq!(r.rows[0]["n"], json!(1));
+}
+
+#[tokio::test]
+async fn an_oversized_filter_answers_422_not_a_database_error() {
+    let st = mem().await;
+    let p = who(Uuid::now_v7());
+    new_customer(&st, &p, "x").await;
+    let many: Vec<Value> = (0..6_000)
+        .map(|i| json!({ "name": format!("n{i}") }))
+        .collect();
+    let q = Query {
+        filter: Some(sotun_model::Filter::from_value(&json!({ "or": many })).unwrap()),
+        ..Default::default()
+    };
+    let e = st.list(&p, &customer(), &q, &acc()).await.unwrap_err();
+    assert_eq!((e.status, e.code.as_str()), (422, "filter.too_large"));
+}
+
+#[tokio::test]
+async fn a_dropped_first_call_does_not_leave_the_store_half_migrated() {
+    let (dir, url) = temp_db("cancel");
+    let st = SqliteStore::open(&url, vec![common::shop()]).await.unwrap();
+    let p = who(Uuid::now_v7());
+    // Cancel the very first call (it carries the migration) at a few points.
+    for ms in [0u64, 1, 3] {
+        let _ = tokio::time::timeout(
+            std::time::Duration::from_millis(ms),
+            st.list(&p, &customer(), &Query::default(), &acc()),
+        )
+        .await;
+    }
+    new_customer(&st, &p, "after").await;
+    let fk: i64 = sqlx::query_scalar("pragma foreign_keys")
+        .fetch_one(st.pool())
+        .await
+        .unwrap();
+    assert_eq!(fk, 1);
+    let page = st
+        .list(&p, &customer(), &Query::default(), &acc())
+        .await
+        .unwrap();
+    assert_eq!(page.items.len(), 1);
+    st.close().await;
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn an_ungrouped_report_is_one_row() {
+    let st = mem().await;
+    let p = who(Uuid::now_v7());
+    let spec = AggregateSpec {
+        measures: vec![MeasureSpec {
+            name: "n".into(),
+            op: MeasureOp::Count,
+            field: None,
+        }],
+        limit: 10,
+        totals: true,
+        ..Default::default()
+    };
+    let empty = st.aggregate(&p, &customer(), &spec, &acc()).await.unwrap();
+    assert_eq!(empty.rows.len(), 1);
+    assert_eq!(empty.rows[0]["n"], json!(0));
+    new_customer(&st, &p, "a").await;
+    new_customer(&st, &p, "b").await;
+    let r = st.aggregate(&p, &customer(), &spec, &acc()).await.unwrap();
+    assert_eq!(r.rows.len(), 1);
+    assert_eq!(r.rows[0]["n"], json!(2));
+    assert_eq!(r.totals.unwrap()["n"], json!(2));
+}
+
+#[tokio::test]
+async fn many_to_many_links_are_replaced_and_never_cross_tenants() {
+    let (dir, _) = temp_db("m2m");
+    std::fs::write(
+        dir.join("app.yaml"),
+        "app: lib\nversion: 0.1.0\ntitle: { en: Lib }\nmodels:\n  book:\n    title: { en: Book }\n    display: name\n    fields:\n      name: { type: string, required: true, max: 40 }\n  author:\n    title: { en: Author }\n    display: name\n    fields:\n      name: { type: string, required: true, max: 40 }\n      books: { type: many2many, to: book }\n",
+    )
+    .unwrap();
+    let app = sotun_model::load_app(&dir).expect("load lib app");
+    sotun_model::validate_app(&app, "lib").expect("lib app is valid");
+    let st = SqliteStore::open("sqlite::memory:", vec![app])
+        .await
+        .unwrap();
+    let (a, b) = (who(Uuid::now_v7()), who(Uuid::now_v7()));
+    let (book, author) = (ModelRef::new("lib", "book"), ModelRef::new("lib", "author"));
+    let mut mine = vec![];
+    for n in ["b1", "b2", "b3"] {
+        mine.push(
+            s(
+                &st.create(&a, &book, &rec(json!({ "name": n })), &acc())
+                    .await
+                    .unwrap(),
+                "id",
+            )
+            .to_string(),
+        );
+    }
+    let theirs = s(
+        &st.create(&b, &book, &rec(json!({ "name": "x" })), &acc())
+            .await
+            .unwrap(),
+        "id",
+    )
+    .to_string();
+
+    let au = st
+        .create(
+            &a,
+            &author,
+            &rec(json!({ "name": "A", "books": [mine[0], mine[1], mine[0]] })),
+            &acc(),
+        )
+        .await
+        .unwrap();
+    let ids = |r: &Record| {
+        let mut v: Vec<String> = r["books"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x.as_str().unwrap().to_string())
+            .collect();
+        v.sort();
+        v
+    };
+    let mut want = vec![mine[0].clone(), mine[1].clone()];
+    want.sort();
+    let got = st.get(&a, &author, id_of(&au), &acc()).await.unwrap();
+    assert_eq!(ids(&got), want, "duplicates collapse");
+
+    // Replacing the set drops the old links.
+    let upd = st
+        .update(
+            &a,
+            &author,
+            id_of(&au),
+            version(&au),
+            &rec(json!({ "books": [mine[2]] })),
+            &acc(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ids(&upd), vec![mine[2].clone()]);
+
+    // Another tenant's book cannot be linked, on create or on update; nothing is written.
+    let e = st
+        .create(
+            &a,
+            &author,
+            &rec(json!({ "name": "B", "books": [theirs] })),
+            &acc(),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, "conflict.reference");
+    let e = st
+        .update(
+            &a,
+            &author,
+            id_of(&au),
+            version(&upd),
+            &rec(json!({ "books": [theirs] })),
+            &acc(),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, "conflict.reference");
+    let again = st.get(&a, &author, id_of(&au), &acc()).await.unwrap();
+    assert_eq!(ids(&again), vec![mine[2].clone()]);
+    let n = st
+        .list(&a, &author, &Query::default(), &acc())
+        .await
+        .unwrap()
+        .items
+        .len();
+    assert_eq!(n, 1, "the failed create left no author behind");
+    let _ = std::fs::remove_dir_all(dir);
+}

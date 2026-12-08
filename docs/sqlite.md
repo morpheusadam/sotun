@@ -33,5 +33,5 @@ One file with a tenant column. A file per workspace is still possible: open one 
 
 - Several processes may share one file (busy timeout 10 s) but only one process gets the in-process gate.
 - A memory database lives as long as the store and uses one connection.
-- A report over very many rows is limited by memory.
+- A report reads at most 250 000 records (it groups in memory); beyond that it answers `422 report.too_large`, narrow it with a filter. A filter may bind at most 5 000 values (`422 filter.too_large`).
 - `sotun serve` and the CLI still talk to PostgreSQL for users, sessions, tokens, tenants and jobs; see D-M8-sqlite-8.

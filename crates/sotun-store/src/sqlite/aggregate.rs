@@ -17,6 +17,10 @@ use sotun_types::{Error, Principal, Result};
 use super::filter::{Compiler, Val, dec_cmp};
 use super::{Db, SqliteStore, decode_col, q, readable, scale_of, scope_sql};
 use crate::aggregate::{AggregateResult, AggregateSpec, MAX_AGGREGATE_ROWS};
+
+/// Reports group in memory, so they read at most this many records (the Postgres edition
+/// groups in the database and has no such bound).
+pub(super) const MAX_REPORT_SOURCE_ROWS: usize = 250_000;
 use crate::catalog::{ModelRef, column_info};
 use crate::{Access, Record};
 
@@ -269,14 +273,14 @@ fn cmp_nonnull(kind: Kind, a: &Value, b: &Value) -> Ordering {
 
 /// Start of the bucket (UTC) as `YYYY-MM-DD`; `v` is a stored date or instant.
 fn bucket_start(v: &Value, bucket: &str) -> Value {
-    let Some(s) = v.as_str().filter(|s| s.len() >= 10) else {
+    let Some(s) = v.as_str() else {
         return Value::Null;
     };
-    let (Ok(y), Ok(m), Ok(d)) = (
-        s[0..4].parse::<i32>(),
-        s[5..7].parse::<u8>(),
-        s[8..10].parse::<u8>(),
-    ) else {
+    // `get` (not slicing): a stray multi-byte character must give NULL, never a panic
+    let (Some(ys), Some(ms), Some(ds)) = (s.get(0..4), s.get(5..7), s.get(8..10)) else {
+        return Value::Null;
+    };
+    let (Ok(y), Ok(m), Ok(d)) = (ys.parse::<i32>(), ms.parse::<u8>(), ds.parse::<u8>()) else {
         return Value::Null;
     };
     let Ok(month) = time::Month::try_from(m) else {
@@ -288,7 +292,9 @@ fn bucket_start(v: &Value, bucket: &str) -> Value {
     let (y, m, d) = match bucket {
         "week" => {
             let back = i64::from(date.weekday().number_days_from_monday());
-            let mon = date - time::Duration::days(back);
+            let Some(mon) = date.checked_sub(time::Duration::days(back)) else {
+                return Value::Null;
+            };
             (mon.year(), u8::from(mon.month()), mon.day())
         }
         "month" => (y, m, 1),
@@ -428,24 +434,33 @@ impl SqliteStore {
             }
         }
         let sql = format!(
-            "select {} from {} r where {}",
+            "select {} from {} r where {} limit {}",
             needed
                 .iter()
                 .map(|f| format!("r.{}", q(f)))
                 .collect::<Vec<_>>()
                 .join(", "),
             q(&self.catalog.table(m)),
-            conds.join(" and ")
+            conds.join(" and "),
+            MAX_REPORT_SOURCE_ROWS + 1
         );
         let mut tx = self.pool.begin().await.db()?;
         let rows = bound!(sql, binds).fetch_all(&mut *tx).await.db()?;
+        if rows.len() > MAX_REPORT_SOURCE_ROWS {
+            return Err(Error::unprocessable("report.too_large").detail(format!(
+                "the report would read more than {MAX_REPORT_SOURCE_ROWS} records; narrow it with a filter"
+            )));
+        }
 
         // group
         let mut index: HashMap<String, usize> = HashMap::new();
         let mut out: Vec<(Vec<Value>, Vec<Acc>)> = vec![];
         let mut total: Vec<Acc> = measures.iter().map(Acc::new).collect();
         if groups.is_empty() {
+            // the one row of an ungrouped report exists even with no records, and the records
+            // must land in it (not in a second row with the same empty key)
             out.push((vec![], measures.iter().map(Acc::new).collect()));
+            index.insert(Value::Array(vec![]).to_string(), 0);
         }
         for row in &rows {
             let mut key: Vec<Value> = Vec::with_capacity(groups.len());
@@ -598,4 +613,43 @@ fn measure(
         field: Some((field.to_string(), ty, scale_of(model, field))),
         kind,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn buckets_start_on_the_right_day() {
+        let at = |v: &str, b: &str| bucket_start(&json!(v), b);
+        assert_eq!(
+            at("2026-12-08T10:00:00.000000Z", "day"),
+            json!("2026-12-08")
+        );
+        assert_eq!(at("2026-12-08", "week"), json!("2026-12-07"));
+        assert_eq!(at("2026-12-08", "month"), json!("2026-12-01"));
+        assert_eq!(at("2026-05-31", "quarter"), json!("2026-04-01"));
+        assert_eq!(at("2026-12-08", "year"), json!("2026-01-01"));
+    }
+
+    #[test]
+    fn odd_stored_values_give_null_and_never_panic() {
+        // multi-byte text of a length that would split a character when sliced
+        for v in [
+            "ééééééé",
+            "2026-é2-08xx",
+            "abcdefghij",
+            "2026-13-40",
+            "",
+            "x",
+        ] {
+            assert_eq!(bucket_start(&json!(v), "week"), Value::Null, "{v}");
+        }
+        assert_eq!(bucket_start(&json!(42), "day"), Value::Null);
+        assert_eq!(bucket_start(&Value::Null, "day"), Value::Null);
+        // a week that starts before the first representable day
+        let _ = bucket_start(&json!("-9999-01-01"), "week");
+        let _ = bucket_start(&json!("0000-01-01"), "week");
+    }
 }
