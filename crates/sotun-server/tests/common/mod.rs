@@ -27,12 +27,20 @@ pub fn plugapps() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/plugapps")
 }
 
-/// Print why a database test did not run.
+/// Print why a database test did not run; panic instead when the database was required.
 pub fn skip(test: &str) {
-    eprintln!(
-        "SKIPPED {test}: SOTUN_TEST_DATABASE_URL / SOTUN_TEST_OWNER_DATABASE_URL are not set \
-         (run `tools/test_db.sh cargo test --workspace -j 4`)"
+    let msg = "SOTUN_TEST_DATABASE_URL / SOTUN_TEST_OWNER_DATABASE_URL are not set (run `tools/test_db.sh cargo test --workspace -j 4`)";
+    assert!(
+        !db_required(),
+        "{test}: database required (SOTUN_REQUIRE_DB=1 or CI) but {msg}"
     );
+    eprintln!("SKIPPED {test}: {msg}");
+}
+
+/// A DB test that cannot reach its database fails instead of skipping when the run asked for the
+/// database (`SOTUN_REQUIRE_DB=1`, set by `tools/test_db.sh`) or runs in CI (TES-1).
+fn db_required() -> bool {
+    std::env::var("SOTUN_REQUIRE_DB").is_ok_and(|v| v == "1") || std::env::var_os("CI").is_some()
 }
 
 /// `let Some(h) = harness!() else { return };`

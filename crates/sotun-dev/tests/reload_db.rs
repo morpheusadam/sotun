@@ -94,10 +94,15 @@ async fn saving_definitions_changes_the_running_server_and_a_broken_save_changes
         std::env::var("SOTUN_TEST_DATABASE_URL"),
         std::env::var("SOTUN_TEST_OWNER_DATABASE_URL"),
     ) else {
-        eprintln!(
-            "SKIPPED reload_db: SOTUN_TEST_DATABASE_URL / SOTUN_TEST_OWNER_DATABASE_URL are not set \
-             (run `tools/test_db.sh cargo test --workspace -j 4`)"
+        let msg = "SOTUN_TEST_DATABASE_URL / SOTUN_TEST_OWNER_DATABASE_URL are not set (run `tools/test_db.sh cargo test --workspace -j 4`)";
+        // fail instead of skipping when the run asked for the database (TES-1)
+        let required = std::env::var("SOTUN_REQUIRE_DB").is_ok_and(|v| v == "1")
+            || std::env::var_os("CI").is_some();
+        assert!(
+            !required,
+            "database required (SOTUN_REQUIRE_DB=1 or CI) but {msg}"
         );
+        eprintln!("SKIPPED reload_db: {msg}");
         return;
     };
     let owner = sotun_db::connect(&owner_url, 2).await.expect("owner pool");

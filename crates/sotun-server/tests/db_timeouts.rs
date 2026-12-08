@@ -2,10 +2,24 @@
 //! store's own transactions (a stuck query from any caller must not hold a connection forever).
 use sqlx::Row;
 
+/// A DB test that cannot reach its database fails instead of skipping when the run asked for the
+/// database (`SOTUN_REQUIRE_DB=1`, set by `tools/test_db.sh`) or runs in CI (TES-1).
+fn db_required() -> bool {
+    std::env::var("SOTUN_REQUIRE_DB").is_ok_and(|v| v == "1") || std::env::var_os("CI").is_some()
+}
+
+fn skip(msg: &str) {
+    assert!(
+        !db_required(),
+        "database required (SOTUN_REQUIRE_DB=1 or CI) but {msg}"
+    );
+    eprintln!("SKIPPED db_timeouts: {msg}");
+}
+
 fn url() -> Option<String> {
     let u = std::env::var("SOTUN_TEST_DATABASE_URL").ok();
     if u.is_none() {
-        eprintln!("SKIPPED db_timeouts: SOTUN_TEST_DATABASE_URL is not set");
+        skip("SOTUN_TEST_DATABASE_URL is not set");
     }
     u
 }
@@ -57,7 +71,7 @@ async fn a_slow_statement_is_cancelled_by_the_pool_timeout() {
 #[tokio::test]
 async fn migrate_does_not_leak_its_zero_timeout_into_the_pool() {
     let Ok(owner) = std::env::var("SOTUN_TEST_OWNER_DATABASE_URL") else {
-        eprintln!("SKIPPED db_timeouts: SOTUN_TEST_OWNER_DATABASE_URL is not set");
+        skip("SOTUN_TEST_OWNER_DATABASE_URL is not set");
         return;
     };
     let t = sotun_db::DbTimeouts {
@@ -78,7 +92,7 @@ async fn migrate_does_not_leak_its_zero_timeout_into_the_pool() {
 #[tokio::test]
 async fn migrate_waits_for_a_lock_longer_than_the_pool_lock_timeout() {
     let Ok(owner) = std::env::var("SOTUN_TEST_OWNER_DATABASE_URL") else {
-        eprintln!("SKIPPED db_timeouts: SOTUN_TEST_OWNER_DATABASE_URL is not set");
+        skip("SOTUN_TEST_OWNER_DATABASE_URL is not set");
         return;
     };
     const VERSION: i64 = 9_000_000_001;

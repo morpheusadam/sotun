@@ -5,7 +5,8 @@
 #   tools/test_db.sh cargo test -p sotun-server   run any command with the test URLs exported
 #
 # Needs the dev Postgres (tools/dev_db.sh), `.env` and `.pgsuper` (both gitignored). Passwords are
-# never printed. Without SOTUN_TEST_DATABASE_URL the DB tests skip with a message instead of failing.
+# never printed. Without SOTUN_TEST_DATABASE_URL the DB tests skip with a message; this script also
+# exports SOTUN_REQUIRE_DB=1 (CI counts the same), so under it a DB test that cannot run fails.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 PORT=${SOTUN_PG_PORT:-55432}; DB=${SOTUN_TEST_DB:-sotun_test}
@@ -18,7 +19,7 @@ q() { psql -X -q -v ON_ERROR_STOP=1 -h 127.0.0.1 -p "$PORT" -U postgres -d "${2:
 [ "$(q "select 1 from pg_database where datname='$DB'")" = 1 ] || q "create database $DB owner sotun_owner" >/dev/null
 q "revoke all on database $DB from public; grant connect on database $DB to sotun_app; revoke create on schema public from public" "$DB" >/dev/null
 unset PGPASSWORD
-export SOTUN_TEST_DATABASE_URL="$APP/$DB" SOTUN_TEST_OWNER_DATABASE_URL="$OWN/$DB"
+export SOTUN_TEST_DATABASE_URL="$APP/$DB" SOTUN_TEST_OWNER_DATABASE_URL="$OWN/$DB" SOTUN_REQUIRE_DB=1
 if [ $# -eq 0 ]; then
   echo "database '$DB' ready. Run: tools/test_db.sh cargo test --workspace -j 4"
 else
