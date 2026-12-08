@@ -1,6 +1,7 @@
 //! Reads `apps/<app>/` from disk. Every file is parsed on its own so that one run reports the
 //! problems of all files, each with a path such as `apps/crm/models/lead.yaml/fields/amount/type`.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use indexmap::IndexMap;
@@ -24,29 +25,135 @@ pub fn load_app(dir: &Path) -> Result<AppDef> {
     let src = std::fs::read_to_string(&app_file).map_err(|e| {
         Error::not_found("definition.app_missing").detail(format!("{}: {e}", norm(&app_file)))
     })?;
-
+    let mut files: BTreeMap<String, String> = BTreeMap::new();
     let mut errs: Vec<FieldError> = vec![];
-    let app = parse::<AppDef>(&src, &format!("{base}/app.yaml"), &mut errs);
-    let models = load_dir::<ModelDef>(&dir.join("models"), &format!("{base}/models"), &mut errs);
-    let views = load_dir::<ViewDef>(&dir.join("views"), &format!("{base}/views"), &mut errs);
-    let workflows = load_dir::<WorkflowDef>(
-        &dir.join("workflows"),
-        &format!("{base}/workflows"),
-        &mut errs,
-    );
-    let reports =
-        load_dir::<ReportDef>(&dir.join("reports"), &format!("{base}/reports"), &mut errs);
-    let notifications = load_dir::<NotificationDef>(
-        &dir.join("notifications"),
-        &format!("{base}/notifications"),
-        &mut errs,
-    );
-    let jobs = load_dir::<JobDef>(&dir.join("jobs"), &format!("{base}/jobs"), &mut errs);
-    let policies = load_policies(
-        &dir.join("policies.yaml"),
-        &format!("{base}/policies.yaml"),
-        &mut errs,
-    );
+    files.insert("app.yaml".into(), src);
+    for sub in GROUPS {
+        for f in yaml_files(&dir.join(sub)) {
+            let name = f.file_name().and_then(|s| s.to_str()).unwrap_or_default();
+            match std::fs::read_to_string(&f) {
+                Ok(text) => {
+                    files.insert(format!("{sub}/{name}"), text);
+                }
+                Err(e) => errs.push(FieldError::new(
+                    format!("{base}/{sub}/{name}"),
+                    "definition.read_failed",
+                    e.to_string(),
+                )),
+            }
+        }
+    }
+    if let Ok(text) = std::fs::read_to_string(dir.join("policies.yaml")) {
+        files.insert("policies.yaml".into(), text);
+    } else if dir.join("policies.yaml").exists() {
+        errs.push(FieldError::new(
+            format!("{base}/policies.yaml"),
+            "definition.read_failed",
+            "cannot read the file",
+        ));
+    }
+    load_files(&files, &base, errs)
+}
+
+/// The sub-folders of an app definition that hold one YAML file per definition.
+const GROUPS: [&str; 6] = [
+    "models",
+    "views",
+    "workflows",
+    "reports",
+    "notifications",
+    "jobs",
+];
+
+/// Load an app from text instead of from disk: `files` maps a relative path (`app.yaml`,
+/// `models/lead.yaml`, `policies.yaml`, ...) to its YAML text. Same parsing and the same located
+/// errors as [`load_app`] (paths start with `base`); a path that is not part of an app
+/// definition is reported as `definition.unknown_file` instead of being ignored.
+pub fn load_app_files(files: &BTreeMap<String, String>, base: &str) -> Result<AppDef> {
+    let mut errs: Vec<FieldError> = vec![];
+    for path in files.keys() {
+        if !known_file(path) {
+            errs.push(
+                FieldError::new(
+                    format!("{base}/{path}"),
+                    "definition.unknown_file",
+                    format!("`{path}` is not a definition file"),
+                )
+                .hint(
+                    "use app.yaml, policies.yaml, or <models|views|workflows|reports|                     notifications|jobs>/<key>.yaml (relative paths, one level deep)",
+                ),
+            );
+        }
+    }
+    load_files(files, base, errs)
+}
+
+fn known_file(path: &str) -> bool {
+    if path == "app.yaml" || path == "policies.yaml" {
+        return true;
+    }
+    let mut parts = path.split('/');
+    let (Some(dir), Some(name), None) = (parts.next(), parts.next(), parts.next()) else {
+        return false;
+    };
+    let stem = name
+        .strip_suffix(".yaml")
+        .or_else(|| name.strip_suffix(".yml"));
+    GROUPS.contains(&dir) && stem.is_some_and(|s| !s.is_empty() && !s.starts_with('.'))
+}
+
+/// The YAML files of one group (`models`, ...) as `(key, file shown in errors, text)`.
+fn group<'a>(
+    files: &'a BTreeMap<String, String>,
+    sub: &str,
+) -> impl Iterator<Item = (String, String, &'a str)> + 'a {
+    let prefix = format!("{sub}/");
+    files.iter().filter_map(move |(path, text)| {
+        let name = path.strip_prefix(&prefix)?;
+        let stem = name
+            .strip_suffix(".yaml")
+            .or_else(|| name.strip_suffix(".yml"))?;
+        if stem.contains('/') {
+            return None;
+        }
+        Some((stem.to_string(), path.clone(), text.as_str()))
+    })
+}
+
+fn load_group<T: DeserializeOwned>(
+    files: &BTreeMap<String, String>,
+    sub: &str,
+    base: &str,
+    errs: &mut Vec<FieldError>,
+) -> IndexMap<String, T> {
+    let mut out = IndexMap::new();
+    for (key, path, text) in group(files, sub) {
+        if let Some(v) = parse::<T>(text, &format!("{base}/{path}"), errs) {
+            out.insert(key, v);
+        }
+    }
+    out
+}
+
+fn load_files(
+    files: &BTreeMap<String, String>,
+    base: &str,
+    mut errs: Vec<FieldError>,
+) -> Result<AppDef> {
+    let Some(src) = files.get("app.yaml") else {
+        return Err(Error::not_found("definition.app_missing")
+            .detail(format!("{base}/app.yaml is missing")));
+    };
+    let app = parse::<AppDef>(src, &format!("{base}/app.yaml"), &mut errs);
+    let models = load_group::<ModelDef>(files, "models", base, &mut errs);
+    let views = load_group::<ViewDef>(files, "views", base, &mut errs);
+    let workflows = load_group::<WorkflowDef>(files, "workflows", base, &mut errs);
+    let reports = load_group::<ReportDef>(files, "reports", base, &mut errs);
+    let notifications = load_group::<NotificationDef>(files, "notifications", base, &mut errs);
+    let jobs = load_group::<JobDef>(files, "jobs", base, &mut errs);
+    let policies = files
+        .get("policies.yaml")
+        .and_then(|t| parse_policies(t, &format!("{base}/policies.yaml"), &mut errs));
 
     let Some(mut app) = app else {
         return Err(Error::validation(errs));
@@ -79,7 +186,7 @@ pub fn load_app(dir: &Path) -> Result<AppDef> {
     merge(
         &mut app.workflows,
         workflows,
-        &base,
+        base,
         "workflows",
         "workflow",
         &mut errs,
@@ -87,7 +194,7 @@ pub fn load_app(dir: &Path) -> Result<AppDef> {
     merge(
         &mut app.reports,
         reports,
-        &base,
+        base,
         "reports",
         "report",
         &mut errs,
@@ -95,12 +202,12 @@ pub fn load_app(dir: &Path) -> Result<AppDef> {
     merge(
         &mut app.notifications,
         notifications,
-        &base,
+        base,
         "notifications",
         "notification",
         &mut errs,
     );
-    merge(&mut app.jobs, jobs, &base, "jobs", "job", &mut errs);
+    merge(&mut app.jobs, jobs, base, "jobs", "job", &mut errs);
     app.policies = policies;
     if errs.is_empty() {
         Ok(app)
@@ -153,52 +260,8 @@ fn yaml_files(dir: &Path) -> Vec<PathBuf> {
     files
 }
 
-fn load_dir<T: DeserializeOwned>(
-    dir: &Path,
-    base: &str,
-    errs: &mut Vec<FieldError>,
-) -> IndexMap<String, T> {
-    let mut out = IndexMap::new();
-    for f in yaml_files(dir) {
-        let stem = f
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or_default()
-            .to_string();
-        let ext = f.extension().and_then(|s| s.to_str()).unwrap_or("yaml");
-        let file = format!("{base}/{stem}.{ext}");
-        let src = match std::fs::read_to_string(&f) {
-            Ok(s) => s,
-            Err(e) => {
-                errs.push(FieldError::new(
-                    &file,
-                    "definition.read_failed",
-                    e.to_string(),
-                ));
-                continue;
-            }
-        };
-        if let Some(v) = parse::<T>(&src, &file, errs) {
-            out.insert(stem, v);
-        }
-    }
-    out
-}
-
-fn load_policies(file: &Path, shown: &str, errs: &mut Vec<FieldError>) -> Option<Value> {
-    let src = match std::fs::read_to_string(file) {
-        Ok(s) => s,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
-        Err(e) => {
-            errs.push(FieldError::new(
-                shown,
-                "definition.read_failed",
-                e.to_string(),
-            ));
-            return None;
-        }
-    };
-    match serde_yaml::from_str::<Value>(&src) {
+fn parse_policies(src: &str, shown: &str, errs: &mut Vec<FieldError>) -> Option<Value> {
+    match serde_yaml::from_str::<Value>(src) {
         Ok(Value::Null) => None,
         Ok(v) => Some(v),
         Err(e) => {
@@ -277,8 +340,14 @@ fn to_field_error(file: &str, e: &serde_path_to_error::Error<serde_yaml::Error>)
             None if allowed.is_empty() => "this place takes no keys".to_string(),
             None => format!("allowed keys: {}", allowed.join(", ")),
         };
+        // serde_path_to_error already ends the path at the unknown key itself.
+        let at = if segs.last().is_some_and(|s| s == name) {
+            path.clone()
+        } else {
+            format!("{path}/{name}")
+        };
         return FieldError::new(
-            format!("{path}/{name}"),
+            at,
             "definition.unknown_field",
             format!("unknown key `{name}`{line}"),
         )
