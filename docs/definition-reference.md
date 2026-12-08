@@ -294,7 +294,7 @@ model: deal
 on: crm.deal.deal_won.v1       # exact kind, or a prefix ending in `*`: crm.deal.*
 when: { amount: { gte: 10000 } }   # optional, filter language on the record ($user is not available)
 to: [owner, created_by]            # a user field of the record, created_by, updated_by, or a user uuid
-channel: inbox                     # default; or the name of a registered channel (email, sms, ...)
+channel: inbox                     # default; or a registered channel: log, email, webhook
 title: { en: "Deal won: {name}", fa: "معامله بسته شد: {name}" }
 body:  { en: "{name} closed at {amount}" }
 ```
@@ -303,7 +303,10 @@ the text always shows current values; `{field}` placeholders are filled from it.
 deduplicated and a missing recipient is skipped. `inbox` writes the in-app notification in one
 transaction; every other channel is queued as a `notify.deliver` job (retried with backoff) and
 delivered by the registered `Notifier` of that name; an unknown channel fails the job visibly instead
-of dropping the message. The server registers the log notifier; email/SMS providers plug in later.
+of dropping the message. Built-in channels: `inbox`, `log` (always on), `email` (SMTP, on when
+`SOTUN_SMTP_URL` and `SOTUN_SMTP_FROM` are set) and `webhook` (signed HTTPS POST, on when
+`SOTUN_WEBHOOK_URL` and `SOTUN_WEBHOOK_SECRET` are set; see deployment.md). SMS, Telegram and push are
+not built.
 
 ## jobs/<key>.yaml (M4)
 A capability run on a schedule, once per tenant, as the system.

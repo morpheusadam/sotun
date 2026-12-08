@@ -438,6 +438,18 @@ fn strip_location(msg: &str) -> String {
     }
 }
 
+/// serde_yaml writes a nested error as `models.note.fields.title.type: unknown variant ...`.
+/// The path is already taken from serde_path_to_error, so drop that prefix; otherwise the
+/// message no longer starts with the serde phrase and the "did you mean" hint is lost.
+/// A prefix is a run without spaces or backticks before the first `: ` (serde's own phrases,
+/// such as `invalid type: map`, contain a space and are kept).
+fn strip_yaml_path(msg: &str) -> &str {
+    match msg.split_once(": ") {
+        Some((head, tail)) if !head.is_empty() && !head.contains([' ', '`']) => tail,
+        _ => msg,
+    }
+}
+
 /// Text between backticks, in order: ``unknown field `x`, expected one of `a`, `b` `` gives x, a, b.
 fn ticked(msg: &str) -> Vec<&str> {
     msg.split('`').skip(1).step_by(2).collect()
@@ -461,7 +473,7 @@ fn to_field_error(file: &str, e: &serde_path_to_error::Error<serde_yaml::Error>)
         path.push_str(s);
     }
     let inner = e.inner();
-    let raw = strip_location(&inner.to_string());
+    let raw = strip_yaml_path(&strip_location(&inner.to_string())).to_string();
     let line = inner
         .location()
         .map(|l| format!(" (line {})", l.line()))

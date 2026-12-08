@@ -191,3 +191,69 @@ fn plugins_travel_as_text_and_modules_come_from_the_folder() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn nested_typos_keep_the_did_you_mean_hint() {
+    // serde_yaml prefixes a nested error with its dotted path (`models.note.fields.title.type: ...`);
+    // the loader must still classify it (D-FV-1).
+    let app = |field: &str| {
+        format!(
+            "app: notes\nversion: 0.1.0\ntitle: {{ en: Notes }}\nmodels:\n  note:\n    title: {{ en: Note }}\n    fields:\n      title: {field}\n"
+        )
+    };
+    let only = |text: String| {
+        let files = BTreeMap::from([("app.yaml".to_string(), text)]);
+        let e = load_app_files(&files, "apps/notes").unwrap_err();
+        assert_eq!(e.errors.len(), 1, "{:?}", e.errors);
+        e.errors[0].clone()
+    };
+
+    let f = only(app("{ type: strng }"));
+    assert_eq!(f.code, "definition.unknown_type");
+    assert_eq!(f.path, "apps/notes/app.yaml/models/note/fields/title/type");
+    assert_eq!(f.hint.as_deref(), Some("did you mean `string`?"));
+
+    let f = only(app("{ type: string, requird: true }"));
+    assert_eq!(f.code, "definition.unknown_field");
+    assert_eq!(
+        f.path,
+        "apps/notes/app.yaml/models/note/fields/title/requird"
+    );
+    assert_eq!(f.hint.as_deref(), Some("did you mean `required`?"));
+
+    let f = only(app("[string]"));
+    assert_eq!(f.code, "definition.wrong_type");
+
+    let f = only(
+        "app: notes\nversion: 0.1.0\ntitle: { en: Notes }\nmodels:\n  note:\n    fields:\n      title: { type: string }\n"
+            .to_string(),
+    );
+    assert_eq!(f.code, "definition.missing_field");
+    assert_eq!(f.path, "apps/notes/app.yaml/models/note/title");
+    assert_eq!(f.hint.as_deref(), Some("add `title:`"));
+
+    // the same inside a model file
+    let files = BTreeMap::from([
+        (
+            "app.yaml".to_string(),
+            "app: notes\nversion: 0.1.0\ntitle: { en: Notes }\n".to_string(),
+        ),
+        (
+            "models/note.yaml".to_string(),
+            "title: { en: Note }\nfields:\n  title: { type: strng }\n".to_string(),
+        ),
+    ]);
+    let e = load_app_files(&files, "apps/notes").unwrap_err();
+    let f = &e.errors[0];
+    assert_eq!(
+        (f.path.as_str(), f.code.as_str(), f.hint.as_deref()),
+        (
+            "apps/notes/models/note.yaml/fields/title/type",
+            "definition.unknown_type",
+            Some("did you mean `string`?")
+        ),
+        "{:?}",
+        e.errors
+    );
+    assert!(f.message.ends_with("(line 3)"), "{}", f.message);
+}

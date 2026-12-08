@@ -302,14 +302,14 @@ model: deal
 on: crm.deal.deal_won.v1       # exact kind, or a prefix ending in `*`: crm.deal.*
 when: { amount: { gte: 10000 } }   # optional, filter language on the record ($user is not available)
 to: [owner, created_by]            # a user field of the record, created_by, updated_by, or a user uuid
-channel: inbox                     # default; or the name of a registered channel (email, sms, ...)
+channel: inbox                     # default; or a registered channel: log, email, webhook
 title: { en: "Deal won: {name}", fa: "معامله بسته شد: {name}" }
 body:  { en: "{name} closed at {amount}" }
 ```
 
 <div dir="rtl">
 
-بعد از رویداد، رکورد با هویت سامانه خوانده می‌شود (همه‌ی فیلدها، با فیلدهای مجازی محاسبه‌شده)، پس متن همیشه مقدار فعلی را نشان می‌دهد و جاگذارهای `{field}` از آن پر می‌شوند. گیرنده‌ها بی‌تکرار می‌شوند و گیرنده‌ی خالی نادیده گرفته می‌شود. `inbox` اعلان درون‌برنامه را در یک تراکنش می‌نویسد؛ هر کانال دیگر به‌صورت کار `notify.deliver` در صف می‌رود (با تلاش دوباره و پس‌کشیدن) و `Notifier` ثبت‌شده با همان نام آن را می‌رساند. کانال ناشناخته کار را آشکارا شکست می‌دهد و پیام را بی‌سروصدا دور نمی‌ریزد. سرور فعلاً فقط اعلان‌رسان لاگ را ثبت می‌کند؛ ارائه‌دهنده‌های ایمیل و پیامک بعداً وصل می‌شوند.
+بعد از رویداد، رکورد با هویت سامانه خوانده می‌شود (همه‌ی فیلدها، با فیلدهای مجازی محاسبه‌شده)، پس متن همیشه مقدار فعلی را نشان می‌دهد و جاگذارهای `{field}` از آن پر می‌شوند. گیرنده‌ها بی‌تکرار می‌شوند و گیرنده‌ی خالی نادیده گرفته می‌شود. `inbox` اعلان درون‌برنامه را در یک تراکنش می‌نویسد؛ هر کانال دیگر به‌صورت کار `notify.deliver` در صف می‌رود (با تلاش دوباره و پس‌کشیدن) و `Notifier` ثبت‌شده با همان نام آن را می‌رساند. کانال ناشناخته کار را آشکارا شکست می‌دهد و پیام را بی‌سروصدا دور نمی‌ریزد. کانال‌های آماده: `inbox`، `log` (همیشه روشن)، `email` (SMTP، وقتی `SOTUN_SMTP_URL` و `SOTUN_SMTP_FROM` تنظیم شده باشند) و `webhook` (POST امضاشده‌ی HTTPS، وقتی `SOTUN_WEBHOOK_URL` و `SOTUN_WEBHOOK_SECRET` تنظیم شده باشند؛ deployment.md را ببینید). پیامک، تلگرام و push ساخته نشده‌اند.
 
 ## jobs/&lt;key&gt;.yaml
 

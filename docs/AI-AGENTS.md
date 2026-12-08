@@ -34,7 +34,7 @@ and CLI calls (`sotun call sotun.app.draft '<json>'`).
 
 ```json
 { "files": {
-    "app.yaml": "app: notes\nversion: 0.1.0\ntitle: { en: Notes }\nmodels:\n  note:\n    fields:\n      title: { type: string, required: true }\n",
+    "app.yaml": "app: notes\nversion: 0.1.0\ntitle: { en: Notes }\nmodels:\n  note:\n    title: { en: Note }\n    fields:\n      title: { type: string, required: true }\n",
     "policies.yaml": "permit:\n  - roles: [member]\n    capabilities: [notes.note.*]\n"
 } }
 ```
@@ -48,13 +48,14 @@ time, not a patch: anything missing from `files` is removed from the app. To evo
 ### Draft: precise errors
 
 A bad definition answers `isError: true` with a problem JSON (`code: validation.failed`) holding one
-entry per problem, all at once:
+entry per problem. Shape problems (bad YAML, an unknown key or type, a missing key) come first, the
+first one of each file; once every file parses, all rule problems come back at once:
 
 ```json
 { "code": "validation.failed", "errors": [
   { "path": "apps/notes/models/note.yaml/fields/title/type",
     "code": "definition.unknown_type",
-    "message": "unknown field type `strng`",
+    "message": "`strng` is not allowed here (line 3)",
     "hint": "did you mean `string`?" } ] }
 ```
 
@@ -151,6 +152,7 @@ title: { en: Notes, fa: یادداشت‌ها }
 depends_on: []                   # apps this one references, e.g. [shop]
 models:                          # a model may also live in models/<key>.yaml
   note:
+    title: { en: Note, fa: یادداشت }   # required: the model's label
     display: title
     fields:
       title:  { type: string, required: true, max: 200 }

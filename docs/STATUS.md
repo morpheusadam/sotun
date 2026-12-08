@@ -59,6 +59,41 @@ What each pillar covers, with its tests:
 - **`sotun dev`**: 53 unit tests (diff, debounce, watcher with poll fallback, en/fa errors, routes, Host and remote-database guards). One Postgres reload test covers a new field and model, a broken save, revert, destructive warning, and model removal. 8 web tests cover live reload.
 - **Batteries**: 15 files unit tests, 8 files and 8 search integration tests, 5 notify unit tests and 5 channel integration tests.
 
+### Final verification (2026-12-08, fresh clone of `a1e5baa`)
+
+A fresh clone of `main` was built and tested on Fedora. `sotun serve` then ran with the bundled apps
+against the dev database and was driven over REST, `/cap`, MCP and the sync endpoints.
+
+| Area | Result |
+|---|---|
+| Gate on the clone | fmt, clippy `-D warnings`, `tools/test_db.sh cargo test --workspace` (423 passed, 0 failed, 72 test binaries), release build, web test (33 tests in 5 files) and web build: all pass |
+| Accounting over REST | a balanced entry (1500.25) is accepted and an unbalanced one answers 422; lines get their signed amount; a line with both debit and credit answers 422; a duplicate `line_no` answers 409; post works, a second post answers 409; a stale `If-Match` answers 412; a read-only field answers 422; the trial balance adds up |
+| Platform | sign-in, tokens, tenant isolation, idempotent seed, OpenAPI, MCP |
+| Sync | pull, push, duplicate `op_id`, `lww_lost`, `clock_skew`, reserved app refused, conflicts, cursor paging |
+| Files | upload, list, download, error answers, another user's file refused, delete, a `file` field |
+| Search | `q` full-text search after a restart, a bad search answers 400, `no_fulltext` on a model without search |
+| Notifications | the signed webhook channel delivered 3 of 3 events and the receiver accepted every signature |
+| App from prompt | list, describe, source, draft and dry run; apply without operator answers 403; apply as operator passes its 3 checks |
+| WASM plugins | 5 of 5 smoke checks |
+| `sotun dev` | 8 of 8 smoke checks |
+| SQLite | the accounting app through the engine on a file database gives the same answers as Postgres: computed `imbalance` and `signed`, the `balanced` and `one_side_only` constraints, the unique `entry` + `line_no`, the `post` workflow |
+
+Found and fixed on `fv/final-verify` (D-FV-1); with the fixes the workspace test gives 426 passed, 0 failed,
+73 test binaries:
+- A nested definition error (a typo in a field type or key) lost its code and its "did you mean" hint
+  and came back as `definition.parse`.
+- The app examples in both agent guides had a model without its required `title`, so copying them
+  failed `sotun.app.draft`. A test now loads and validates those examples.
+- The reference listed email/SMS as future channels; it now lists `inbox`, `log`, `email` and
+  `webhook`.
+
+Notes:
+- The engine fills stored computed fields, not the store. A write that bypasses the engine (a direct
+  `RecordStore` call) leaves them empty, and a `check` on an empty value passes. Every door goes
+  through the engine.
+- The bundled apps use none of the M8 features (sync rules, plugins, `file` fields, search, channels);
+  those were exercised with test apps.
+
 ### Not done (honest list)
 
 The engine:

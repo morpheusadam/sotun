@@ -30,7 +30,7 @@
 
 ```json
 { "files": {
-    "app.yaml": "app: notes\nversion: 0.1.0\ntitle: { en: Notes }\nmodels:\n  note:\n    fields:\n      title: { type: string, required: true }\n",
+    "app.yaml": "app: notes\nversion: 0.1.0\ntitle: { en: Notes }\nmodels:\n  note:\n    title: { en: Note }\n    fields:\n      title: { type: string, required: true }\n",
     "policies.yaml": "permit:\n  - roles: [member]\n    capabilities: [notes.note.*]\n"
 } }
 ```
@@ -39,13 +39,13 @@
 
 ### پیش‌نویس: خطای دقیق
 
-تعریف نادرست جواب `isError: true` با یک problem JSON (`code: validation.failed`) می‌دهد که **همه‌ی** مشکل‌ها را یک‌جا فهرست می‌کند:
+تعریف نادرست جواب `isError: true` با یک problem JSON (`code: validation.failed`) می‌دهد که برای هر مشکل یک ردیف دارد. اول مشکل‌های شکل (YAML خراب، کلید یا نوع ناشناخته، کلید جاافتاده) می‌آیند، از هر فایل اولین مشکل؛ وقتی همه‌ی فایل‌ها خوانده شدند، همه‌ی مشکل‌های قاعده یک‌جا برمی‌گردند:
 
 ```json
 { "code": "validation.failed", "errors": [
   { "path": "apps/notes/models/note.yaml/fields/title/type",
     "code": "definition.unknown_type",
-    "message": "unknown field type `strng`",
+    "message": "`strng` is not allowed here (line 3)",
     "hint": "did you mean `string`?" } ] }
 ```
 
@@ -109,6 +109,7 @@ title: { en: Notes, fa: یادداشت‌ها }
 depends_on: []                   # برنامه‌هایی که به آن‌ها ارجاع می‌دهد، مثلاً [shop]
 models:                          # مدل را می‌شود در models/<key>.yaml هم نوشت
   note:
+    title: { en: Note, fa: یادداشت }   # الزامی: برچسب مدل
     display: title
     fields:
       title:  { type: string, required: true, max: 200 }
