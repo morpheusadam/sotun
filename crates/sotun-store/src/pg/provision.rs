@@ -10,8 +10,8 @@
 use std::future::Future;
 use std::time::{Duration, Instant};
 
-use sqlx::postgres::PgListener;
 use sotun_types::{Error, Principal, Result};
+use sqlx::postgres::PgListener;
 use sqlx::{AssertSqlSafe, Row};
 use uuid::Uuid;
 
@@ -28,9 +28,8 @@ const POLL: Duration = Duration::from_millis(250);
 const SCAN_EVERY: Duration = Duration::from_secs(10);
 
 fn provisioning() -> Error {
-    let mut e = Error::new(503, "store.provisioning").detail(
-        "this workspace's tables are being prepared; retry in a few seconds",
-    );
+    let mut e = Error::new(503, "store.provisioning")
+        .detail("this workspace's tables are being prepared; retry in a few seconds");
     e.retry_after_secs = Some(2);
     e
 }

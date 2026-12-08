@@ -407,12 +407,15 @@ async fn check_refs(
         );
         let row = bound!(sql, binds).fetch_optional(&mut *conn).await.db()?;
         let path = format!("/fields/{k}");
+        // missing, archived or outside the condition: one code and one text (SEC-9b)
+        let msg = f
+            .ref_message
+            .as_ref()
+            .map(|m| m.get("en").to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| format!("`{k}` points at a record that is not allowed here"));
         let Some(row) = row else {
-            errs.push(fe(
-                path,
-                "validation.ref_missing",
-                format!("`{k}` points at a record that does not exist"),
-            ));
+            errs.push(fe(path, "validation.ref_rejected", msg));
             continue;
         };
         let live = row
@@ -426,14 +429,6 @@ async fn check_refs(
             .unwrap_or(0)
             != 0;
         if !live || !ok {
-            let msg = f
-                .ref_message
-                .as_ref()
-                .map(|m| m.get("en").to_string())
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| {
-                    format!("`{k}` points at a record that is archived or not allowed here")
-                });
             errs.push(fe(path, "validation.ref_rejected", msg));
         }
     }

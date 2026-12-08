@@ -26,6 +26,7 @@ fn who(tenant: Uuid) -> Principal {
         tenant_id: Some(tenant),
         roles: vec!["owner".into()],
         operator: false,
+        ..Default::default()
     }
 }
 
@@ -400,6 +401,96 @@ async fn ref_where_rejects_a_record_outside_the_condition() {
         .unwrap_err();
     assert_eq!(first(&err).1, "validation.ref_rejected", "{err:?}");
     assert_eq!(totals(&st, &p, e).await.1, json!(2));
+}
+
+#[tokio::test]
+async fn a_missing_ref_where_target_gets_the_same_code_and_text() {
+    // SEC-9b: missing, archived and outside-the-condition targets are indistinguishable
+    let st = mem().await;
+    let p = who(Uuid::now_v7());
+    let closed = new(
+        &st,
+        &p,
+        "account",
+        json!({ "name": "Old", "active": false }),
+    )
+    .await;
+    let e = new(&st, &p, "entry", json!({})).await;
+    let outside = create(&st, &p, "line", json!({ "entry": e, "account": closed }))
+        .await
+        .unwrap_err();
+    let missing = create(
+        &st,
+        &p,
+        "line",
+        json!({ "entry": e, "account": Uuid::now_v7() }),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(first(&missing), first(&outside), "{missing:?}");
+    assert_eq!(missing.errors[0].message, outside.errors[0].message);
+}
+
+#[tokio::test]
+async fn writing_a_child_outside_the_scope_is_not_found_and_leaves_the_parent_alone() {
+    // SEC-9c: the scoped existence check runs before any link logic
+    let st = mem().await;
+    let p = who(Uuid::now_v7());
+    let mine = new(&st, &p, "account", json!({ "name": "Mine" })).await;
+    let theirs = new(&st, &p, "account", json!({ "name": "Theirs" })).await;
+    let e = new(&st, &p, "entry", json!({})).await;
+    let other = new(&st, &p, "entry", json!({})).await;
+    new(
+        &st,
+        &p,
+        "line",
+        json!({ "entry": e, "account": mine, "amount": "1.00" }),
+    )
+    .await;
+    let hidden = new(
+        &st,
+        &p,
+        "line",
+        json!({ "entry": e, "account": theirs, "amount": "2.00" }),
+    )
+    .await;
+    let scoped = Access {
+        scope: Some(sotun_model::Filter::from_value(&json!({ "account": mine })).unwrap()),
+        ..acc()
+    };
+    let before = totals(&st, &p, other).await;
+    let version = get(&st, &p, "line", hidden).await["version"]
+        .as_i64()
+        .unwrap();
+    let err = st
+        .update(
+            &p,
+            &m("line"),
+            hidden,
+            version,
+            &rec(json!({ "entry": other })),
+            &scoped,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (err.status, err.code.as_str()),
+        (404, "record.not_found"),
+        "{err:?}"
+    );
+    assert_eq!(totals(&st, &p, e).await, (json!("3.00"), json!(2)));
+    assert_eq!(totals(&st, &p, other).await, before);
+    delete(&st, &p, "line", hidden).await.unwrap();
+    let err = st
+        .restore(&p, &m("line"), hidden, &scoped)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (err.status, err.code.as_str()),
+        (404, "record.not_found"),
+        "{err:?}"
+    );
+    assert_eq!(totals(&st, &p, e).await, (json!("1.00"), json!(1)));
 }
 
 #[tokio::test]

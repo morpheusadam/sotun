@@ -1133,6 +1133,37 @@ impl SqliteStore {
         Ok(rec)
     }
 
+    /// The target row must be inside the caller's scope before any link logic runs, so a caller
+    /// who may not touch the row learns nothing about its parent (`parent.locked`, inherited or
+    /// roll-up checks) and the parent is never recomputed for it (SEC-9c, the same rule as
+    /// `pg::lock_in_scope`; `begin immediate` already serialises writers, so no row lock). No
+    /// version or archive condition on purpose: `miss` still reports those conflicts afterwards.
+    async fn require_in_scope(
+        &self,
+        conn: &mut SqliteConnection,
+        tenant: &str,
+        m: &ModelRef,
+        model: &ModelDef,
+        id: Uuid,
+        a: &Access,
+    ) -> Result<()> {
+        let mut binds = vec![Val::Text(tenant.to_string()), Val::Text(id.to_string())];
+        let mut wh = "r.\"tenant_id\" = ?1 and r.\"id\" = ?2".to_string();
+        if let Some(s) = scope_sql(model, a, &mut binds)? {
+            wh.push_str(&format!(" and ({s})"));
+        }
+        let sql = format!(
+            "select 1 as x from {} r where {wh}",
+            q(&self.catalog.table(m))
+        );
+        bound!(sql, binds)
+            .fetch_optional(&mut *conn)
+            .await
+            .db()?
+            .map(|_| ())
+            .ok_or_else(|| Error::not_found("record.not_found"))
+    }
+
     #[allow(clippy::too_many_arguments)]
     async fn update_tx(
         &self,
@@ -1147,6 +1178,8 @@ impl SqliteStore {
     ) -> Result<Record> {
         let (app, model) = self.catalog.model(m)?;
         let tenant_s = tenant.to_string();
+        self.require_in_scope(conn, &tenant_s, m, model, id, a)
+            .await?;
         let extra = link::before_update(conn, &self.catalog, &tenant_s, m, id, patch).await?;
         let mut engine = a.engine_fields.clone();
         engine.extend(extra);
@@ -1291,6 +1324,8 @@ impl SqliteStore {
         }
         let fields = out_fields(model, a, None, true)?;
         let tenant_s = tenant.to_string();
+        self.require_in_scope(conn, &tenant_s, m, model, id, a)
+            .await?;
         link::before_remove(conn, &self.catalog, &tenant_s, m, id).await?;
         let who = p.user_id.map_or(Val::Null, |u| Val::Text(u.to_string()));
         let mut binds = vec![Val::Text(tenant.to_string()), Val::Text(id.to_string())];

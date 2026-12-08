@@ -135,7 +135,10 @@ mod tests {
     fn owner_url_is_none_when_unset() {
         let c = cfg(&[APP]);
         assert_eq!(c.owner_url(), None);
-        assert!(c.owner_database_url.is_empty(), "no fallback to the app URL");
+        assert!(
+            c.owner_database_url.is_empty(),
+            "no fallback to the app URL"
+        );
         assert!(c.require_owner_url().is_err());
         let c = cfg(&[APP, ("SOTUN_OWNER_DATABASE_URL", "postgres://owner@h/db")]);
         assert_eq!(c.owner_url(), Some("postgres://owner@h/db"));

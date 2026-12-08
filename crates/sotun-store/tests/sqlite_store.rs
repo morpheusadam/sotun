@@ -23,6 +23,7 @@ fn who(tenant: Uuid) -> Principal {
         tenant_id: Some(tenant),
         roles: vec!["owner".into()],
         operator: false,
+        ..Default::default()
     }
 }
 

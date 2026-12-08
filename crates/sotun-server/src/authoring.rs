@@ -817,11 +817,7 @@ async fn app_apply(ctx: &Ctx, input: &Value) -> Result<Value> {
         ));
     }
 
-    let store = PgStore::new(
-        (*pool).clone(),
-        owner.clone(),
-        c.catalog.clone(),
-    );
+    let store = PgStore::new((*pool).clone(), owner.clone(), c.catalog.clone());
     let plan = store.plan_tenant(tenant).await?;
     let destructive = plan
         .steps
@@ -888,13 +884,9 @@ async fn app_apply(ctx: &Ctx, input: &Value) -> Result<Value> {
         Some(blocking(move || install(&apps_dir, &key2, &files2)).await??)
     };
 
-    let migrated = match PgStore::new(
-        (*pool).clone(),
-        owner.clone(),
-        c.catalog.clone(),
-    )
-    .migrate_tenant(tenant, allow_destructive)
-    .await
+    let migrated = match PgStore::new((*pool).clone(), owner.clone(), c.catalog.clone())
+        .migrate_tenant(tenant, allow_destructive)
+        .await
     {
         Ok(p) => p,
         Err(e) => {

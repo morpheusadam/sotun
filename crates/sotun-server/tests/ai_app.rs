@@ -96,10 +96,7 @@ async fn make_operator(h: &Harness, a: &Actor) -> Actor {
     let token = sotun_auth::service::open_session(&h.pool, a.user_id, None, None)
         .await
         .expect("session");
-    Actor {
-        token,
-        ..a.clone()
-    }
+    Actor { token, ..a.clone() }
 }
 
 fn error_paths(problem: &Value) -> Vec<String> {
@@ -735,15 +732,27 @@ async fn policies_that_reach_beyond_the_app_are_refused() {
     let v = ok(&h, &a, "sotun__app__draft", json!({ "files": own })).await;
     assert_eq!(v["warnings"], json!([]), "{v}");
     let op = make_operator(&h, &a).await;
-    for caps in ["\"*\", \"notes.note.list\"", "\"sotun.tenant.*\"", "\"shop.*\""] {
+    for caps in [
+        "\"*\", \"notes.note.list\"",
+        "\"sotun.tenant.*\"",
+        "\"shop.*\"",
+    ] {
         let wide = json!({ "app.yaml": NOTES_APP, "policies.yaml": format!("permit:
   - roles: [member]
     capabilities: [{caps}]
 ") });
-        let p = fails(&h, &a, "sotun__app__draft", json!({ "files": wide.clone() })).await;
+        let p = fails(
+            &h,
+            &a,
+            "sotun__app__draft",
+            json!({ "files": wide.clone() }),
+        )
+        .await;
         assert_eq!(p["code"], "validation.failed", "{p}");
         assert!(
-            p["errors"].to_string().contains("policy.foreign_capability"),
+            p["errors"]
+                .to_string()
+                .contains("policy.foreign_capability"),
             "{p}"
         );
         assert!(
@@ -753,7 +762,13 @@ async fn policies_that_reach_beyond_the_app_are_refused() {
             "{p}"
         );
         // the dry run and a real apply by an operator are refused the same way
-        let d = fails(&h, &a, "sotun__app__apply", json!({ "files": wide.clone() })).await;
+        let d = fails(
+            &h,
+            &a,
+            "sotun__app__apply",
+            json!({ "files": wide.clone() }),
+        )
+        .await;
         assert_eq!(d["code"], "validation.failed", "{d}");
         let r = fails(
             &h,

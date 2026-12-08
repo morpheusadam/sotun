@@ -129,7 +129,10 @@ impl PgStore {
             ("lock timeout", "set local lock_timeout = '15s'".to_string()),
             // The owner role has no statement timeout of its own; make sure a long backfill or
             // rewrite is not cut by a role/database default.
-            ("statement timeout", "set local statement_timeout = 0".to_string()),
+            (
+                "statement timeout",
+                "set local statement_timeout = 0".to_string(),
+            ),
             (
                 "create schema",
                 format!("create schema if not exists {}", q(&schema)),
@@ -694,7 +697,10 @@ async fn lock_in_scope(tx: &mut Tx, shape: &Shape<'_>, id: Uuid, a: &Access) -> 
     if let Some(s) = scope_sql(shape.model, a, &mut binds)? {
         wh.push_str(&format!(" and ({s})"));
     }
-    let sql = format!("select 1 as x from {} r where {wh} for update", shape.table());
+    let sql = format!(
+        "select 1 as x from {} r where {wh} for update",
+        shape.table()
+    );
     let row = apply(sqlx::query(AssertSqlSafe(sql)), &binds)
         .fetch_optional(tx.conn())
         .await?;

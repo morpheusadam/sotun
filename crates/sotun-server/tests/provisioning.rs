@@ -52,9 +52,15 @@ fn provisioner(h: &Harness) -> PgStore {
 
 /// A temp apps dir holding only the `ledger` fixture (plus a policies file when given).
 fn ledger_dir(policies: Option<&str>) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("sotun-prov-{}", uniq())).join("ledger");
+    let dir = std::env::temp_dir()
+        .join(format!("sotun-prov-{}", uniq()))
+        .join("ledger");
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::copy(common::fixtures().join("ledger/app.yaml"), dir.join("app.yaml")).unwrap();
+    std::fs::copy(
+        common::fixtures().join("ledger/app.yaml"),
+        dir.join("app.yaml"),
+    )
+    .unwrap();
     if let Some(p) = policies {
         std::fs::write(dir.join("policies.yaml"), p).unwrap();
     }
@@ -101,16 +107,28 @@ async fn kernel_without_owner_serves_a_provisioned_tenant() {
     let n = without_owner(&h);
     let c = n.customer(&a, "second").await;
     let id = c["id"].as_str().expect("id").to_string();
-    let (s, v) = n.get(&a, &Harness::url(&a, &format!("shop/customer/{id}"))).await;
+    let (s, v) = n
+        .get(&a, &Harness::url(&a, &format!("shop/customer/{id}")))
+        .await;
     assert_eq!(s, StatusCode::OK, "{v}");
     let (s, v) = n
-        .patch(&a, "customer", &id, c["version"].as_i64().unwrap(), json!({ "name": "renamed" }))
+        .patch(
+            &a,
+            "customer",
+            &id,
+            c["version"].as_i64().unwrap(),
+            json!({ "name": "renamed" }),
+        )
         .await;
     assert_eq!(s, StatusCode::OK, "{v}");
     let (s, _, v) = list_customers(&n, &a).await;
     assert_eq!(s, StatusCode::OK, "{v}");
     assert_eq!(v["items"].as_array().map(Vec::len), Some(2), "{v}");
-    assert_eq!(requests_for(&h, a.tenant_id).await, 0, "no request for a current tenant");
+    assert_eq!(
+        requests_for(&h, a.tenant_id).await,
+        0,
+        "no request for a current tenant"
+    );
 }
 
 #[tokio::test]
@@ -123,11 +141,22 @@ async fn fresh_tenant_gets_503_then_the_provisioner_makes_it_work() {
     assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE, "{v}");
     assert_eq!(v["code"], "store.provisioning", "{v}");
     assert!(hd.contains_key("retry-after"), "Retry-After is set: {hd:?}");
-    assert_eq!(requests_for(&h, a.tenant_id).await, 1, "the request is queued");
+    assert_eq!(
+        requests_for(&h, a.tenant_id).await,
+        1,
+        "the request is queued"
+    );
 
-    let done = provisioner(&h).run_provision_once().await.expect("run once");
+    let done = provisioner(&h)
+        .run_provision_once()
+        .await
+        .expect("run once");
     assert!(done.contains(&a.tenant_id), "provisioned: {done:?}");
-    assert_eq!(requests_for(&h, a.tenant_id).await, 0, "the request is cleared");
+    assert_eq!(
+        requests_for(&h, a.tenant_id).await,
+        0,
+        "the request is cleared"
+    );
     let (s, _, v) = list_customers(&n, &a).await;
     assert_eq!(s, StatusCode::OK, "{v}");
 }
@@ -173,11 +202,20 @@ async fn a_stale_schema_is_refreshed_by_the_provisioner_not_the_server() {
     let (s, _, v) = list_customers(&n, &a).await;
     assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE, "{v}");
     assert_eq!(requests_for(&h, a.tenant_id).await, 1);
-    provisioner(&h).run_provision_once().await.expect("run once");
+    provisioner(&h)
+        .run_provision_once()
+        .await
+        .expect("run once");
     let (s, _, v) = list_customers(&n, &a).await;
     assert_eq!(s, StatusCode::OK, "{v}");
     // and a second pass finds nothing to do
-    assert!(provisioner(&h).run_provision_once().await.unwrap().is_empty());
+    assert!(
+        provisioner(&h)
+            .run_provision_once()
+            .await
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[tokio::test]
@@ -188,13 +226,22 @@ async fn a_member_cannot_file_a_request_for_another_workspace() {
     let insert = "insert into sotun.provision_requests (tenant_id) values ($1)";
     // as a member of A: own workspace is fine, B is refused by the policy
     let mut tx = sotun_db::begin(&h.pool, &principal(&a)).await.unwrap();
-    let own = sqlx::query(insert).bind(a.tenant_id).execute(tx.conn()).await;
+    let own = sqlx::query(insert)
+        .bind(a.tenant_id)
+        .execute(tx.conn())
+        .await;
     assert!(own.is_ok(), "own workspace: {own:?}");
     tx.commit().await.unwrap();
     let mut tx = sotun_db::begin(&h.pool, &principal(&a)).await.unwrap();
-    let other = sqlx::query(insert).bind(b.tenant_id).execute(tx.conn()).await;
+    let other = sqlx::query(insert)
+        .bind(b.tenant_id)
+        .execute(tx.conn())
+        .await;
     let msg = format!("{other:?}");
-    assert!(other.is_err() && msg.contains("row-level security"), "foreign workspace: {msg}");
+    assert!(
+        other.is_err() && msg.contains("row-level security"),
+        "foreign workspace: {msg}"
+    );
     drop(tx);
     assert_eq!(requests_for(&h, b.tenant_id).await, 0);
     // the runtime role can neither read nor change the queue
@@ -248,11 +295,28 @@ permit:
     when: { owner: true }
 "#;
 
-async fn ledger(h: &Harness, a: &Actor, method: Method, rest: &str, v: Option<i64>, body: Option<Value>) -> (StatusCode, Value) {
+async fn ledger(
+    h: &Harness,
+    a: &Actor,
+    method: Method,
+    rest: &str,
+    v: Option<i64>,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
     let ifm = v.map(|v| format!("\"{v}\""));
-    let hdrs: Vec<(&str, &str)> = ifm.as_deref().map(|s| ("if-match", s)).into_iter().collect();
+    let hdrs: Vec<(&str, &str)> = ifm
+        .as_deref()
+        .map(|s| ("if-match", s))
+        .into_iter()
+        .collect();
     let (s, _, r) = h
-        .send(method, &Harness::url(a, &format!("ledger/{rest}")), Some(&a.token), &hdrs, body)
+        .send(
+            method,
+            &Harness::url(a, &format!("ledger/{rest}")),
+            Some(&a.token),
+            &hdrs,
+            body,
+        )
         .await;
     (s, r)
 }
@@ -266,43 +330,139 @@ async fn updating_a_child_you_do_not_own_is_not_found_and_leaves_the_parent_alon
     let o = l.actor("sec9c-o").await;
     let m = l.member(&o, "sec9c-m", &["member"]).await;
 
-    let (s, e) = ledger(&l, &o, Method::POST, "entry", None, Some(json!({ "memo": "E" }))).await;
+    let (s, e) = ledger(
+        &l,
+        &o,
+        Method::POST,
+        "entry",
+        None,
+        Some(json!({ "memo": "E" })),
+    )
+    .await;
     assert_eq!(s, StatusCode::CREATED, "{e}");
     let e_id = e["id"].as_str().unwrap().to_string();
-    let (s, line) = ledger(&l, &o, Method::POST, "line", None, Some(json!({ "entry": e_id, "amount": "5.00" }))).await;
+    let (s, line) = ledger(
+        &l,
+        &o,
+        Method::POST,
+        "line",
+        None,
+        Some(json!({ "entry": e_id, "amount": "5.00" })),
+    )
+    .await;
     assert_eq!(s, StatusCode::CREATED, "{line}");
     let line_id = line["id"].as_str().unwrap().to_string();
 
     // control: the member edits a line of their own
-    let (s, mine) = ledger(&l, &m, Method::POST, "line", None, Some(json!({ "entry": e_id, "amount": "1.00" }))).await;
+    let (s, mine) = ledger(
+        &l,
+        &m,
+        Method::POST,
+        "line",
+        None,
+        Some(json!({ "entry": e_id, "amount": "1.00" })),
+    )
+    .await;
     assert_eq!(s, StatusCode::CREATED, "{mine}");
     let mine_id = mine["id"].as_str().unwrap();
     let mv = version(&l, &m, &format!("line/{mine_id}")).await;
-    let (s, r) = ledger(&l, &m, Method::PATCH, &format!("line/{mine_id}"), Some(mv), Some(json!({ "amount": "2.00" }))).await;
+    let (s, r) = ledger(
+        &l,
+        &m,
+        Method::PATCH,
+        &format!("line/{mine_id}"),
+        Some(mv),
+        Some(json!({ "amount": "2.00" })),
+    )
+    .await;
     assert_eq!(s, StatusCode::OK, "{r}");
 
     // someone else's line while the entry is open: not found
     let v = Some(version(&l, &o, &format!("line/{line_id}")).await);
-    let (s, r) = ledger(&l, &m, Method::PATCH, &format!("line/{line_id}"), v, Some(json!({ "amount": "9.00" }))).await;
-    assert_eq!((s, r["code"].as_str()), (StatusCode::NOT_FOUND, Some("record.not_found")), "{r}");
+    let (s, r) = ledger(
+        &l,
+        &m,
+        Method::PATCH,
+        &format!("line/{line_id}"),
+        v,
+        Some(json!({ "amount": "9.00" })),
+    )
+    .await;
+    assert_eq!(
+        (s, r["code"].as_str()),
+        (StatusCode::NOT_FOUND, Some("record.not_found")),
+        "{r}"
+    );
 
     // a line the owner deleted: a stranger cannot restore it either
-    let (s, gone) = ledger(&l, &o, Method::POST, "line", None, Some(json!({ "entry": e_id, "amount": "3.00" }))).await;
+    let (s, gone) = ledger(
+        &l,
+        &o,
+        Method::POST,
+        "line",
+        None,
+        Some(json!({ "entry": e_id, "amount": "3.00" })),
+    )
+    .await;
     assert_eq!(s, StatusCode::CREATED, "{gone}");
     let gone_id = gone["id"].as_str().unwrap().to_string();
     let gv = version(&l, &o, &format!("line/{gone_id}")).await;
-    let (s, r) = ledger(&l, &o, Method::DELETE, &format!("line/{gone_id}"), Some(gv), None).await;
+    let (s, r) = ledger(
+        &l,
+        &o,
+        Method::DELETE,
+        &format!("line/{gone_id}"),
+        Some(gv),
+        None,
+    )
+    .await;
     assert!(s.is_success(), "owner delete: {s} {r}");
 
     // post the entry: its lines are locked ("parent not editable"), which a stranger must not learn
-    let (s, p) = ledger(&l, &o, Method::PATCH, &format!("entry/{e_id}"), Some(version(&l, &o, &format!("entry/{e_id}")).await), Some(json!({ "status": "posted" }))).await;
+    let (s, p) = ledger(
+        &l,
+        &o,
+        Method::PATCH,
+        &format!("entry/{e_id}"),
+        Some(version(&l, &o, &format!("entry/{e_id}")).await),
+        Some(json!({ "status": "posted" })),
+    )
+    .await;
     assert_eq!(s, StatusCode::OK, "{p}");
-    let (s, r) = ledger(&l, &m, Method::PATCH, &format!("line/{line_id}"), v, Some(json!({ "amount": "9.00" }))).await;
-    assert_eq!((s, r["code"].as_str()), (StatusCode::NOT_FOUND, Some("record.not_found")), "no parent leak: {r}");
+    let (s, r) = ledger(
+        &l,
+        &m,
+        Method::PATCH,
+        &format!("line/{line_id}"),
+        v,
+        Some(json!({ "amount": "9.00" })),
+    )
+    .await;
+    assert_eq!(
+        (s, r["code"].as_str()),
+        (StatusCode::NOT_FOUND, Some("record.not_found")),
+        "no parent leak: {r}"
+    );
     let (s, r) = ledger(&l, &m, Method::DELETE, &format!("line/{line_id}"), v, None).await;
-    assert_eq!((s, r["code"].as_str()), (StatusCode::NOT_FOUND, Some("record.not_found")), "delete: {r}");
-    let (s, r) = ledger(&l, &m, Method::POST, &format!("line/{gone_id}/restore"), None, None).await;
-    assert_eq!((s, r["code"].as_str()), (StatusCode::NOT_FOUND, Some("record.not_found")), "restore: {r}");
+    assert_eq!(
+        (s, r["code"].as_str()),
+        (StatusCode::NOT_FOUND, Some("record.not_found")),
+        "delete: {r}"
+    );
+    let (s, r) = ledger(
+        &l,
+        &m,
+        Method::POST,
+        &format!("line/{gone_id}/restore"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(
+        (s, r["code"].as_str()),
+        (StatusCode::NOT_FOUND, Some("record.not_found")),
+        "restore: {r}"
+    );
 }
 
 #[tokio::test]
@@ -313,23 +473,54 @@ async fn the_parent_row_is_never_locked_for_a_child_outside_the_scope() {
     let l = rebuild(&h, cfg);
     let o = l.actor("sec9c-lo").await;
     let m = l.member(&o, "sec9c-lm", &["member"]).await;
-    let (_, e) = ledger(&l, &o, Method::POST, "entry", None, Some(json!({ "memo": "E" }))).await;
+    let (_, e) = ledger(
+        &l,
+        &o,
+        Method::POST,
+        "entry",
+        None,
+        Some(json!({ "memo": "E" })),
+    )
+    .await;
     let e_id = e["id"].as_str().unwrap().to_string();
-    let (s, line) = ledger(&l, &o, Method::POST, "line", None, Some(json!({ "entry": e_id, "amount": "5.00" }))).await;
+    let (s, line) = ledger(
+        &l,
+        &o,
+        Method::POST,
+        "line",
+        None,
+        Some(json!({ "entry": e_id, "amount": "5.00" })),
+    )
+    .await;
     assert_eq!(s, StatusCode::CREATED, "{line}");
     let line_id = line["id"].as_str().unwrap().to_string();
 
     // another connection holds the parent: a request that tried to lock it would wait here
     let schema = format!("t_{}", o.tenant_id.simple());
-    let lock = format!("select 1 from \"{schema}\".\"ledger_entry\" where id = '{e_id}'::uuid for update");
+    let lock =
+        format!("select 1 from \"{schema}\".\"ledger_entry\" where id = '{e_id}'::uuid for update");
     let mut held = h.owner.begin().await.unwrap();
-    sqlx::query(sqlx::AssertSqlSafe(lock.clone())).execute(&mut *held).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(lock.clone()))
+        .execute(&mut *held)
+        .await
+        .unwrap();
     let path = format!("line/{line_id}");
-    let call = ledger(&l, &m, Method::PATCH, &path, Some(version(&l, &o, &path).await), Some(json!({ "amount": "9.00" })));
+    let call = ledger(
+        &l,
+        &m,
+        Method::PATCH,
+        &path,
+        Some(version(&l, &o, &path).await),
+        Some(json!({ "amount": "9.00" })),
+    );
     let (s, r) = tokio::time::timeout(Duration::from_secs(6), call)
         .await
         .expect("answered without waiting for the parent lock");
-    assert_eq!((s, r["code"].as_str()), (StatusCode::NOT_FOUND, Some("record.not_found")), "{r}");
+    assert_eq!(
+        (s, r["code"].as_str()),
+        (StatusCode::NOT_FOUND, Some("record.not_found")),
+        "{r}"
+    );
     held.rollback().await.unwrap();
 
     // and nothing is left locked afterwards
