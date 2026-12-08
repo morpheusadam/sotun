@@ -1,6 +1,6 @@
 # Status
 
-## Current state (2026-12-08, M8 integrated on `main`)
+## Current state (2026-12-08, M8 and the SEC fixes integrated on `main`)
 
 M1-M7 built the PostgreSQL server edition: one definition language, REST, MCP and CLI doors, workflows, computed fields, reports, import/export, the web UI kit and three reference apps. M8 adds most of the pillars of [VISION.md](VISION.md) on top of it. Six M8 branches (`m8/sqlite`, `m8/sync`, `m8/wasm`, `m8/ai-app`, `m8/dev`, `m8/batteries`) were merged into `m8/integrate` on top of parent links and roll-ups (D-M8-13). The SQLite port of parent links was finished there (D-M8-INT-2), and the result was fast-forwarded to `main` (D-M8-INT-1).
 
@@ -12,10 +12,10 @@ All of these ran on Fedora (4 cores, 15 GB) against the dev Postgres. They are t
 |---|---|---|
 | Format | pass | `cargo fmt --all --check` |
 | Lint | pass, 0 warnings | `cargo clippy --workspace --all-targets -j 4 -- -D warnings` |
-| Rust tests | **423 passed, 0 failed, 0 ignored**, no database test skipped | `tools/test_db.sh cargo test --workspace -j 4` |
+| Rust tests | **521 passed, 0 failed, 0 ignored**, no database test skipped (M8 + SEC fixes; the M8 commit alone had 423) | `tools/test_db.sh cargo test --workspace -j 4` |
 | Web | 33 vitest tests in 5 files passed; `tsc -b && vite build` clean | `pnpm install --frozen-lockfile`, `pnpm test`, `pnpm build` in `web/` |
 
-Rust tests per crate:
+Rust tests per crate on the M8 commit (before the SEC merge added 98 tests, most of them in `sotun-server`; SQLite now has 31):
 
 | Crate | Tests | Crate | Tests |
 |---|---|---|---|
@@ -29,6 +29,35 @@ Rust tests per crate:
 The other crates (`sotun-core`, `sotun-db`, `sotun-engine`, `sotun-jobs`, `sotun-kernel`, `sotun-mcp`, `sotun-realtime`, `sotun-tenancy`, `sotun-types`) have no tests of their own. They are exercised through the `sotun-server` and `sotun-store` suites.
 
 Not re-run on the integrated tree: the release build, the `sotun serve` end-to-end script (REST, MCP, OpenAPI), and the headless browser run. Their last results are in the M7 section below and predate M8.
+
+### Security fixes (SEC-1..14, merged 2026-12-08)
+
+The security review of 2026-12-08 found 14 items, SEC-1 and SEC-2 rated High. The fixes were built on `sec/spec` and `sec/aiapp-port` and merged onto the M8 `main` (D-SEC-INT). Each fix applies to the code paths as they are on `main` now: the M8 sync, files and app-authoring paths were checked and fixed where needed (D-SEC-15..22). Where a guard is about stores in general, the SQLite store has it as well.
+
+Fixed:
+
+| Item | What changed | Decisions |
+|---|---|---|
+| SEC-1 (High) | `sotun serve` no longer holds the owner (DDL) credential. A separate `sotun provisioner` creates the schemas of new tenants, and until it does, serve answers `503 store.provisioning`. `sotun dev` keeps the owner credential. Without that credential `sotun.app.apply` answers `503 app.apply_needs_owner` before it writes anything. | D-SEC-1, 1b, 18, 21 |
+| SEC-2 (High) | The kernel confines a workspace-pinned API token to its workspace, and only a login session carries operator power. The same rules hold in `Kernel::check_access`, which sync push uses, and in the authoring tools. | D-SEC-2, 16, 22 |
+| SEC-3 | The event stream is filtered per subscriber and each payload is rebuilt for that subscriber. Sync pull sends a `delete` for a record the caller can no longer read. | D-SEC-3, 3b, 15 |
+| SEC-4 | `policies.yaml` is validated at load. The files battery was reviewed and left as it is. | D-SEC-4, 17 |
+| SEC-5 | A policy pattern outside `<app>.*` is refused at load, in `sotun.app.draft` and in `sotun.app.apply`. An admin-tier capability needs a workspace owner or admin. | D-SEC-5a, 5b, 20 |
+| SEC-7 | Every pool connection gets statement, idle-in-transaction and lock timeouts. Migrations raise the lock timeout for their own run. | D-SEC-7, 7b |
+| SEC-8 | Login and signup limits are atomic, and their keys are canonical, so an attacker cannot rotate them. | D-SEC-8, 8b |
+| SEC-9 (in part) | An inherited field stays hidden unless the caller may read the parent and its source field. A refused `ref` always gets one code, `validation.ref_rejected`, with one text. Update, delete and restore check that the row is in the caller's scope before any link logic runs. All three hold on Postgres and on SQLite. | D-SEC-9a, 9a2, 9b, 9c, 19, INT |
+| SEC-10 | A `one2many` or `many2many` field needs `list` permission on its target model. | D-SEC-10 |
+| SEC-12 | Only the user whose email matches the invited email can accept an invite. | D-SEC-12 |
+| SEC-13 (in part) | The session cookie is `Secure` whenever the public URL uses https. `last_used_at` and `last_seen_at` are written at most once every five minutes. API tokens always expire: 90 days by default, 365 at most. | D-SEC-13a, 13b, 13c, 13e, 13f |
+| SEC-14 | A `ref` or `many2many` field that points at `sotun.user` must point at a member of the current workspace. | D-SEC-14, 14b |
+
+Skipped on purpose:
+- SEC-6: the row-level-security policies trust the tenant setting alone, and `sotun.is_member` is not used in any of them. This is defence in depth only, since the kernel and the pinned-token check (SEC-2) already resolve the tenant. Adding the check needs its own design: a system setting for the workers (scheduler, provisioner, jobs) and a query-plan check on every table.
+- SEC-11: signup answers `409 auth.email_taken`, which reveals that an email is registered. The risk is accepted for now: a uniform answer needs signup results sent by email, which the platform cannot do yet, and signup is rate-limited (SEC-8).
+- SEC-13, session rotation: sessions still last 30 days, are not rotated when privileges change, and there is no "log out everywhere". This needs a session-family design. The other SEC-13 parts listed above are done.
+- SEC-9, the rest: the definition-time rule that an `inherit` target must be masked whenever its source is masked is not in `sotun-model` validation. The read side already hides such fields (D-SEC-9a, 9a2).
+
+Known limit: the SQLite store does not check that a `ref` to `sotun.user` points at a member (SEC-14). It has no memberships table and no door uses it. It must get the D-SEC-14 check before it serves a door (D-SEC-19).
 
 ### The M8 pillars
 
