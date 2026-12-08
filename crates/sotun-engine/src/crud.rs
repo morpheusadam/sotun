@@ -13,6 +13,7 @@ use uuid::Uuid;
 use crate::access::access_for;
 use crate::common::user_of;
 use crate::computed::{self, Plan};
+use crate::hooks::{self, Env};
 
 pub(crate) fn invalid(path: &str, code: &str, msg: impl Into<String>) -> Error {
     Error::validation(vec![FieldError::new(path, code, msg)])
@@ -151,6 +152,13 @@ pub(crate) fn query_of(o: &Map<String, Value>) -> Result<Query> {
     Ok(q)
 }
 
+/// The `id` of a record the store returned.
+pub(crate) fn id_in(rec: &Record) -> Option<Uuid> {
+    rec.get("id")
+        .and_then(Value::as_str)
+        .and_then(|s| Uuid::parse_str(s).ok())
+}
+
 pub(crate) fn emit(ctx: &Ctx, m: &ModelRef, verb: &str, rec: &Record) {
     let payload = json!({ "app": m.app, "model": m.model, "id": rec.get("id"), "version": rec.get("version") });
     let kind = format!("{}.{}.{verb}.v1", m.app, m.model);
@@ -272,9 +280,29 @@ pub(crate) async fn create_record(
     fields: &Record,
     a: &Access,
 ) -> Result<Record> {
-    let (input, ea) = stored_for_create(ctx, model, plan, fields, a)?;
+    let env = Env {
+        ctx,
+        store,
+        m,
+        model,
+        a,
+    };
+    let mut extra: Vec<String> = Vec::new();
+    let hooked;
+    let fields = if hooks::wants_before(ctx, m, "create") {
+        let mut patch = fields.clone();
+        let mut seen = fields.clone();
+        hooks::before(&env, "create", None, &mut seen, &mut patch, &mut extra).await?;
+        hooked = patch;
+        &hooked
+    } else {
+        fields
+    };
+    let (input, mut ea) = stored_for_create(ctx, model, plan, fields, a)?;
+    ea.engine_fields.extend(extra);
     let rec = store.create(&ctx.principal, m, &input, &ea).await?;
     emit(ctx, m, "created", &rec);
+    hooks::after(&env, "create", id_in(&rec), &rec).await;
     Ok(finish(ctx, model, plan, a, rec))
 }
 
@@ -291,12 +319,52 @@ pub(crate) async fn update_record(
     fields: &Record,
     a: &Access,
 ) -> Result<Record> {
-    let (patch, ea) = stored_for_update(ctx, store, m, model, plan, id, fields, a).await?;
+    let env = Env {
+        ctx,
+        store,
+        m,
+        model,
+        a,
+    };
+    let mut extra: Vec<String> = Vec::new();
+    let hooked;
+    let fields = if hooks::wants_before(ctx, m, "update") {
+        let mut seen = computed::current(store, &ctx.principal, m, id, a).await?;
+        for (k, v) in fields {
+            seen.insert(k.clone(), v.clone());
+        }
+        let mut patch = fields.clone();
+        hooks::before(&env, "update", Some(id), &mut seen, &mut patch, &mut extra).await?;
+        hooked = patch;
+        &hooked
+    } else {
+        fields
+    };
+    let (patch, mut ea) = stored_for_update(ctx, store, m, model, plan, id, fields, a).await?;
+    ea.engine_fields.extend(extra);
     let rec = store
         .update(&ctx.principal, m, id, version, &patch, &ea)
         .await?;
     emit(ctx, m, "updated", &rec);
+    hooks::after(&env, "update", Some(id), &rec).await;
     Ok(finish(ctx, model, plan, a, rec))
+}
+
+/// Run the `before` hooks of `delete` or `restore` on the stored record (they cannot set fields).
+async fn guard_stored(env: &Env<'_>, op: &str, id: Uuid) -> Result<()> {
+    if !hooks::wants_before(env.ctx, env.m, op) {
+        return Ok(());
+    }
+    let mut seen = computed::current(env.store, &env.ctx.principal, env.m, id, env.a).await?;
+    hooks::before(
+        env,
+        op,
+        Some(id),
+        &mut seen,
+        &mut Record::new(),
+        &mut Vec::new(),
+    )
+    .await
 }
 
 pub async fn run(
@@ -358,14 +426,35 @@ pub async fn run(
         }
         "delete" => {
             unknown_keys(o, &["id", "version"])?;
-            let rec = store.delete(p, &m, id_of(o)?, version_of(o)?, &a).await?;
+            let id = id_of(o)?;
+            let version = version_of(o)?;
+            let env = Env {
+                ctx: &ctx,
+                store: &store,
+                m: &m,
+                model: &model,
+                a: &a,
+            };
+            guard_stored(&env, "delete", id).await?;
+            let rec = store.delete(p, &m, id, version, &a).await?;
             emit(&ctx, &m, "deleted", &rec);
+            hooks::after(&env, "delete", Some(id), &rec).await;
             Ok(Value::Object(finish(&ctx, &model, &plan, &a, rec)))
         }
         _ => {
             unknown_keys(o, &["id"])?;
-            let rec = store.restore(p, &m, id_of(o)?, &a).await?;
+            let id = id_of(o)?;
+            let env = Env {
+                ctx: &ctx,
+                store: &store,
+                m: &m,
+                model: &model,
+                a: &a,
+            };
+            guard_stored(&env, "restore", id).await?;
+            let rec = store.restore(p, &m, id, &a).await?;
             emit(&ctx, &m, "restored", &rec);
+            hooks::after(&env, "restore", Some(id), &rec).await;
             Ok(Value::Object(finish(&ctx, &model, &plan, &a, rec)))
         }
     }

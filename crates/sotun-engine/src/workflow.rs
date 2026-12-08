@@ -21,6 +21,7 @@ use crate::access::access_for;
 use crate::common::{emit_kind, substitute, user_of};
 use crate::computed::Plan;
 use crate::crud::{finish, id_of, object, unknown_keys};
+use crate::hooks::{self, Env};
 
 fn empty(v: Option<&Value>) -> bool {
     match v {
@@ -217,6 +218,18 @@ pub async fn run(
         return Err(Error::validation(errs));
     }
 
+    // plugin hooks: may set their declared fields or refuse the transition
+    let env = Env {
+        ctx: &ctx,
+        store: &store,
+        m: &m,
+        model: &model,
+        a: &a,
+    };
+    if hooks::wants_before(&ctx, &m, &name) {
+        hooks::before(&env, &name, Some(id), &mut scratch, &mut patch, &mut engine).await?;
+    }
+
     // stored computed fields
     plan.apply(&model, user.as_deref(), None, None, &mut scratch);
     plan.eval_stored(&model, &scratch, &mut patch, user.as_deref(), &mut engine)?;
@@ -232,5 +245,6 @@ pub async fn run(
         emit_kind(&ctx, kind, payload.clone());
     }
     emit_kind(&ctx, generic, payload);
+    hooks::after(&env, &name, Some(id), &out).await;
     Ok(Value::Object(finish(&ctx, &model, &plan, &a, out)))
 }

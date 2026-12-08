@@ -16,6 +16,7 @@ sotun-io.workspace = true
 sotun-db.workspace = true
 sotun-jobs.workspace = true
 sotun-notify.workspace = true
+sotun-wasm.workspace = true
 sqlx.workspace = true
 tokio.workspace = true
 time.workspace = true
