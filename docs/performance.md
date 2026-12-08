@@ -77,6 +77,19 @@ The p50 target of 12 ms is not met yet. Concurrency does not scale because every
 workspace `sync_state` row and now holds it until the commit; opt-in sync (next step) removes it.
 
 
+### Opt-in sync (2026-12-09, D-SYNC-OPT)
+
+Same bench; Sarbast declares no synced model, so no write takes `sync_state`.
+
+| | Unit of work | Opt-in sync |
+|---|---|---|
+| p50 / statements | 13.7 ms / 96 | 10.0-10.7 ms / 48 |
+| posts per second, c=1 / c=4 / c=8 | 69.8 / 65.7 / 52.7 | 85-89 / 82-87 / 74-79 |
+
+The 12 ms p50 target is met. The 120 posts per s target at c=8 is not: sampling
+`pg_stat_activity` under load shows the waits are now Sarbast's own `setup_number_series` row lock
+(taken early in the post and held to the commit), which the engine counter primitive replaces.
+
 ## Building and testing faster (D-PERF-2, D-PERF-5, D-PERF-6)
 
 - `sotun-server` and `sotun-engine` compile wasmtime only with their `plugins` feature, so an app

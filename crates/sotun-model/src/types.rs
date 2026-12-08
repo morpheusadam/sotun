@@ -107,6 +107,11 @@ pub struct ModelDef {
     /// Soft delete via `archived_at` (default true).
     #[serde(default = "yes")]
     pub archive: bool,
+    /// Record writes in the change log so local-first clients can pull and push this model
+    /// (default false). Every write of a synced model takes the workspace sequence lock until it
+    /// commits, so turn it on only for models a client keeps offline.
+    #[serde(default)]
+    pub sync: bool,
     /// Previous model key: the table is renamed instead of dropped and re-created.
     #[serde(default)]
     pub renamed_from: Option<String>,

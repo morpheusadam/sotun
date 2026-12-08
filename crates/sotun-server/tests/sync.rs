@@ -1324,3 +1324,36 @@ async fn pull_does_not_tell_a_scoped_member_of_deletes_outside_their_scope() {
         "{ch:?}"
     );
 }
+
+/// A model without `sync: true` is neither logged nor open to push.
+#[tokio::test]
+async fn a_model_that_is_not_synced_stays_out_of_the_log() {
+    let Some(h) = harness!() else { return };
+    let a = h.actor("sync-off").await;
+    let head = pull(&h, &a, 0, 200).await["head"].clone();
+    let (s, _, v) = h
+        .send(
+            Method::POST,
+            &Harness::url(&a, "shop/document"),
+            Some(&a.token),
+            &[],
+            Some(json!({ "title": "Local only" })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    let page = pull(&h, &a, 0, 200).await;
+    assert_eq!(page["head"], head, "{page}");
+    assert!(changes_of(&page).iter().all(|c| c["model"] != "document"));
+
+    let o = op(
+        "off-1",
+        "document",
+        &new_id(),
+        "create",
+        &hlc(now_ms(), 0),
+        json!({ "title": "From a device" }),
+    );
+    let r = push1(&h, &a, o).await;
+    assert_eq!(r["status"], "rejected", "{r}");
+    assert_eq!(r["error"]["code"], "sync.model_not_synced", "{r}");
+}

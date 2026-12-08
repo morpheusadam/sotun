@@ -379,6 +379,24 @@ impl PgStore {
         sotun_db::begin_read(&self.pool, p, STATEMENT_TIMEOUT_MS).await
     }
 
+    /// Log rows a write changed as a side effect (roll-up totals, inherited fields) as
+    /// server-side updates, so a sync client pulls them like any other change (ARC-6).
+    async fn record_touched(
+        &self,
+        tx: &mut Tx,
+        schema: &str,
+        touched: link::Touched,
+    ) -> Result<()> {
+        for (m, id, names) in touched {
+            if !self.shape(&m, schema)?.model.sync {
+                continue;
+            }
+            sotun_sync::pg::record(tx, &m.app, &m.model, id, ChangeOp::Update, &names, None)
+                .await?;
+        }
+        Ok(())
+    }
+
     fn shape<'a>(&'a self, m: &'a ModelRef, schema: &'a str) -> Result<Shape<'a>> {
         let (app, model) = self.catalog.model(m)?;
         Ok(Shape {
@@ -887,27 +905,23 @@ async fn audit(
     .await
 }
 
-/// Append the change-log entry of a write (same transaction as the write).
+/// Append the change-log entry of a write (same transaction as the write). Only `sync: true`
+/// models are logged; the others never take the workspace `sync_state` lock.
 async fn record_change(
     tx: &mut Tx,
     m: &ModelRef,
+    model: &ModelDef,
     id: Uuid,
     op: ChangeOp,
     names: &[String],
     a: &Access,
 ) -> Result<()> {
+    if !model.sync {
+        return Ok(());
+    }
     sotun_sync::pg::record(tx, &m.app, &m.model, id, op, names, a.stamp.as_ref())
         .await
         .map(|_| ())
-}
-
-/// Log rows a write changed as a side effect (roll-up totals, inherited fields) as server-side
-/// updates, so a sync client pulls them like any other change (ARC-6).
-async fn record_touched(tx: &mut Tx, touched: link::Touched) -> Result<()> {
-    for (m, id, names) in touched {
-        sotun_sync::pg::record(tx, &m.app, &m.model, id, ChangeOp::Update, &names, None).await?;
-    }
-    Ok(())
 }
 
 fn out_of_scope() -> Error {
@@ -1049,8 +1063,8 @@ impl PgStore {
             .await?
             .ok_or_else(out_of_scope)?;
         audit(&mut tx, m, model, a, "create", id, &prep.names).await?;
-        record_change(&mut tx, m, id, ChangeOp::Create, &prep.names, a).await?;
-        record_touched(&mut tx, touched).await?;
+        record_change(&mut tx, m, model, id, ChangeOp::Create, &prep.names, a).await?;
+        self.record_touched(&mut tx, &schema, touched).await?;
         tx.commit().await?;
         Ok(rec)
     }
@@ -1120,8 +1134,8 @@ impl PgStore {
             .await?
             .ok_or_else(out_of_scope)?;
         audit(&mut tx, m, model, a, "update", id, &prep.names).await?;
-        record_change(&mut tx, m, id, ChangeOp::Update, &prep.names, a).await?;
-        record_touched(&mut tx, touched).await?;
+        record_change(&mut tx, m, model, id, ChangeOp::Update, &prep.names, a).await?;
+        self.record_touched(&mut tx, &schema, touched).await?;
         tx.commit().await?;
         Ok(rec)
     }
@@ -1178,8 +1192,8 @@ impl PgStore {
         }
         let touched = link::settle(self, &mut tx, &schema, m, parents).await?;
         audit(&mut tx, m, model, a, "delete", id, &[]).await?;
-        record_change(&mut tx, m, id, ChangeOp::Delete, &[], a).await?;
-        record_touched(&mut tx, touched).await?;
+        record_change(&mut tx, m, model, id, ChangeOp::Delete, &[], a).await?;
+        self.record_touched(&mut tx, &schema, touched).await?;
         tx.commit().await?;
         Ok(before)
     }
@@ -1226,8 +1240,8 @@ impl PgStore {
             .await?
             .ok_or_else(out_of_scope)?;
         audit(&mut tx, m, model, a, "restore", id, &[]).await?;
-        record_change(&mut tx, m, id, ChangeOp::Restore, &[], a).await?;
-        record_touched(&mut tx, touched).await?;
+        record_change(&mut tx, m, model, id, ChangeOp::Restore, &[], a).await?;
+        self.record_touched(&mut tx, &schema, touched).await?;
         tx.commit().await?;
         Ok(rec)
     }

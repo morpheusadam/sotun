@@ -23,6 +23,7 @@ use std::collections::HashMap;
 use serde_json::{Map, Value, json};
 use sotun_kernel::{CapabilityDescriptor, Ctx, Registrar, Tier, handler};
 use sotun_mcp::AppCatalog;
+use sotun_model::ModelDef;
 use sotun_sync::pg as syncpg;
 use sotun_sync::{
     ARCHIVED_FIELD, Change, ChangeOp, ConflictReason, DEFAULT_PULL_LIMIT, MAX_PULL_LIMIT,
@@ -197,6 +198,11 @@ async fn pull(ctx: Ctx, input: Value) -> Result<Value> {
     let mut readable: HashMap<(String, String), bool> = HashMap::new();
     let mut deletes_visible: HashMap<(String, String), bool> = HashMap::new();
     for ((app, model), ids) in &groups {
+        // Entries written while the model was still synced stay in the log; they are not served.
+        if model_def(&ctx, app, model).is_some_and(|d| !d.sync) {
+            readable.insert((app.clone(), model.clone()), false);
+            continue;
+        }
         let cap = format!("{app}.{model}.list");
         let q = json!({ "filter": { "id": { "in": ids } }, "include_archived": true, "limit": MAX_PULL_LIMIT });
         match ctx.kernel().execute(ctx.clone(), &cap, q).await {
@@ -287,18 +293,16 @@ fn sees_every_delete(ctx: &Ctx, app: &str, model: &str) -> bool {
     if p.operator || (p.tenant_id.is_some() && p.is_tenant_admin()) {
         return true;
     }
-    let Ok(cat) = ctx.resource::<AppCatalog>() else {
+    let Some(def) = model_def(ctx, app, model) else {
         return false;
     };
-    let Some(def) = cat
-        .0
-        .iter()
-        .find(|a| a.app == app)
-        .and_then(|a| a.models.get(model))
-    else {
-        return false;
-    };
-    matches!(access_for(ctx, &format!("{app}.{model}.list"), def), Ok(a) if a.scope.is_none())
+    matches!(access_for(ctx, &format!("{app}.{model}.list"), &def), Ok(a) if a.scope.is_none())
+}
+
+fn model_def(ctx: &Ctx, app: &str, model: &str) -> Option<ModelDef> {
+    let cat = ctx.resource::<AppCatalog>().ok()?;
+    let def = cat.0.iter().find(|a| a.app == app)?.models.get(model)?;
+    Some(def.clone())
 }
 
 // ---------------------------------------------------------------- push
@@ -382,6 +386,12 @@ async fn push_one(ctx: &Ctx, pool: &PgPool, op: PushOp) -> Result<OpResult> {
     }
     if let Some(k) = known(ctx, pool, &op.op_id).await? {
         return Ok(from_known(&op.op_id, k, true));
+    }
+    // Writes of a model without `sync: true` are not logged, so a push could not be replayed.
+    if model_def(ctx, &op.app, &op.model).is_some_and(|d| !d.sync) {
+        let e = Error::bad_request("sync.model_not_synced")
+            .detail("the model does not declare `sync: true`");
+        return Ok(rejected(&op.op_id, &e));
     }
     let mut last: Option<Error> = None;
     for _ in 0..MAX_ATTEMPTS {

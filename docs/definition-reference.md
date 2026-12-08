@@ -36,6 +36,7 @@ title_plural: { en: Leads, fa: سرنخ‌ها }
 display: name                 # field used as the record label (default: first string field)
 audit: true                   # audit every change (default true)
 archive: true                 # soft delete via archived_at (default true)
+sync: false                   # local-first sync: log writes for pull/push (default false)
 sort: [-created_at]           # default list order; -field = descending
 unique: [[email], [company, name]]
 indexes:

@@ -21,6 +21,13 @@ This page is the protocol. The reasons behind it are the `D-M8-sync-*` rows of
 | Last-writer-wins per field, delete/restore ordering, recorded conflicts | Per-model conflict rules in the definition (everything is LWW) |
 | Field masks and read scope on pull, permissions on push | Retracting a record from a client when it leaves that user's read scope |
 
+## Which models sync
+
+Sync is opt-in per model: `sync: true` (default `false`, D-SYNC-OPT). Only those models are written
+to the change log, served by pull and accepted by push (`sync.model_not_synced` otherwise). Writes
+of the other models never take the workspace `sync_state` lock, so they commit in parallel. Turning
+`sync` on later does not backfill records written before.
+
 ## The clock
 
 An HLC is `(wall milliseconds, counter, node)`. It follows real time but never goes back, and the

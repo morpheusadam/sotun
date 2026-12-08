@@ -13,6 +13,7 @@ models:
       active: { type: bool, default: true }
   entry:
     title: { en: Entry }
+    sync: true
     display: memo
     fields:
       memo:       { type: string, max: 100 }
@@ -23,6 +24,7 @@ models:
       line_count: { type: int, readonly: true, rollup: { from: line, via: entry } }
   line:
     title: { en: Line }
+    sync: true
     parent:
       field: entry
       editable_when: { status: { eq: draft } }
