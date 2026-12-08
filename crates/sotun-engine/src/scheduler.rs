@@ -3,13 +3,15 @@
 //! * **Scheduler**: every [`TICK`] it looks at each app's enabled `jobs/*.yaml` entry and, for every
 //!   tenant with data, queues one `engine.job.run` row for the most recent cron slot of the last
 //!   [`LOOKBACK_MIN`] minutes, unless that slot was queued already (an advisory lock plus a lookup
-//!   in `sotun.jobs` make this safe with several server processes and across restarts).
+//!   in `sotun.jobs` make this safe with several server processes and across restarts). Each
+//!   process remembers the slots it has seen queued, so a slot is checked in the database once,
+//!   not on every tick while it stays due.
 //! * **`engine.job.run`**: runs the job's capability as the system (an operator principal of the
 //!   job's tenant, door `Internal`). A failing capability makes the job retry with back-off.
 //! * **`notify.deliver`**: sends a queued notification through the registered `Notifier` of its
 //!   channel.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -97,17 +99,23 @@ async fn queue(pool: &PgPool, tenant: Uuid, e: &Entry, slot: &str) -> Result<boo
     Ok(!exists)
 }
 
-async fn tick(pool: &PgPool, store: &StoreHandle, entries: &[Entry]) {
+/// The (tenant, entry index, slot) triples this process knows are queued.
+type Seen = HashSet<(Uuid, usize, String)>;
+
+async fn tick(pool: &PgPool, store: &StoreHandle, entries: &[Entry], seen: &mut Seen) {
     let now = OffsetDateTime::now_utc();
-    let due: Vec<(&Entry, String)> = entries
+    let due: Vec<(usize, &Entry, String)> = entries
         .iter()
-        .filter_map(|e| {
+        .enumerate()
+        .filter_map(|(i, e)| {
             e.cron
                 .latest_slot(now, LOOKBACK_MIN)
                 .and_then(|s| s.format(&Rfc3339).ok())
-                .map(|s| (e, s))
+                .map(|s| (i, e, s))
         })
         .collect();
+    // forget slots that are no longer due, so the memo stays as small as the due set (PER-1)
+    seen.retain(|(_, i, slot)| due.iter().any(|(j, _, s)| j == i && s == slot));
     if due.is_empty() {
         return;
     }
@@ -119,12 +127,19 @@ async fn tick(pool: &PgPool, store: &StoreHandle, entries: &[Entry]) {
         }
     };
     for tenant in tenants {
-        for (e, slot) in &due {
+        for (i, e, slot) in &due {
+            let key = (tenant, *i, slot.clone());
+            if seen.contains(&key) {
+                continue;
+            }
             match queue(pool, tenant, e, slot).await {
                 Ok(true) => {
+                    seen.insert(key);
                     tracing::info!(app = %e.app, job = %e.key, %tenant, slot = %slot, "scheduled job queued")
                 }
-                Ok(false) => {}
+                Ok(false) => {
+                    seen.insert(key);
+                }
                 Err(err) => {
                     tracing::warn!(app = %e.app, job = %e.key, %tenant, error = %err, "scheduler: cannot queue job")
                 }
@@ -182,7 +197,9 @@ async fn deliver_job(notifiers: Arc<HashMap<String, Arc<dyn Notifier>>>, job: Jo
         );
     };
     let n = Notification {
-        id: Uuid::now_v7(),
+        // Stable across retries (the job id, or one the producer stored), so a receiver that
+        // dedupes on the id drops a re-sent delivery (COR-4).
+        id: uuid("id").unwrap_or(job.id),
         tenant_id: uuid("tenant_id")
             .or(job.tenant_id)
             .ok_or_else(|| Error::internal().detail("a queued notification has no tenant"))?,
@@ -236,8 +253,9 @@ pub fn spawn_background(
             Ok(store) => {
                 let pool = pool.clone();
                 handles.push(tokio::spawn(async move {
+                    let mut seen = Seen::new();
                     loop {
-                        tick(&pool, &store, &list).await;
+                        tick(&pool, &store, &list, &mut seen).await;
                         tokio::time::sleep(TICK).await;
                     }
                 }));

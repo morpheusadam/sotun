@@ -5,8 +5,10 @@
 //! [`Worker`]s claim due jobs with `FOR UPDATE SKIP LOCKED`, run the handler registered for the
 //! job `kind`, and mark them `done`, or re-queue with exponential backoff until `max_attempts`,
 //! then `failed`. A handler runs in its own task, so a panic fails that one job (retried with
-//! backoff) instead of killing the worker; it also has a 10 minute time limit. Jobs stuck in
-//! `running` for 15 minutes (crashed process) are re-queued, at startup and then every minute.
+//! backoff) instead of killing the worker; it also has a 10 minute time limit, after which the
+//! task is aborted (never left running next to its retry). Jobs stuck in `running` for 15 minutes
+//! (crashed process) are re-queued, or failed once they used all their attempts, at startup and
+//! then every minute. Finished jobs and expired sessions are purged after [`RETENTION_DAYS`].
 //!
 //! Kinds are namespaced like capabilities: `<owner>.<name>` (`notify.email`, `crm.reindex`).
 
@@ -80,11 +82,16 @@ pub async fn enqueue_tx(
 const HANDLER_TIMEOUT: Duration = Duration::from_secs(600);
 /// How often `spawn` re-queues jobs left `running` by a crashed process.
 const RECOVER_EVERY: Duration = Duration::from_secs(60);
+/// How often `spawn` purges finished jobs and expired sessions.
+const PURGE_EVERY: Duration = Duration::from_secs(3600);
+/// Done and failed jobs are kept this many days, then purged.
+pub const RETENTION_DAYS: i32 = 14;
 
 pub struct Worker {
     pool: PgPool,
     handlers: HashMap<String, JobHandler>,
     poll: Duration,
+    handler_timeout: Duration,
 }
 
 impl Worker {
@@ -93,6 +100,7 @@ impl Worker {
             pool,
             handlers: HashMap::new(),
             poll: Duration::from_secs(2),
+            handler_timeout: HANDLER_TIMEOUT,
         }
     }
     pub fn handle(mut self, kind: &str, h: JobHandler) -> Self {
@@ -101,6 +109,11 @@ impl Worker {
     }
     pub fn poll_every(mut self, d: Duration) -> Self {
         self.poll = d;
+        self
+    }
+    /// Override the per-attempt time limit (default 10 minutes; tests use a short one).
+    pub fn handler_timeout(mut self, d: Duration) -> Self {
+        self.handler_timeout = d;
         self
     }
     pub fn kinds(&self) -> Vec<&str> {
@@ -128,13 +141,20 @@ impl Worker {
         let (id, attempts, max) = (job.id, job.attempts, job.max_attempts);
         let fut = h(self.pool.clone(), job);
         // Own task: a panicking handler must not unwind through (and kill) the worker loop.
-        let outcome = match tokio::time::timeout(HANDLER_TIMEOUT, tokio::spawn(fut)).await {
+        let mut task = tokio::spawn(fut);
+        let outcome = match tokio::time::timeout(self.handler_timeout, &mut task).await {
             Ok(Ok(r)) => r,
             Ok(Err(join)) => {
                 tracing::error!(job = %id, panic = join.is_panic(), "job handler aborted");
                 Err(Error::internal().detail("job handler panicked"))
             }
-            Err(_) => Err(Error::internal().detail("job handler timed out")),
+            Err(_) => {
+                // Dropping a JoinHandle only detaches the task: abort it and wait until it is gone,
+                // so the retry never runs next to a still-running first attempt (COR-1).
+                task.abort();
+                let _ = task.await;
+                Err(Error::internal().detail("job handler timed out"))
+            }
         };
         match outcome {
             Ok(()) => {
@@ -163,19 +183,55 @@ impl Worker {
         Ok(true)
     }
 
-    /// Re-queue jobs left `running` by a crashed worker.
+    /// Re-queue jobs left `running` by a crashed worker. The lost run counts as an attempt (it was
+    /// counted at claim time), so a job that keeps killing its worker ends `failed` at
+    /// `max_attempts` instead of looping forever (COR-2).
     pub async fn recover_stale(&self) -> Result<u64> {
-        Ok(sqlx::query("update sotun.jobs set status = 'queued' where status = 'running' and locked_at < now() - interval '15 minutes'")
+        Ok(sqlx::query(
+            "update sotun.jobs set status = case when attempts >= max_attempts then 'failed' else 'queued' end,
+               last_error = 'worker lost (job left running)',
+               finished_at = case when attempts >= max_attempts then now() end
+             where status = 'running' and locked_at < now() - interval '15 minutes'",
+        )
+        .execute(&self.pool)
+        .await?
+        .rows_affected())
+    }
+
+    /// Delete done and failed jobs finished more than [`RETENTION_DAYS`] ago and expired
+    /// sessions (PER-9). Returns the number of jobs and sessions removed.
+    pub async fn purge(&self) -> Result<(u64, u64)> {
+        let jobs = sqlx::query(
+            "delete from sotun.jobs where status in ('done', 'failed')
+               and finished_at < now() - make_interval(days => $1)",
+        )
+        .bind(RETENTION_DAYS)
+        .execute(&self.pool)
+        .await?
+        .rows_affected();
+        let sessions = sqlx::query("delete from sotun.sessions where expires_at < now()")
             .execute(&self.pool)
             .await?
-            .rows_affected())
+            .rows_affected();
+        Ok((jobs, sessions))
     }
 
     /// Run forever on the tokio runtime.
     pub fn spawn(self) -> tokio::task::JoinHandle<()> {
         tokio::spawn(async move {
             let mut last_recover = None::<std::time::Instant>;
+            let mut last_purge = None::<std::time::Instant>;
             loop {
+                if last_purge.is_none_or(|t| t.elapsed() >= PURGE_EVERY) {
+                    last_purge = Some(std::time::Instant::now());
+                    match self.purge().await {
+                        Ok((0, 0)) => {}
+                        Ok((jobs, sessions)) => {
+                            tracing::info!(jobs, sessions, "purged finished jobs and expired sessions")
+                        }
+                        Err(e) => tracing::error!(error = %e, "job/session purge failed"),
+                    }
+                }
                 if last_recover.is_none_or(|t| t.elapsed() >= RECOVER_EVERY) {
                     last_recover = Some(std::time::Instant::now());
                     match self.recover_stale().await {
