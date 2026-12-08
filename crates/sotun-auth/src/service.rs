@@ -185,7 +185,14 @@ pub async fn load_user(pool: &PgPool, id: Uuid) -> Result<User> {
     .await?)
 }
 
+/// Lifetime of an API token when the caller gives none (SEC-13e).
+pub const TOKEN_DEFAULT_DAYS: i64 = 90;
+/// Longest lifetime an API token can be given.
+pub const TOKEN_MAX_DAYS: i64 = 365;
+
 /// Create an API token; returns `(id, clear "stn_..." value)`. The value is shown once.
+/// A token never lives forever: `None` means [`TOKEN_DEFAULT_DAYS`], more than
+/// [`TOKEN_MAX_DAYS`] (or less than 1) is refused. Every caller (REST, CLI) goes through here.
 pub async fn create_api_token(
     pool: &PgPool,
     user_id: Uuid,
@@ -193,6 +200,14 @@ pub async fn create_api_token(
     tenant_id: Option<Uuid>,
     days: Option<i64>,
 ) -> Result<(Uuid, String)> {
+    let days = days.unwrap_or(TOKEN_DEFAULT_DAYS);
+    if !(1..=TOKEN_MAX_DAYS).contains(&days) {
+        return Err(Error::validation(vec![sotun_types::FieldError::new(
+            "/expires_in_days",
+            "auth.token_days_range",
+            format!("1 to {TOKEN_MAX_DAYS} days, or leave it out for {TOKEN_DEFAULT_DAYS} days"),
+        )]));
+    }
     let (clear, hash) = new_secret();
     let id = Uuid::now_v7();
     sqlx::query(
@@ -204,7 +219,7 @@ pub async fn create_api_token(
     .bind(name.trim())
     .bind(&hash[..])
     .bind(&clear[..6])
-    .bind(days.map(|d| OffsetDateTime::now_utc() + Duration::days(d)))
+    .bind(OffsetDateTime::now_utc() + Duration::days(days))
     .execute(pool)
     .await?;
     Ok((id, format!("{API_TOKEN_PREFIX}{clear}")))

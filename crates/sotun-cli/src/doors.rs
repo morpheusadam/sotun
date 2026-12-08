@@ -133,7 +133,7 @@ pub enum TokenCmd {
         /// Pin the token to one workspace (slug or uuid).
         #[arg(long)]
         tenant: Option<String>,
-        /// Expire after this many days (1-3650); default never.
+        /// Expire after this many days (1-365); default 90.
         #[arg(long)]
         days: Option<i64>,
         /// Local mode: the token's owner (email).
@@ -218,12 +218,12 @@ pub async fn token_local(pool: &PgPool, cmd: TokenCmd) -> Result<Value> {
                 )]));
             }
             if let Some(d) = days
-                && !(1..=3650).contains(&d)
+                && !(1..=sotun_auth::service::TOKEN_MAX_DAYS).contains(&d)
             {
                 return Err(Error::validation(vec![FieldError::new(
                     "--days",
                     "auth.token_days_range",
-                    "1 to 3650 days, or leave it out for no expiry",
+                    "1 to 365 days, or leave it out for 90 days",
                 )]));
             }
             let tenant_id = match tenant {

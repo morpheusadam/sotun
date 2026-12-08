@@ -325,7 +325,22 @@ pub(super) async fn before_remove(
     Ok(())
 }
 
-/// `ref_where`: every written ref must point at a live record that meets the condition.
+/// The message a rejected ref gets. One text for every cause (missing, archived, outside the
+/// condition, another workspace's user), so a caller cannot tell which rows exist behind the scope
+/// (SEC-9b).
+fn ref_rejected(k: &str, f: &sotun_model::FieldDef) -> FieldError {
+    let msg = f
+        .ref_message
+        .as_ref()
+        .map(|m| m.get("en").to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| format!("`{k}` points at a record that is not allowed here"));
+    fe(format!("/fields/{k}"), "validation.ref_rejected", msg)
+}
+
+/// Written refs: a `sotun.user` ref (single or many2many) must be a member of the current
+/// workspace (it has no foreign key, SEC-14), and a `ref_where` ref must point at a live record
+/// that meets the condition. Every refusal is the same `validation.ref_rejected` (SEC-9b).
 async fn check_refs(
     store: &PgStore,
     tx: &mut Tx,
@@ -338,61 +353,88 @@ async fn check_refs(
         let Some(f) = shape.model.fields.get(k) else {
             continue;
         };
-        let Some(w) = &f.ref_where else { continue };
+        if f.ty == FieldType::Many2many {
+            // every id in the list is held to the same rules as a single `ref`
+            for id in v
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|x| x.as_str().and_then(|s| Uuid::try_parse(s).ok()))
+            {
+                if !ref_ok(store, tx, schema, shape, f, id).await? {
+                    errs.push(ref_rejected(k, f));
+                    break; // one error per field, never which id
+                }
+            }
+            continue;
+        }
         let Some(id) = v.as_str().and_then(|s| Uuid::try_parse(s).ok()) else {
             continue; // null or malformed: the coercion reports it
         };
-        let Some(Target::Model(tm)) = store.catalog.target(shape.app, f) else {
-            continue;
-        };
-        let ts = store.shape(&tm, schema)?;
-        let mut binds: Vec<Typed> = vec![];
-        let idp = uid(&mut binds, id);
-        let cond = Compiler {
-            model: ts.model,
-            literal: false,
-            alias: "r",
-            allowed: None,
-            binds: &mut binds,
-        }
-        .compile(w)?;
-        let live = if ts.model.archive {
-            "r.\"archived_at\" is null"
-        } else {
-            "true"
-        };
-        let sql = format!(
-            "select ({live}) as live, coalesce(({cond}), false) as ok from {} r where r.\"id\" = {idp}",
-            ts.table()
-        );
-        let row = apply(sqlx::query(AssertSqlSafe(sql)), &binds)
-            .fetch_optional(tx.conn())
-            .await?;
-        let path = format!("/fields/{k}");
-        match row {
-            None => errs.push(fe(
-                path,
-                "validation.ref_missing",
-                format!("`{k}` points at a record that does not exist"),
-            )),
-            Some(r) if !r.try_get::<bool, _>("live")? || !r.try_get::<bool, _>("ok")? => {
-                let msg = f
-                    .ref_message
-                    .as_ref()
-                    .map(|m| m.get("en").to_string())
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or_else(|| {
-                        format!("`{k}` points at a record that is archived or not allowed here")
-                    });
-                errs.push(fe(path, "validation.ref_rejected", msg));
-            }
-            Some(_) => {}
+        if !ref_ok(store, tx, schema, shape, f, id).await? {
+            errs.push(ref_rejected(k, f));
         }
     }
     if errs.is_empty() {
         Ok(())
     } else {
         Err(Error::validation(errs))
+    }
+}
+
+/// May this id be stored in the reference field `f`? A user must be a member of the workspace;
+/// a record must be live and satisfy the field's `ref_where`. Nothing else is checked here.
+async fn ref_ok(
+    store: &PgStore,
+    tx: &mut Tx,
+    schema: &str,
+    shape: &Shape<'_>,
+    f: &sotun_model::FieldDef,
+    id: Uuid,
+) -> Result<bool> {
+    match store.catalog.target(shape.app, f) {
+        Some(Target::User) if matches!(f.ty, FieldType::Ref | FieldType::Many2many) => {
+            Ok(sqlx::query_scalar(
+                "select exists (select 1 from sotun.memberships m \
+                 where m.user_id = $1 and m.tenant_id = sotun.tid())",
+            )
+            .bind(id)
+            .fetch_one(tx.conn())
+            .await?)
+        }
+        Some(Target::Model(tm)) => {
+            let Some(w) = &f.ref_where else {
+                return Ok(true);
+            };
+            let ts = store.shape(&tm, schema)?;
+            let mut binds: Vec<Typed> = vec![];
+            let idp = uid(&mut binds, id);
+            let cond = Compiler {
+                model: ts.model,
+                literal: false,
+                alias: "r",
+                allowed: None,
+                binds: &mut binds,
+            }
+            .compile(w)?;
+            let live = if ts.model.archive {
+                "r.\"archived_at\" is null"
+            } else {
+                "true"
+            };
+            let sql = format!(
+                "select ({live}) as live, coalesce(({cond}), false) as ok from {} r where r.\"id\" = {idp}",
+                ts.table()
+            );
+            let row = apply(sqlx::query(AssertSqlSafe(sql)), &binds)
+                .fetch_optional(tx.conn())
+                .await?;
+            Ok(match row {
+                Some(r) => r.try_get::<bool, _>("live")? && r.try_get::<bool, _>("ok")?,
+                None => false,
+            })
+        }
+        _ => Ok(true),
     }
 }
 
