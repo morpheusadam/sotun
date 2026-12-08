@@ -56,8 +56,10 @@ impl Cron {
             dom: dom as u32,
             month: month as u16,
             dow,
-            dom_any: parts[2] == "*",
-            dow_any: parts[4] == "*",
+            // like Vixie cron, a field that starts with `*` (also `*/n`) leaves the day to the
+            // other field instead of OR-ing the two (COR-5)
+            dom_any: parts[2].starts_with('*'),
+            dow_any: parts[4].starts_with('*'),
         })
     }
 
@@ -72,11 +74,12 @@ impl Cron {
         }
         let dom_ok = self.dom >> t.day() & 1 == 1;
         let dow_ok = self.dow >> t.weekday().number_days_from_sunday() & 1 == 1;
-        match (self.dom_any, self.dow_any) {
-            (true, true) => true,
-            (true, false) => dow_ok,
-            (false, true) => dom_ok,
-            (false, false) => dom_ok || dow_ok,
+        // Vixie cron: when either day field starts with `*` both must match (a bare `*` matches
+        // every day), otherwise either one is enough
+        if self.dom_any || self.dow_any {
+            dom_ok && dow_ok
+        } else {
+            dom_ok || dow_ok
         }
     }
 
@@ -134,4 +137,39 @@ fn field(src: &str, lo: u32, hi: u32, name: &str) -> Result<u64, String> {
 fn num(s: &str, name: &str) -> Result<u32, String> {
     s.parse()
         .map_err(|_| format!("{name}: `{s}` is not a number"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Cron;
+    use time::{Date, Month};
+
+    /// 2026-01-`day` 03:00 UTC (1 Jan 2026 is a Thursday, 5 Jan a Monday).
+    fn jan(day: u8) -> time::OffsetDateTime {
+        Date::from_calendar_date(2026, Month::January, day)
+            .unwrap()
+            .with_hms(3, 0, 0)
+            .unwrap()
+            .assume_utc()
+    }
+
+    #[test]
+    fn a_stepped_day_field_leaves_the_day_to_the_other_field() {
+        // COR-5: `*/2` is unrestricted like `*`, so the weekday decides alone
+        let c = Cron::parse("0 3 */2 * 1").unwrap();
+        assert!(c.matches(jan(5)), "Monday the 5th");
+        assert!(!c.matches(jan(3)), "Saturday the 3rd is not a Monday");
+        let c = Cron::parse("0 3 1 * */2").unwrap();
+        assert!(c.matches(jan(1)), "the 1st (a Thursday)");
+        assert!(!c.matches(jan(3)), "Saturday the 3rd is not the 1st");
+        let c = Cron::parse("0 3 */2 * *").unwrap();
+        assert!(c.matches(jan(3)) && !c.matches(jan(4)), "every other day");
+    }
+
+    #[test]
+    fn two_restricted_day_fields_match_either() {
+        let c = Cron::parse("0 3 1 * 1").unwrap();
+        assert!(c.matches(jan(1)) && c.matches(jan(5)));
+        assert!(!c.matches(jan(6)));
+    }
 }
