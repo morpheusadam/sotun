@@ -75,7 +75,9 @@ fields as `{"fields": {...}}` for create. Both end in the same kernel call.
 
 **How do I get live updates?**
 `GET /api/v1/t/{slug}/events?kinds=crm.,sotun.` is a server-sent-events stream. `kinds` is a comma
-list of prefixes. A proxy that buffers responses will stall it.
+list of prefixes. A proxy that buffers responses will stall it. Members only get events of records
+they may read; other kinds (imports, `sotun.*`) go to owners and admins. One user can keep 5 streams
+open (then `429`); see `security.md`.
 
 **Why is a big upload answered with `400 request.invalid_json`?**
 The body limit (`SOTUN_BODY_LIMIT_BYTES`, 8 MiB) cuts the body, and the JSON then fails to parse.
