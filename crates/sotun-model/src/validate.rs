@@ -339,6 +339,50 @@ fn check_model(app: &AppDef, base: &str, mk: &str, m: &ModelDef, s: &mut Sink) {
         }
     }
 
+    for (i, key) in m.fulltext.iter().enumerate() {
+        let p = format!("{mp}/fulltext/{i}");
+        match m.fields.get(key) {
+            None => s.hint(
+                p,
+                "definition.bad_fulltext",
+                format!("no field `{key}`"),
+                did_you_mean(
+                    key,
+                    field_names(m),
+                    "name a text-like field of this model",
+                ),
+            ),
+            Some(f)
+                if f.is_virtual_computed()
+                    || !matches!(
+                        f.ty,
+                        FieldType::String
+                            | FieldType::Text
+                            | FieldType::Email
+                            | FieldType::Phone
+                            | FieldType::Url
+                            | FieldType::Enum
+                    ) =>
+            {
+                s.hint(
+                    p,
+                    "definition.bad_fulltext",
+                    format!(
+                        "`{key}` ({}) cannot be searched as text",
+                        f.ty.as_str()
+                    ),
+                    "full-text search covers stored string, text, email, phone, url and enum fields"
+                        .to_string(),
+                )
+            }
+            Some(_) => {
+                if m.fulltext[..i].contains(key) {
+                    s.add(&p, "definition.bad_fulltext", format!("`{key}` is listed twice"));
+                }
+            }
+        }
+    }
+
     if let Some(old) = &m.renamed_from {
         let p = format!("{mp}/renamed_from");
         if !is_valid_key(old) {

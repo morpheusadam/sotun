@@ -46,7 +46,7 @@
 
 | درخواست | کار | نکته |
 |---|---|---|
-| `GET /` | فهرست | پارامترها: `filter` (JSON)، `sort` (‏`name`، `-created_at`)، `limit` (پیش‌فرض ۵۰، حداکثر ۲۰۰)، `cursor`، `include_archived`، `fields` |
+| `GET /` | فهرست | پارامترها: `filter` (JSON)، `q` (جست‌وجوی متن کامل؛ مدل باید `fulltext` داشته باشد)، `sort` (‏`name`، `-created_at`)، `limit` (پیش‌فرض ۵۰، حداکثر ۲۰۰)، `cursor`، `include_archived`، `fields` |
 | `POST /` | ساختن | بدنه شیء فیلدهاست؛ پاسخ `201` به‌علاوه‌ی `ETag` |
 | `GET /{id}` | خواندن | `ETag` نسخه‌ی رکورد است |
 | `PATCH /{id}` | به‌روزرسانی | نسخه‌ای را که خوانده‌اید بفرستید: `If-Match: "3"` یا `?version=3`؛ نسخه‌ی کهنه `412 record.version_conflict` می‌شود |

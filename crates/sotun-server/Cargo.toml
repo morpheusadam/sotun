@@ -22,6 +22,7 @@ sotun-engine.workspace = true
 sotun-store.workspace = true
 sotun-mcp.workspace = true
 sotun-wasm.workspace = true
+sotun-files.workspace = true
 axum.workspace = true
 tower.workspace = true
 tower-http.workspace = true
@@ -31,3 +32,6 @@ serde.workspace = true
 serde_json.workspace = true
 uuid.workspace = true
 tracing.workspace = true
+
+[dev-dependencies]
+time.workspace = true

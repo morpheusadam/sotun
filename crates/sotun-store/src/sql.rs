@@ -416,3 +416,60 @@ pub fn keyset(
         format!("({})", ors.join(" or "))
     })
 }
+
+/// Longest accepted full-text query (characters).
+pub const FULLTEXT_MAX_QUERY: usize = 200;
+
+/// The text-search vector of a record: the `fulltext` fields joined with spaces, `simple`
+/// configuration (no stemming, no stop words, so every language tokenises the same). The index
+/// and the query build this string with the same function: that is what lets the planner use it.
+pub fn tsvector_expr(alias: &str, cols: &[&str]) -> String {
+    let parts = cols
+        .iter()
+        .map(|c| {
+            let col = if alias.is_empty() {
+                q(c)
+            } else {
+                format!("{alias}.{}", q(c))
+            };
+            format!("coalesce({col}::text, '')")
+        })
+        .collect::<Vec<_>>()
+        .join(" || ' ' || ");
+    format!("to_tsvector('simple', {parts})")
+}
+
+/// The search condition on a vector expression: web-search syntax (words are ANDed, `"quoted
+/// phrase"`, `or`, `-excluded`), never a syntax error whatever the user types.
+pub fn tsquery_cond(vector: &str, binds: &mut Vec<Typed>, text: &str) -> String {
+    let ph = push(binds, Typed::text(text, "text"));
+    format!("{vector} @@ websearch_to_tsquery('simple', {ph})")
+}
+
+#[cfg(test)]
+mod fulltext_tests {
+    use super::*;
+
+    #[test]
+    fn vector_quotes_columns_and_is_the_same_for_index_and_query() {
+        let v = tsvector_expr("", &["name", "note"]);
+        assert_eq!(
+            v,
+            "to_tsvector('simple', coalesce(\"name\"::text, '') || ' ' || coalesce(\"note\"::text, ''))"
+        );
+        let aliased = tsvector_expr("t", &["name"]);
+        assert!(aliased.contains("t.\"name\""), "{aliased}");
+    }
+
+    #[test]
+    fn query_text_is_always_a_bind_never_inlined() {
+        let mut binds = vec![];
+        let c = tsquery_cond("v", &mut binds, "x'); drop table t; --");
+        assert_eq!(binds.len(), 1);
+        assert!(
+            c.starts_with("v @@ websearch_to_tsquery('simple', $1"),
+            "{c}"
+        );
+        assert!(!c.contains("drop table"));
+    }
+}

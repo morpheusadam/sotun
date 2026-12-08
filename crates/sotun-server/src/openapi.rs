@@ -224,6 +224,11 @@ fn model_paths(
                 json!({ "type": "string" }),
             ),
             (
+                "q",
+                "Full-text search over the model's `fulltext` fields (web-search syntax: words ANDed, \"quoted phrase\", `or`, `-exclude`), combined with `filter`.",
+                json!({ "type": "string", "maxLength": 200 }),
+            ),
+            (
                 "include_archived",
                 "Also return archived (soft-deleted) records.",
                 json!({ "type": "boolean" }),

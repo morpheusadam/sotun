@@ -248,8 +248,15 @@ pub fn build_kernel_from(
         Some(cfg.owner_database_url.clone()),
         apps.clone(),
     );
+    let files = Arc::new(sotun_files::FileService::from_config(
+        sotun_files::FilesConfig::from_env(&cfg.data_dir)?,
+    )?);
     let mut b = Kernel::builder()
         .plugin(SystemPlugin)
+        .plugin(sotun_files::FilesPlugin {
+            service: files.clone(),
+        })
+        .resource_arc(files)
         .resource(pool.clone())
         .resource(cfg.clone())
         .resource(StoreHandle(Arc::new(store)))
@@ -335,6 +342,7 @@ pub fn router_with_web(state: AppState, limits: Limits, web: &Path) -> Router {
         .merge(sotun_auth::router())
         .merge(sotun_tenancy::router())
         .merge(sotun_notify::router())
+        .merge(sotun_files::router())
         .merge(sotun_realtime::router())
         .merge(meta::router())
         .merge(sync::router())
@@ -431,11 +439,18 @@ pub async fn serve(cfg: Config) -> Result<()> {
     );
     // job worker + cron scheduler + notification delivery (the engine adds its job handlers)
     let (apps, _) = load_apps(&cfg.apps_dir)?;
+    let mut notifiers: Vec<Arc<dyn sotun_notify::Notifier>> =
+        vec![Arc::new(sotun_notify::LogNotifier)];
+    notifiers.extend(sotun_notify::config::ChannelsConfig::from_env()?.build(&pool)?);
+    tracing::info!(
+        channels = ?notifiers.iter().map(|n| n.channel()).collect::<Vec<_>>(),
+        "notification channels"
+    );
     let _background = sotun_engine::spawn_background(
         &kernel,
         &pool,
         apps,
-        vec![Arc::new(sotun_notify::LogNotifier)],
+        notifiers,
         sotun_jobs::Worker::new(pool.clone()),
     );
     let mcp = sotun_mcp::McpServer::new(kernel.clone());

@@ -1,0 +1,31 @@
+[package]
+name = "sotun-files"
+description = "Platform battery: file/attachment storage (local disk or S3-compatible) behind a trait, with size/type limits and tenant isolation."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+sotun-types = { workspace = true, features = ["sqlx"] }
+sotun-kernel.workspace = true
+sotun-core.workspace = true
+sotun-db.workspace = true
+sotun-tenancy.workspace = true
+axum.workspace = true
+sqlx.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+time.workspace = true
+futures-util.workspace = true
+tokio = { workspace = true, features = ["fs"] }
+base64.workspace = true
+sha2.workspace = true
+hmac.workspace = true
+reqwest.workspace = true
+rustls.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net"] }

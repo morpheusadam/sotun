@@ -97,6 +97,10 @@ pub struct ModelDef {
     /// Default list order: field keys, `-field` = descending (default `-created_at`).
     #[serde(default)]
     pub sort: Vec<String>,
+    /// Fields searched by the `q` list parameter (Postgres full-text, `simple` config, one GIN
+    /// index per model). Text-like stored fields only: string, text, email, phone, url, enum.
+    #[serde(default)]
+    pub fulltext: Vec<String>,
     /// Keep an audit trail of changes (default true).
     #[serde(default = "yes")]
     pub audit: bool,

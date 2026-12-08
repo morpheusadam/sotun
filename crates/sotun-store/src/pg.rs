@@ -22,7 +22,10 @@ use crate::catalog::{Catalog, ModelRef, column_info};
 use crate::coerce::prepare;
 use crate::ddl::{self, Live, LiveCol, LiveTable, Plan, StepKind};
 use crate::names::{hash8, join_table, obj_name_is, q, qt, schema_name, tenant_of_schema};
-use crate::sql::{Compiler, Shape, SortKey, Typed, apply, keyset, push};
+use crate::sql::{
+    Compiler, FULLTEXT_MAX_QUERY, Shape, SortKey, Typed, apply, keyset, push, tsquery_cond,
+    tsvector_expr,
+};
 use crate::{
     Access, AggregateResult, AggregateSpec, DEFAULT_LIMIT, MAX_LIMIT, Page, Query, Record,
     RecordStore,
@@ -456,6 +459,92 @@ fn rec_of(row: &PgRow) -> Result<Record> {
     }
 }
 
+/// The `q` condition: the model's `fulltext` fields the caller may read (all of them use the GIN
+/// index; a field-masked caller gets the narrower vector and a scan, never a leak through search).
+fn fulltext_cond(
+    model: &ModelDef,
+    a: &Access,
+    text: &str,
+    binds: &mut Vec<Typed>,
+) -> Result<String> {
+    if model.fulltext.is_empty() {
+        return Err(Error::bad_request("query.no_fulltext")
+            .detail("this model has no `fulltext` fields, so `q` is not available"));
+    }
+    if text.chars().count() > FULLTEXT_MAX_QUERY {
+        return Err(Error::bad_request("query.bad_search")
+            .detail(format!("`q` is at most {FULLTEXT_MAX_QUERY} characters")));
+    }
+    let cols: Vec<&str> = model
+        .fulltext
+        .iter()
+        .filter(|f| a.read.as_ref().is_none_or(|r| r.contains(f)))
+        .map(String::as_str)
+        .collect();
+    if cols.is_empty() {
+        return Ok("false".into());
+    }
+    Ok(format!(
+        "({})",
+        tsquery_cond(&tsvector_expr("r", &cols), binds, text)
+    ))
+}
+
+/// A `file` field holds the metadata of an uploaded file. Whatever the client sends, only its `id`
+/// is trusted: it must name a file of this workspace (RLS hides other workspaces' files), and the
+/// stored value is rebuilt from `sotun.files`, so name, type, size and hash cannot be forged.
+async fn resolve_files(tx: &mut Tx, model: &ModelDef, input: &mut Record) -> Result<()> {
+    let mut errs = vec![];
+    for (name, f) in &model.fields {
+        if !matches!(f.ty, FieldType::File) {
+            continue;
+        }
+        let Some(v) = input.get(name).filter(|v| !v.is_null()) else {
+            continue;
+        };
+        let path = format!("/fields/{name}");
+        let Some(id) = v
+            .get("id")
+            .and_then(Value::as_str)
+            .and_then(|s| Uuid::parse_str(s).ok())
+        else {
+            errs.push(
+                FieldError::new(
+                    &path,
+                    "validation.invalid",
+                    format!("`{name}` must be a file object with an `id`"),
+                )
+                .hint("send the JSON object returned by the file upload"),
+            );
+            continue;
+        };
+        let row = sqlx::query(
+            "select jsonb_build_object('id', id, 'name', name, 'content_type', content_type,              'size', size, 'sha256', sha256,              'created_at', to_char(created_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')) as rec              from sotun.files where id = $1",
+        )
+        .bind(id)
+        .fetch_optional(tx.conn())
+        .await?;
+        match row {
+            Some(r) => {
+                input.insert(name.clone(), r.try_get::<Value, _>("rec")?);
+            }
+            None => errs.push(
+                FieldError::new(
+                    &path,
+                    "validation.ref_missing",
+                    format!("`{name}`: no uploaded file with that id"),
+                )
+                .hint("upload the file first, then send the returned object"),
+            ),
+        }
+    }
+    if errs.is_empty() {
+        Ok(())
+    } else {
+        Err(Error::validation(errs))
+    }
+}
+
 fn scope_sql(model: &ModelDef, a: &Access, binds: &mut Vec<Typed>) -> Result<Option<String>> {
     match &a.scope {
         None => Ok(None),
@@ -737,6 +826,9 @@ impl PgStore {
             .compile(f)?;
             conds.push(format!("({s})"));
         }
+        if let Some(t) = q.text.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+            conds.push(fulltext_cond(model, a, t, &mut binds)?);
+        }
         if let Some(c) = &q.cursor {
             let vals = decode_cursor(c, &sig)?;
             conds.push(keyset(&keys, &vals, &mut binds, model)?);
@@ -803,6 +895,7 @@ impl PgStore {
         let mut tx = self.begin(p).await?;
         let mut input = input.clone();
         let mut engine = a.engine_fields.clone();
+        resolve_files(&mut tx, model, &mut input).await?;
         link::before_create(self, &mut tx, &schema, &shape, &mut input, &mut engine).await?;
         let prep = prepare(model, &input, true, a.write.as_deref(), &engine)?;
         let fields = out_fields(model, a, None, true)?;
@@ -855,6 +948,9 @@ impl PgStore {
         let shape = self.shape(m, &schema)?;
         let model = shape.model;
         let mut tx = self.begin(p).await?;
+        let mut patch = patch.clone();
+        resolve_files(&mut tx, model, &mut patch).await?;
+        let patch = &patch;
         let extra = link::before_update(self, &mut tx, &schema, &shape, id, patch).await?;
         let mut engine = a.engine_fields.clone();
         engine.extend(extra);

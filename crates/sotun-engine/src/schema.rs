@@ -63,9 +63,18 @@ pub fn field_schema(f: &FieldDef) -> Value {
             set("type", json!("string"));
             set("enum", json!(f.values));
         }
-        FieldType::Ref | FieldType::File => {
+        FieldType::Ref => {
             set("type", json!("string"));
             set("pattern", json!(UUID_PATTERN));
+        }
+        FieldType::File => {
+            // what the upload returned; only `id` is read, the server fills in the rest
+            set("type", json!("object"));
+            set("required", json!(["id"]));
+            set(
+                "properties",
+                json!({ "id": { "type": "string", "pattern": UUID_PATTERN } }),
+            );
         }
         FieldType::Many2many => {
             set("type", json!("array"));
@@ -124,6 +133,7 @@ pub fn list_input(model: &ModelDef) -> Value {
             "sort": { "type": "array", "items": { "type": "string" }, "description": "field names, `-` prefix = descending" },
             "limit": { "type": "integer", "minimum": 1, "maximum": 200, "default": 50 },
             "cursor": { "type": "string", "description": "next_cursor of the previous page" },
+            "q": { "type": "string", "maxLength": 200, "description": "full-text search over the model's fulltext fields (web-search syntax: words are ANDed, \"phrase\", or, -exclude); ANDed with filter" },
             "include_archived": { "type": "boolean", "default": false },
             "fields": { "type": "array", "items": { "type": "string", "enum": names }, "description": "output fields; many2many ids are only returned when named" },
         },
@@ -287,6 +297,7 @@ pub fn export_input(model: &ModelDef) -> Value {
             "format": { "type": "string", "enum": ["csv", "json"], "default": "csv" },
             "filter": { "type": "object", "description": "same language as `list`" },
             "sort": { "type": "array", "items": { "type": "string" } },
+            "q": { "type": "string", "maxLength": 200, "description": "full-text search, same as `list`" },
             "include_archived": { "type": "boolean", "default": false },
             "limit": { "type": "integer", "minimum": 1, "maximum": MAX_EXPORT_ROWS, "description": "maximum rows" },
             "fields": { "type": "array", "items": { "type": "string", "enum": model.fields.keys().collect::<Vec<_>>() }, "description": "columns to export; default: every readable field" },

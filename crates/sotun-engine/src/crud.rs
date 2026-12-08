@@ -146,6 +146,12 @@ pub(crate) fn query_of(o: &Map<String, Value>) -> Result<Query> {
             )
         })?;
     }
+    if let Some(t) = o.get("q").filter(|t| !t.is_null()) {
+        let s = t
+            .as_str()
+            .ok_or_else(|| invalid("/q", "validation.type", "`q` is a string"))?;
+        q.text = Some(s.to_string());
+    }
     if let Some(f) = o.get("fields").filter(|f| !f.is_null()) {
         q.fields = Some(string_list(f, "/fields")?);
     }
@@ -390,6 +396,7 @@ pub async fn run(
                     "limit",
                     "cursor",
                     "include_archived",
+                    "q",
                     "fields",
                 ],
             )?;

@@ -1,10 +1,16 @@
 //! # sotun-notify
 //!
+//! - [`config::ChannelsConfig`]: the optional `email` (SMTP) and `webhook` channels, off until env-configured.
 //! - [`notify`]: write an inbox row (`sotun.notifications`) inside the caller's transaction,
 //!   for one user or (user `None`) for everyone in the tenant.
 //! - [`Notifier`]: an outbound channel (email, telegram, webhook). Channels are delivered by a
 //!   `notify.deliver` job (see `sotun-jobs`), never inline. [`LogNotifier`] is the dev default.
 //! - [`router`]: `GET /api/v1/t/{slug}/notifications`, `POST /api/v1/t/{slug}/notifications/{id}/read`.
+
+pub mod config;
+pub mod email;
+mod tls;
+pub mod webhook;
 
 use axum::Router;
 use axum::extract::{FromRef, Path, State};

@@ -161,6 +161,14 @@ podman kube down packaging/kube.yaml            # stop it; volumes are kept
 | `SOTUN_REQUEST_TIMEOUT_SECS` | `60` | درخواستی که بیشتر طول بکشد با `408` پاسخ داده می‌شود. |
 | `SOTUN_BODY_LIMIT_BYTES` | `8388608` | بزرگ‌ترین بدنه‌ی درخواست (۸ مگابایت). بدنه‌ی بزرگ‌تر `400 request.invalid_json` می‌شود، نه 413. |
 | `SOTUN_WASM_BACKEND` | `interpreter` | پس‌زمینه‌ی افزونه‌های WASM: `interpreter` (پیش‌فرض، با `MemoryDenyWriteExecute` سازگار) یا `native` (JIT سریع‌تر، آن خط را بردارید). مقدار دیگر جلوی راه‌افتادن را می‌گیرد. |
+| `SOTUN_BODY_LIMIT_BYTES` | `8388608` | بزرگ‌ترین بدنه‌ی درخواست (۸ مگابایت). بدنه‌ی بزرگ‌تر `400 request.invalid_json` می‌شود، نه 413. آپلود از راه `/cap` یا MCP با base64 حدود یک‌سوم بزرگ‌تر از خود فایل است؛ اگر فایل‌های کامل (تا `SOTUN_FILES_MAX_BYTES`) باید از این درها بروند، این حد را حدود ۱٫۴ برابر کنید. |
+| `SOTUN_FILES_BACKEND` | `local` | ‏`local` (دیسک) یا `s3` (هر انبار سازگار با S3، به‌سبک path). |
+| `SOTUN_FILES_DIR` | `<SOTUN_DATA_DIR>/files` | پوشه‌ی انبار محلی؛ همراه پایگاه داده پشتیبان بگیرید. |
+| `SOTUN_FILES_MAX_BYTES` | `10485760` | بزرگ‌ترین بارگذاری (۱۰ مگابایت)؛ بزرگ‌تر `413 file.too_large` می‌شود. |
+| `SOTUN_FILES_ALLOWED_TYPES` | تصویر، pdf، متن، csv، json، zip، آفیس | فهرست نوع‌های رسانه با ویرگول؛ `image/*` کار می‌کند. هر چیز دیگر `415 file.type_not_allowed` است. |
+| `SOTUN_FILES_S3_ENDPOINT` و `_BUCKET` و `_ACCESS_KEY` و `_SECRET_KEY` | ندارد | با `SOTUN_FILES_BACKEND=s3` لازم‌اند؛ ‏`_REGION` (پیش‌فرض `us-east-1`) و `_PREFIX` اختیاری‌اند. |
+| `SOTUN_SMTP_URL` و `SOTUN_SMTP_FROM` | خاموش | هر دو را بگذارید تا کانال اعلان `email` روشن شود. |
+| `SOTUN_WEBHOOK_URL` و `SOTUN_WEBHOOK_SECRET` | خاموش | هر دو را بگذارید تا کانال `webhook` روشن شود. فقط https (برای localhost هم http)؛ راز حداقل ۱۶ نویسه است و بدنه را امضا می‌کند. |
 | `RUST_LOG` | `info` | پالایه‌ی گزارش، مثلاً `info,sqlx=warn,tower_http=info`. |
 
 فقط برای خط فرمان: `SOTUN_SERVER` (نشانی سرور)، `SOTUN_TOKEN` (توکن API) و `SOTUN_PASSWORD` (برای اسکریپت‌های `login --password-stdin`).

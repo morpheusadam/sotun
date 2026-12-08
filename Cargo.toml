@@ -38,10 +38,16 @@ notify = { version = "8", default-features = false, features = ["macos_fsevent"]
 # wasm plugin runtime (Apache-2.0 WITH LLVM-exception); Pulley interpreter + Cranelift, no WASI
 wasmtime = { version = "51", default-features = false, features = ["runtime", "cranelift", "async", "wat", "std", "pulley"] }
 
+# network batteries (files on S3, webhook and email notifications); rustls + ring only, no C toolchain
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json"] }
+lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1", "tokio1-rustls", "ring", "rustls-platform-verifier"] }
+
 # crypto
 argon2 = "0.6"
 sha2 = "0.11"
 base64 = "0.22"
+hmac = "0.13"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rand = "0.10"
 
 # errors, logging, cli
@@ -60,6 +66,7 @@ sotun-auth = { path = "crates/sotun-auth" }
 sotun-tenancy = { path = "crates/sotun-tenancy" }
 sotun-authz = { path = "crates/sotun-authz" }
 sotun-jobs = { path = "crates/sotun-jobs" }
+sotun-files = { path = "crates/sotun-files" }
 sotun-notify = { path = "crates/sotun-notify" }
 sotun-realtime = { path = "crates/sotun-realtime" }
 sotun-model = { path = "crates/sotun-model" }
