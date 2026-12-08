@@ -8,6 +8,7 @@ models:
   customer:
     title: { en: Customer }
     display: name
+    fulltext: [name, secret_note]
     fields:
       name:         { type: string, required: true, max: 100 }
       email:        { type: email, unique: true }
@@ -18,6 +19,7 @@ models:
     title: { en: Order }
     display: number
     sort: [number]
+    fulltext: [number, note]
     constraints:
       - name: subtotal_not_negative
         check: { subtotal: { gte: 0 } }

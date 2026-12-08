@@ -81,6 +81,7 @@ pub async fn export(
             "format",
             "filter",
             "sort",
+            "q",
             "include_archived",
             "limit",
             "fields",

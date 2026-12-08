@@ -83,6 +83,8 @@ pub struct Query {
     pub limit: Option<u32>,
     pub cursor: Option<String>,
     pub include_archived: bool,
+    /// Full-text search over the model's `fulltext` fields (web-search syntax), ANDed with the filter.
+    pub text: Option<String>,
     /// Output fields. Many2many/one2many id lists are only included when named here.
     pub fields: Option<Vec<String>>,
 }

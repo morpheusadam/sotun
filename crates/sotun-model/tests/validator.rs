@@ -231,3 +231,30 @@ fn two_apps_cannot_share_a_name() {
     let b = common::shop();
     assert!(validate_apps(&[a, b]).is_err());
 }
+
+#[test]
+fn fulltext_must_name_real_text_fields_once() {
+    // the fixture lists `fulltext: [name, secret_note]` on customer and `[number, note]` on order
+    expect_code(
+        "fulltext: [name, secret_note]",
+        "fulltext: [name, secrt_note]",
+        "definition.bad_fulltext",
+    );
+    // a bool is not searchable text
+    expect_code(
+        "fulltext: [name, secret_note]",
+        "fulltext: [name, vip]",
+        "definition.bad_fulltext",
+    );
+    // a virtual computed field has no column to index
+    expect_code(
+        "fulltext: [number, note]",
+        "fulltext: [number, label]",
+        "definition.bad_fulltext",
+    );
+    expect_code(
+        "fulltext: [name, secret_note]",
+        "fulltext: [name, name]",
+        "definition.bad_fulltext",
+    );
+}

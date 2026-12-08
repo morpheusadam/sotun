@@ -21,7 +21,10 @@ use crate::catalog::{Catalog, ModelRef, column_info};
 use crate::coerce::prepare;
 use crate::ddl::{self, Live, LiveCol, LiveTable, Plan, StepKind};
 use crate::names::{hash8, join_table, obj_name_is, q, qt, schema_name, tenant_of_schema};
-use crate::sql::{Compiler, Shape, SortKey, Typed, apply, keyset, push};
+use crate::sql::{
+    Compiler, FULLTEXT_MAX_QUERY, Shape, SortKey, Typed, apply, keyset, push, tsquery_cond,
+    tsvector_expr,
+};
 use crate::{
     Access, AggregateResult, AggregateSpec, DEFAULT_LIMIT, MAX_LIMIT, Page, Query, Record,
     RecordStore,
@@ -439,6 +442,37 @@ fn rec_of(row: &PgRow) -> Result<Record> {
     }
 }
 
+/// The `q` condition: the model's `fulltext` fields the caller may read (all of them use the GIN
+/// index; a field-masked caller gets the narrower vector and a scan, never a leak through search).
+fn fulltext_cond(
+    model: &ModelDef,
+    a: &Access,
+    text: &str,
+    binds: &mut Vec<Typed>,
+) -> Result<String> {
+    if model.fulltext.is_empty() {
+        return Err(Error::bad_request("query.no_fulltext")
+            .detail("this model has no `fulltext` fields, so `q` is not available"));
+    }
+    if text.chars().count() > FULLTEXT_MAX_QUERY {
+        return Err(Error::bad_request("query.bad_search")
+            .detail(format!("`q` is at most {FULLTEXT_MAX_QUERY} characters")));
+    }
+    let cols: Vec<&str> = model
+        .fulltext
+        .iter()
+        .filter(|f| a.read.as_ref().is_none_or(|r| r.contains(f)))
+        .map(String::as_str)
+        .collect();
+    if cols.is_empty() {
+        return Ok("false".into());
+    }
+    Ok(format!(
+        "({})",
+        tsquery_cond(&tsvector_expr("r", &cols), binds, text)
+    ))
+}
+
 fn scope_sql(model: &ModelDef, a: &Access, binds: &mut Vec<Typed>) -> Result<Option<String>> {
     match &a.scope {
         None => Ok(None),
@@ -705,6 +739,9 @@ impl PgStore {
             }
             .compile(f)?;
             conds.push(format!("({s})"));
+        }
+        if let Some(t) = q.text.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+            conds.push(fulltext_cond(model, a, t, &mut binds)?);
         }
         if let Some(c) = &q.cursor {
             let vals = decode_cursor(c, &sig)?;

@@ -349,6 +349,21 @@ fn model_specs(
             indexes.push(index_obj(schema, &table, &cols_p, false, false, ""));
         }
     }
+    if !m.fulltext.is_empty() {
+        let cols: Vec<&str> = m.fulltext.iter().map(String::as_str).collect();
+        let joined = cols.join(",");
+        let name = obj_name("i", &table, "fts", &format!("fts|{joined}"));
+        indexes.push(Obj {
+            sql: format!(
+                "create index {} on {} using gin ({})",
+                q(&name),
+                qt(schema, &table),
+                crate::sql::tsvector_expr("", &cols)
+            ),
+            summary: format!("full-text index on {table} ({joined})"),
+            name,
+        });
+    }
     for c in &m.constraints {
         let mut binds: Vec<Typed> = vec![];
         let expr = Compiler {
