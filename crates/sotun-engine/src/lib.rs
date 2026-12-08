@@ -295,3 +295,33 @@ impl Plugin for AppPlugin {
         Ok(())
     }
 }
+
+/// Run `work` as one unit of work for this request: every store call and `sotun_db::begin*` in it
+/// uses one transaction with one commit, and events are delivered after that commit. `Err` rolls
+/// everything back. PostgreSQL only (D-UOW-1).
+///
+/// ```ignore
+/// sotun_engine::unit(&ctx, async {
+///     let invoice = store.create(&ctx.principal, &m, &fields, &access).await?;
+///     store.create(&ctx.principal, &line, &line_fields, &access).await?;
+///     Ok(invoice)
+/// })
+/// .await
+/// ```
+pub async fn unit<T>(
+    ctx: &sotun_kernel::Ctx,
+    work: impl std::future::Future<Output = sotun_types::Result<T>>,
+) -> sotun_types::Result<T> {
+    let pool = ctx.resource::<sqlx::PgPool>()?;
+    ctx.resource::<sotun_store::StoreHandle>()?
+        .prepare(&ctx.principal)
+        .await?;
+    ctx.kernel()
+        .hold_events(sotun_db::unit(
+            &pool,
+            &ctx.principal,
+            sotun_store::STATEMENT_TIMEOUT_MS,
+            work,
+        ))
+        .await
+}

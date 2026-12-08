@@ -63,6 +63,20 @@ Where the statements went:
   commit, instead of at the commit itself. `last_seen_at` / `last_used_at` are refreshed on a
   cache miss, so they can lag by up to the TTL.
 
+### Unit of work (2026-12-09, D-UOW-1)
+
+Sarbast `journal.post` (two-line entry), same host and script:
+
+| | Phase 0 | Unit of work |
+|---|---|---|
+| p50 / statements | 42.6 ms / 139 | 13.7 ms / 96 |
+| commits per post | 5 | 1 |
+| posts per second, c=1 / c=4 / c=8 | 22.5 / 30.9 / 53.3 | 69.8 / 65.7 / 52.7 |
+
+The p50 target of 12 ms is not met yet. Concurrency does not scale because every write takes the
+workspace `sync_state` row and now holds it until the commit; opt-in sync (next step) removes it.
+
+
 ## Building and testing faster (D-PERF-2, D-PERF-5, D-PERF-6)
 
 - `sotun-server` and `sotun-engine` compile wasmtime only with their `plugins` feature, so an app

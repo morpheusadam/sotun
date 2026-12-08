@@ -43,6 +43,33 @@ where
     Arc::new(move |ctx, ev| Box::pin(f(ctx, ev)))
 }
 
+tokio::task_local! {
+    static HELD: std::cell::RefCell<Vec<(Ctx, Event)>>;
+}
+
+pub(crate) fn holding() -> bool {
+    HELD.try_with(|_| ()).is_ok()
+}
+
+/// Keep the event for later, or give it back when nothing is holding.
+// the "error" hands the event back to be published now: no allocation on that path
+#[allow(clippy::result_large_err)]
+pub(crate) fn hold(ctx: Ctx, event: Event) -> Result<(), (Ctx, Event)> {
+    if !holding() {
+        return Err((ctx, event));
+    }
+    HELD.with(|h| h.borrow_mut().push((ctx, event)));
+    Ok(())
+}
+
+pub(crate) async fn collect<F: std::future::Future>(work: F) -> (F::Output, Vec<(Ctx, Event)>) {
+    HELD.scope(Default::default(), async {
+        let out = work.await;
+        (out, HELD.with(|h| h.take()))
+    })
+    .await
+}
+
 pub struct EventBus {
     /// (subscriber name, kind prefix or `*`, handler)
     handlers: Vec<(String, String, EventHandler)>,

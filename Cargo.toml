@@ -20,6 +20,8 @@ tower-http = { version = "0.7", features = ["trace", "fs", "cors", "request-id",
 
 # database (runtime queries only: no compile-time DB needed)
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "postgres", "uuid", "time", "json", "migrate"] }
+# only for the TransactionManager trait (savepoints in a unit of work), which sqlx does not re-export
+sqlx-core = { version = "0.9", default-features = false }
 
 # data
 serde = { version = "1", features = ["derive"] }

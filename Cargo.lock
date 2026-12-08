@@ -2517,6 +2517,8 @@ dependencies = [
  "serde_json",
  "sotun-types",
  "sqlx",
+ "sqlx-core",
+ "tokio",
  "tracing",
  "uuid",
 ]

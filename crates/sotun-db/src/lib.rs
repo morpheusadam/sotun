@@ -8,9 +8,17 @@
 //!   `sotun.uid()` and `sotun.tid()`. Runtime code always uses the `sotun_app` role (no
 //!   BYPASSRLS), so a missing scope returns no rows instead of other tenants' rows.
 
+use sqlx_core::transaction::TransactionManager;
+use std::future::Future;
+use std::sync::Arc;
+use tokio::sync::{Mutex, OwnedMutexGuard};
+
+type Manager = <Postgres as sqlx::Database>::TransactionManager;
+
 use std::str::FromStr;
 use std::time::Duration;
 
+use sotun_types::Error;
 use sotun_types::{Principal, Result};
 use sqlx::postgres::{PgConnectOptions, PgConnection, PgPoolOptions};
 use sqlx::{PgPool, Postgres, Transaction};
@@ -153,29 +161,159 @@ pub async fn migrate_with(owner_pool: &PgPool, migrator: &sqlx::migrate::Migrato
 }
 
 /// A transaction carrying the RLS scope. Drop without `commit` = rollback.
+///
+/// Inside a [`unit`] it is a view of the unit's one transaction: a savepoint for a writer, nothing
+/// at all for a reader ([`begin_read`]).
 pub struct Tx {
-    inner: Transaction<'static, Postgres>,
+    inner: Inner,
     pub user_id: Option<Uuid>,
     pub tenant_id: Option<Uuid>,
 }
 
+enum Inner {
+    Own(Transaction<'static, Postgres>),
+    Joined(Joined),
+}
+
+type Shared = Arc<Mutex<Transaction<'static, Postgres>>>;
+
+struct Joined {
+    conn: OwnedMutexGuard<Transaction<'static, Postgres>>,
+    /// A savepoint is open and neither released nor rolled back yet.
+    savepoint: bool,
+}
+
+impl Drop for Joined {
+    fn drop(&mut self) {
+        if self.savepoint {
+            // queued; it runs before the next statement on this connection
+            Manager::start_rollback(&mut self.conn);
+        }
+    }
+}
+
 impl Tx {
     pub fn conn(&mut self) -> &mut PgConnection {
-        &mut self.inner
+        match &mut self.inner {
+            Inner::Own(t) => t,
+            Inner::Joined(j) => &mut j.conn,
+        }
     }
     pub async fn commit(self) -> Result<()> {
-        self.inner.commit().await?;
+        match self.inner {
+            Inner::Own(t) => t.commit().await?,
+            Inner::Joined(mut j) => {
+                if j.savepoint {
+                    Manager::commit(&mut j.conn).await?;
+                    j.savepoint = false;
+                }
+            }
+        }
         Ok(())
     }
     /// Switch the active tenant inside the same transaction (after a membership check).
     pub async fn scope_tenant(&mut self, tenant_id: Uuid) -> Result<()> {
-        set(&mut self.inner, "sotun.tenant_id", &tenant_id.to_string()).await?;
+        if matches!(self.inner, Inner::Joined(_)) && self.tenant_id != Some(tenant_id) {
+            return Err(Error::internal().detail("a unit of work cannot change its workspace"));
+        }
+        set(self.conn(), "sotun.tenant_id", &tenant_id.to_string()).await?;
         self.tenant_id = Some(tenant_id);
         Ok(())
     }
     /// Set any other transaction-local setting (e.g. `sotun.invite_hash`).
     pub async fn set_local(&mut self, key: &str, value: &str) -> Result<()> {
-        set(&mut self.inner, key, value).await
+        set(self.conn(), key, value).await
+    }
+}
+
+// ------------------------------------------------------------------------------- unit of work
+
+struct Unit {
+    tx: Shared,
+    options: Arc<PgConnectOptions>,
+    user_id: Option<Uuid>,
+    tenant_id: Option<Uuid>,
+}
+
+impl Unit {
+    fn covers(&self, pool: &PgPool, user_id: Option<Uuid>, tenant_id: Option<Uuid>) -> bool {
+        self.user_id == user_id
+            && self.tenant_id == tenant_id
+            && Arc::ptr_eq(&self.options, &pool.connect_options())
+    }
+
+    /// The unit's connection. A second live [`Tx`] in the same unit would wait for itself, so it
+    /// is an error instead.
+    fn lock(&self) -> Result<OwnedMutexGuard<Transaction<'static, Postgres>>> {
+        self.tx.clone().try_lock_owned().map_err(|_| {
+            Error::internal().detail("a unit of work runs one database operation at a time")
+        })
+    }
+}
+
+tokio::task_local! {
+    static UNIT: Arc<Unit>;
+}
+
+/// True inside [`unit`] (on the same task).
+pub fn in_unit() -> bool {
+    UNIT.try_with(|_| ()).is_ok()
+}
+
+/// Run `work` as one unit of work: every transaction that `work` begins on `pool` with the same
+/// user and workspace joins one database transaction, which commits once when `work` returns `Ok`
+/// and rolls back when it returns `Err` (D-UOW-1).
+///
+/// - A joined writer is a savepoint, so a refused write (a duplicate, a stale version) can be
+///   handled and the unit carries on.
+/// - The unit is bound to the current task: a spawned task uses its own transactions.
+/// - Another scope or pool (a lookup without a workspace) uses its own connection as before.
+/// - A unit inside a unit is a savepoint of the outer one.
+///
+/// Apps call `sotun_engine::unit`, which also holds back events until the commit.
+pub async fn unit<T>(
+    pool: &PgPool,
+    p: &Principal,
+    timeout_ms: u32,
+    work: impl Future<Output = Result<T>>,
+) -> Result<T> {
+    if let Ok(outer) = UNIT.try_with(Arc::clone) {
+        if !outer.covers(pool, p.user_id, p.tenant_id) {
+            return Err(Error::internal().detail("a nested unit of work must keep its scope"));
+        }
+        Manager::begin(&mut *outer.lock()?, None).await?;
+        let out = Box::pin(work).await;
+        let mut conn = outer.lock()?;
+        match &out {
+            Ok(_) => Manager::commit(&mut conn).await?,
+            Err(_) => Manager::rollback(&mut conn).await?,
+        }
+        return out;
+    }
+    let tx = open(pool, p.user_id, p.tenant_id, Some(timeout_ms)).await?;
+    let u = Arc::new(Unit {
+        tx: Arc::new(Mutex::new(tx)),
+        options: pool.connect_options(),
+        user_id: p.user_id,
+        tenant_id: p.tenant_id,
+    });
+    let out = UNIT.scope(u.clone(), Box::pin(work)).await;
+    let mut tx = Arc::into_inner(u)
+        .and_then(|u| Arc::into_inner(u.tx))
+        .ok_or_else(|| Error::internal().detail("a transaction outlived its unit of work"))?
+        .into_inner();
+    match out {
+        Ok(v) => {
+            // PostgreSQL answers COMMIT on an aborted transaction with a silent rollback; a
+            // statement first turns a swallowed SQL error into a real one
+            sqlx::query("select 1").execute(&mut *tx).await?;
+            tx.commit().await?;
+            Ok(v)
+        }
+        Err(e) => {
+            tx.rollback().await?;
+            Err(e)
+        }
     }
 }
 
@@ -198,25 +336,30 @@ pub async fn begin_scoped(
     user_id: Option<Uuid>,
     tenant_id: Option<Uuid>,
 ) -> Result<Tx> {
-    begin_inner(pool, user_id, tenant_id, None).await
+    begin_inner(pool, user_id, tenant_id, None, true).await
 }
 
 /// [`begin`] plus a transaction-local `statement_timeout` (milliseconds), set in the same round
 /// trip as the scope.
 pub async fn begin_with_timeout(pool: &PgPool, p: &Principal, timeout_ms: u32) -> Result<Tx> {
-    begin_inner(pool, p.user_id, p.tenant_id, Some(timeout_ms)).await
+    begin_inner(pool, p.user_id, p.tenant_id, Some(timeout_ms), true).await
+}
+
+/// [`begin_with_timeout`] for a caller that only reads: inside a [`unit`] it costs no round trip.
+pub async fn begin_read(pool: &PgPool, p: &Principal, timeout_ms: u32) -> Result<Tx> {
+    begin_inner(pool, p.user_id, p.tenant_id, Some(timeout_ms), false).await
 }
 
 /// `BEGIN` and the transaction-local scope in one simple-query round trip (D-PERF-1). The values
 /// are inlined: they are only ever a `Uuid`'s canonical text and an integer, so no quoting is
 /// needed and no caller text reaches the SQL. `set_config(.., true)` keeps them local to this
 /// transaction, so a pooled connection never carries one request's scope into the next.
-async fn begin_inner(
+async fn open(
     pool: &PgPool,
     user_id: Option<Uuid>,
     tenant_id: Option<Uuid>,
     timeout_ms: Option<u32>,
-) -> Result<Tx> {
+) -> Result<Transaction<'static, Postgres>> {
     let mut sql = String::with_capacity(200);
     sql.push_str("BEGIN; SELECT set_config('sotun.user_id', '");
     if let Some(u) = user_id {
@@ -230,7 +373,34 @@ async fn begin_inner(
     if let Some(ms) = timeout_ms {
         sql.push_str(&format!(", set_config('statement_timeout', '{ms}', true)"));
     }
-    let inner = pool.begin_with(sqlx::AssertSqlSafe(sql)).await?;
+    Ok(pool.begin_with(sqlx::AssertSqlSafe(sql)).await?)
+}
+
+/// A new transaction, or a view of the surrounding [`unit`] when it has the same scope.
+async fn begin_inner(
+    pool: &PgPool,
+    user_id: Option<Uuid>,
+    tenant_id: Option<Uuid>,
+    timeout_ms: Option<u32>,
+    write: bool,
+) -> Result<Tx> {
+    let joined = UNIT
+        .try_with(|u| u.covers(pool, user_id, tenant_id).then(|| u.lock()))
+        .ok()
+        .flatten();
+    let inner = match joined {
+        Some(conn) => {
+            let mut conn = conn?;
+            if write {
+                Manager::begin(&mut conn, None).await?;
+            }
+            Inner::Joined(Joined {
+                conn,
+                savepoint: write,
+            })
+        }
+        None => Inner::Own(open(pool, user_id, tenant_id, timeout_ms).await?),
+    };
     Ok(Tx {
         inner,
         user_id,

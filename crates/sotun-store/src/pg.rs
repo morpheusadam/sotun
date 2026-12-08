@@ -35,7 +35,7 @@ mod aggregate;
 mod link;
 mod provision;
 
-const STATEMENT_TIMEOUT_MS: u32 = 15_000;
+pub const STATEMENT_TIMEOUT_MS: u32 = 15_000;
 
 pub struct PgStore {
     pool: PgPool,
@@ -372,6 +372,11 @@ impl PgStore {
 
     async fn begin(&self, p: &Principal) -> Result<Tx> {
         sotun_db::begin_with_timeout(&self.pool, p, STATEMENT_TIMEOUT_MS).await
+    }
+
+    /// For the operations that only read (no savepoint inside a unit of work).
+    async fn begin_read(&self, p: &Principal) -> Result<Tx> {
+        sotun_db::begin_read(&self.pool, p, STATEMENT_TIMEOUT_MS).await
     }
 
     fn shape<'a>(&'a self, m: &'a ModelRef, schema: &'a str) -> Result<Shape<'a>> {
@@ -968,7 +973,7 @@ impl PgStore {
             shape.table(),
             limit + 1
         );
-        let mut tx = self.begin(p).await?;
+        let mut tx = self.begin_read(p).await?;
         let rows = apply(sqlx::query(AssertSqlSafe(sql)), &binds)
             .fetch_all(tx.conn())
             .await?;
@@ -990,7 +995,7 @@ impl PgStore {
         let (_, schema) = self.ensure(p).await?;
         let shape = self.shape(m, &schema)?;
         let fields = out_fields(shape.model, a, None, true)?;
-        let mut tx = self.begin(p).await?;
+        let mut tx = self.begin_read(p).await?;
         read_one(&mut tx, &shape, id, a, &fields)
             .await?
             .ok_or_else(|| Error::not_found("record.not_found"))
@@ -1229,6 +1234,9 @@ impl PgStore {
 }
 
 impl RecordStore for PgStore {
+    fn prepare<'a>(&'a self, p: &'a Principal) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move { self.ensure(p).await.map(drop) })
+    }
     fn list<'a>(
         &'a self,
         p: &'a Principal,

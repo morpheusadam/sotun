@@ -33,7 +33,7 @@ mod sqlite;
 pub use aggregate::{AggregateResult, AggregateSpec, GroupSpec, MeasureSpec};
 pub use catalog::{Catalog, ModelRef};
 pub use ddl::{Plan, Step, StepKind, plan_fresh};
-pub use pg::PgStore;
+pub use pg::{PgStore, STATEMENT_TIMEOUT_MS};
 #[cfg(feature = "sqlite")]
 pub use sqlite::SqliteStore;
 
@@ -105,6 +105,12 @@ pub struct Page {
 
 /// Records of tenant model tables. Every call is one transaction scoped to the principal's tenant.
 pub trait RecordStore: Send + Sync {
+    /// Do any one-off work of the caller's workspace (creating its tables) now. A unit of work
+    /// calls it before its transaction starts, so that work never waits for the unit's own locks.
+    fn prepare<'a>(&'a self, _p: &'a Principal) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async { Ok(()) })
+    }
+
     fn list<'a>(
         &'a self,
         p: &'a Principal,

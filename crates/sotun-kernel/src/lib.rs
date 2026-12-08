@@ -27,6 +27,7 @@ pub use resources::Resources;
 pub use sotun_types::{CredentialKind, Door, Error, FieldError, Principal, Result};
 
 use std::collections::{BTreeMap, HashMap};
+use std::future::Future;
 use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
@@ -487,7 +488,27 @@ impl Kernel {
     /// Publish an event to all subscribers (handlers run on spawned tasks; live listeners such
     /// as SSE use [`Kernel::subscribe`]).
     pub fn emit(&self, ctx: &Ctx, event: Event) {
-        self.inner.bus.emit(ctx.internal(), event);
+        let ctx = ctx.internal();
+        // inside `hold_events` the event waits for the commit
+        if let Err((ctx, event)) = events::hold(ctx, event) {
+            self.inner.bus.emit(ctx, event);
+        }
+    }
+
+    /// Run `work` and deliver the events it emits (on this task) only when it returns `Ok`; on
+    /// `Err` they are dropped. Used by units of work: nobody hears about a change that rolled back
+    /// or has not committed yet.
+    pub async fn hold_events<T>(&self, work: impl Future<Output = Result<T>>) -> Result<T> {
+        if events::holding() {
+            return work.await;
+        }
+        let (out, held) = events::collect(work).await;
+        if out.is_ok() {
+            for (ctx, event) in held {
+                self.inner.bus.emit(ctx, event);
+            }
+        }
+        out
     }
 
     pub fn subscribe(&self) -> tokio::sync::broadcast::Receiver<Event> {

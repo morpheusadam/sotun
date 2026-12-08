@@ -116,17 +116,13 @@ pub async fn record(
         None => clock.tick(st.now_ms).encode(),
     };
     let seq = st.seq + 1;
+    // one statement: move the workspace sequence and append the change
     sqlx::query(
-        "update sotun.sync_state set seq = $1, hlc_wall = $2, hlc_counter = $3
-          where tenant_id = sotun.tid()",
-    )
-    .bind(seq)
-    .bind(i64::try_from(clock.wall).unwrap_or(i64::MAX))
-    .bind(i32::from(clock.counter))
-    .execute(tx.conn())
-    .await?;
-    sqlx::query(
-        "insert into sotun.sync_changes
+        "with state as (
+           update sotun.sync_state set seq = $1, hlc_wall = $9, hlc_counter = $10
+            where tenant_id = sotun.tid()
+         )
+         insert into sotun.sync_changes
            (tenant_id, seq, app, model, record_id, op, fields, hlc, user_id, op_id)
          values (sotun.tid(), $1, $2, $3, $4, $5, $6, $7, sotun.uid(), $8)",
     )
@@ -138,6 +134,8 @@ pub async fn record(
     .bind(fields)
     .bind(&hlc)
     .bind(stamp.map(|s| s.op_id.as_str()))
+    .bind(i64::try_from(clock.wall).unwrap_or(i64::MAX))
+    .bind(i32::from(clock.counter))
     .execute(tx.conn())
     .await?;
 
