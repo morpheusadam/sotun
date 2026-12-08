@@ -3,14 +3,14 @@
 # Layout: ~/.local/share/sotun/{bin/sotun,apps,web/dist,data}   config: ~/.config/sotun/sotun.env
 [Unit]
 Description=Sotun application engine (user)
-After=network-online.target
+After=network-online.target sotun-provisioner.service
+Wants=sotun-provisioner.service
 
 [Service]
 Type=simple
 WorkingDirectory=%h/.local/share/sotun
 EnvironmentFile=%h/.config/sotun/sotun.env
 Environment=SOTUN_DATA_DIR=%h/.local/share/sotun/data SOTUN_APPS_DIR=%h/.local/share/sotun/apps
-ExecStartPre=%h/.local/share/sotun/bin/sotun migrate
 ExecStart=%h/.local/share/sotun/bin/sotun serve
 Restart=on-failure
 RestartSec=3

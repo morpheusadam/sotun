@@ -1,0 +1,29 @@
+# Sotun provisioner, per-user service. Installed by `packaging/install.sh --user` to
+# ~/.config/systemd/user/sotun-provisioner.service. Config: ~/.config/sotun/provisioner.env (0600).
+# Note: in user mode both services run as the same account, so the file mode cannot hide the owner
+# credential from the web server. Use the system install (or containers) when that separation matters.
+[Unit]
+Description=Sotun provisioner (user)
+After=network-online.target
+Before=sotun.service
+
+[Service]
+Type=simple
+WorkingDirectory=%h/.local/share/sotun
+EnvironmentFile=%h/.config/sotun/provisioner.env
+Environment=SOTUN_APPS_DIR=%h/.local/share/sotun/apps
+ExecStartPre=%h/.local/share/sotun/bin/sotun migrate
+ExecStart=%h/.local/share/sotun/bin/sotun provisioner
+Restart=always
+RestartSec=3
+UMask=0077
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=default.target

@@ -27,11 +27,11 @@ use axum::routing::{get, post};
 use serde_json::{Value, json};
 use sotun_auth::MaybeUser;
 use sotun_authz::PolicySet;
-use sotun_core::{ApiResult, Config, Json};
+use sotun_core::{ApiResult, Config, Json, RunEnv};
 use sotun_kernel::{CapabilityDescriptor, Ctx, Kernel, Manifest, Plugin, Registrar, handler};
 use sotun_store::{PgStore, StoreHandle};
 use sotun_tenancy::TenantCtx;
-use sotun_types::{Door, Principal, Result};
+use sotun_types::{Door, Error, FieldError, Principal, Result};
 use sqlx::PgPool;
 
 pub mod mcp_http;
@@ -222,7 +222,10 @@ pub fn load_app_dirs(dirs: &[std::path::PathBuf]) -> Result<(Vec<sotun_model::Ap
         sotun_model::validate_app(&app, &d.display().to_string())?;
         let pf = d.join("policies.yaml");
         if let Ok(src) = std::fs::read_to_string(&pf) {
-            policies = policies.merge(PolicySet::from_yaml(&src, &pf.display().to_string())?);
+            let file = pf.display().to_string();
+            let set = PolicySet::from_yaml(&src, &file)?;
+            lint_app_policies(&app.app, &set, &file)?;
+            policies = policies.merge(set);
         }
         apps.push(app);
     }
@@ -230,6 +233,35 @@ pub fn load_app_dirs(dirs: &[std::path::PathBuf]) -> Result<(Vec<sotun_model::Ap
     Ok((apps, policies))
 }
 
+/// An app's policy file may only name its own capabilities (`<app>.*`). A rule such as
+/// `capabilities: ["*"]` or `["sotun.*"]` would otherwise let an installed app grant platform
+/// or other apps' capabilities to its roles (the rules are merged into one global set).
+fn lint_app_policies(app: &str, set: &PolicySet, file: &str) -> Result<()> {
+    let mut errs = vec![];
+    for (kind, rules) in [("permit", &set.permit), ("forbid", &set.forbid)] {
+        for (i, r) in rules.iter().enumerate() {
+            for pat in &r.capabilities {
+                if pat.split('.').next() != Some(app) {
+                    errs.push(
+                        FieldError::new(
+                            format!("{file}/{kind}/{i}/capabilities"),
+                            "policy.foreign_capability",
+                            format!("`{pat}` is not a capability of the `{app}` app"),
+                        )
+                        .hint(format!(
+                            "policies of app `{app}` may only name `{app}.*` capabilities; platform rules live in the platform defaults"
+                        )),
+                    );
+                }
+            }
+        }
+    }
+    if errs.is_empty() {
+        Ok(())
+    } else {
+        Err(Error::validation(errs))
+    }
+}
 pub fn build_kernel(cfg: &Config, pool: &PgPool) -> Result<Kernel> {
     let (apps, policies) = load_apps(&cfg.apps_dir)?;
     build_kernel_from(cfg, pool, apps, policies)
@@ -245,7 +277,7 @@ pub fn build_kernel_from(
 ) -> Result<Kernel> {
     let store = PgStore::new(
         pool.clone(),
-        Some(cfg.owner_database_url.clone()),
+        cfg.owner_url().map(String::from),
         apps.clone(),
     );
     let files = Arc::new(sotun_files::FileService::from_config(
@@ -429,6 +461,11 @@ async fn call_tenant(
 
 /// Connect, build, bind and serve until Ctrl-C / SIGTERM. Does not migrate (see `sotun migrate`).
 pub async fn serve(cfg: Config) -> Result<()> {
+    let with_owner = matches!(
+        std::env::var("SOTUN_SERVE_WITH_OWNER").as_deref(),
+        Ok("1" | "true" | "yes" | "on")
+    );
+    let cfg = serve_config(cfg, with_owner)?;
     let limits = Limits::from_env();
     let pool = sotun_db::connect(&cfg.database_url, limits.db_pool_max).await?;
     let kernel = build_kernel(&cfg, &pool)?;
@@ -479,7 +516,31 @@ pub async fn serve(cfg: Config) -> Result<()> {
     .map_err(|e| sotun_types::Error::internal().detail(e.to_string()))
 }
 
-async fn shutdown() {
+/// The settings the HTTP server runs with. The server holds only the runtime (RLS-bound) role:
+/// an owner URL in its environment is dropped, so a code-execution bug in a request path cannot
+/// reach the DDL credential, and tenant schemas are created by `sotun provisioner` (the server
+/// files a request and waits briefly). `SOTUN_SERVE_WITH_OWNER=1` keeps the in-process owner
+/// path for single-process development and is refused in production.
+pub fn serve_config(mut cfg: Config, with_owner: bool) -> Result<Config> {
+    if with_owner {
+        if cfg.env == RunEnv::Prod {
+            return Err(Error::new(500, "config.invalid").detail(
+                "SOTUN_SERVE_WITH_OWNER=1 is not allowed with SOTUN_ENV=prod: the server must not hold the owner credential (run `sotun provisioner` instead)",
+            ));
+        }
+        if cfg.owner_url().is_some() {
+            tracing::warn!("SOTUN_SERVE_WITH_OWNER=1: serve keeps the owner credential (dev only)");
+        }
+        return Ok(cfg);
+    }
+    cfg.owner_database_url.clear();
+    tracing::info!(
+        "serve holds no owner credential: lazy tenant provisioning is delegated to `sotun provisioner` (run it, or `sotun migrate`, with the owner role)"
+    );
+    Ok(cfg)
+}
+/// Resolves on Ctrl-C or SIGTERM.
+pub async fn shutdown() {
     let ctrl_c = async {
         let _ = tokio::signal::ctrl_c().await;
     };

@@ -24,7 +24,7 @@ mod resources;
 pub use events::{Event, EventBus, EventHandler, event_handler};
 pub use extensions::{ExtensionMode, ExtensionRegistry};
 pub use resources::Resources;
-pub use sotun_types::{Door, Error, FieldError, Principal, Result};
+pub use sotun_types::{CredentialKind, Door, Error, FieldError, Principal, Result};
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -402,6 +402,10 @@ pub struct Kernel {
     inner: Arc<Inner>,
 }
 
+/// Global capabilities a workspace-pinned API token may still call: they reveal nothing beyond
+/// the token's own identity.
+const PINNED_GLOBAL_CAPS: &[&str] = &["sotun.system.ping", "sotun.me.whoami"];
+
 impl Kernel {
     pub fn builder() -> KernelBuilder {
         KernelBuilder::default()
@@ -415,6 +419,25 @@ impl Kernel {
         if !desc.exposed_on(ctx.door) {
             return Err(Error::forbidden("kernel.door_not_allowed")
                 .detail(format!("`{id}` is not exposed on {}", ctx.door.as_str())));
+        }
+        // A token pinned to one workspace stays there, whatever door built the principal.
+        if let Some(pin) = ctx.principal.pinned_tenant {
+            let ok = if desc.tenant_scoped {
+                ctx.principal.tenant_id == Some(pin)
+            } else {
+                PINNED_GLOBAL_CAPS.contains(&id)
+            };
+            if !ok {
+                return Err(Error::forbidden("auth.token_pinned").detail(format!(
+                    "this API token is pinned to one workspace and cannot run `{id}` here"
+                )));
+            }
+        }
+        // `Tier::Admin` is enforced here, before policy: a policy can widen what members may do,
+        // but never hand out admin-tier capabilities to non-admins.
+        if desc.tier == Tier::Admin && !ctx.principal.is_tenant_admin() {
+            return Err(Error::forbidden("authz.admin_required")
+                .detail(format!("`{id}` is for workspace admins")));
         }
         if desc.tenant_scoped && ctx.principal.tenant_id.is_none() {
             return Err(Error::bad_request("tenant.required")

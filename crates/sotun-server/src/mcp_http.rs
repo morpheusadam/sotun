@@ -95,7 +95,6 @@ pub async fn principal_for(
     user: &AuthUser,
     slug: Option<&str>,
 ) -> Result<Principal> {
-    let operator = user.user.is_operator;
     if let Some(slug) = slug {
         let (tenant, roles) = sotun_tenancy::service::resolve(pool, user.user.id, slug)
             .await?
@@ -106,10 +105,9 @@ pub async fn principal_for(
             return Err(Error::forbidden("auth.token_tenant_mismatch"));
         }
         return Ok(Principal {
-            user_id: Some(user.user.id),
             tenant_id: Some(tenant.id),
             roles,
-            operator,
+            ..user.principal()
         });
     }
     let Some(tenant_id) = user.token_tenant else {
@@ -125,10 +123,9 @@ pub async fn principal_for(
     tx.commit().await?;
     let (roles,) = roles.ok_or_else(|| Error::not_found("tenant.not_found"))?;
     Ok(Principal {
-        user_id: Some(user.user.id),
         tenant_id: Some(tenant_id),
         roles,
-        operator,
+        ..user.principal()
     })
 }
 
