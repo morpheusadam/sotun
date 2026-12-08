@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::behaviour::{JobDef, NotificationDef, ReportDef, WorkflowDef};
 use crate::filter::Filter;
+use crate::plugin::PluginDef;
 
 /// Localised text: either a plain string (English) or a map `{ en: "...", fa: "..." }`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -56,6 +57,9 @@ pub struct AppDef {
     /// Filled from `jobs/*.yaml` (key = file stem); may also be inline.
     #[serde(default)]
     pub jobs: IndexMap<String, JobDef>,
+    /// Filled from `plugins/*.yaml` (key = file stem); may also be inline. WASM hooks (M8).
+    #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
+    pub plugins: IndexMap<String, PluginDef>,
     /// Raw `policies.yaml` (parsed by `sotun-authz`; `sotun-model` only cross-checks it).
     #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
     pub policies: Option<serde_json::Value>,

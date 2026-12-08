@@ -141,6 +141,7 @@ pub fn check_app(app: &AppDef, base: &str, s: &mut Sink) {
     crate::validate_behaviour::check_reports(app, base, s);
     crate::validate_behaviour::check_notifications(app, base, s);
     crate::validate_behaviour::check_jobs(app, base, s);
+    crate::validate_plugins::check_plugins(app, base, s);
     check_policies(app, base, s);
 }
 

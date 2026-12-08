@@ -9,11 +9,14 @@ use serde_json::Value;
 use sotun_types::{Error, FieldError, Result};
 
 use crate::behaviour::{JobDef, NotificationDef, ReportDef, WorkflowDef};
+use crate::plugin::{MAX_MODULE_BYTES, PluginDef};
 use crate::types::{AppDef, ModelDef, ViewDef};
 use crate::util::suggest;
+use crate::validate_plugins::is_module_path;
 
 /// Load `app.yaml`, `models/*.yaml`, `views/*.yaml`, `workflows/*.yaml`, `reports/*.yaml`,
-/// `notifications/*.yaml`, `jobs/*.yaml` and `policies.yaml` of one app folder.
+/// `notifications/*.yaml`, `jobs/*.yaml`, `plugins/*.yaml` (and the WASM modules they name) and
+/// `policies.yaml` of one app folder.
 ///
 /// All syntax and shape errors (unknown keys and types, wrong value kinds, missing fields) are
 /// collected and returned together as one `422 validation.failed`. Semantic checks (references,
@@ -42,6 +45,8 @@ pub fn load_app(dir: &Path) -> Result<AppDef> {
         &mut errs,
     );
     let jobs = load_dir::<JobDef>(&dir.join("jobs"), &format!("{base}/jobs"), &mut errs);
+    let plugins =
+        load_dir::<PluginDef>(&dir.join("plugins"), &format!("{base}/plugins"), &mut errs);
     let policies = load_policies(
         &dir.join("policies.yaml"),
         &format!("{base}/policies.yaml"),
@@ -101,11 +106,55 @@ pub fn load_app(dir: &Path) -> Result<AppDef> {
         &mut errs,
     );
     merge(&mut app.jobs, jobs, &base, "jobs", "job", &mut errs);
+    merge(
+        &mut app.plugins,
+        plugins,
+        &base,
+        "plugins",
+        "plugin",
+        &mut errs,
+    );
+    load_modules(&mut app, dir, &base, &mut errs);
     app.policies = policies;
     if errs.is_empty() {
         Ok(app)
     } else {
         Err(Error::validation(errs))
+    }
+}
+
+/// Read the module of every plugin (`module:` is relative to the app's `plugins/` folder).
+/// A bad path is left for the validator; a missing or oversized file is reported here.
+fn load_modules(app: &mut AppDef, dir: &Path, base: &str, errs: &mut Vec<FieldError>) {
+    for (k, p) in app.plugins.iter_mut() {
+        if !is_module_path(&p.module) {
+            continue;
+        }
+        let at = format!("{base}/plugins/{k}.yaml/module");
+        let file = dir.join("plugins").join(&p.module);
+        match std::fs::metadata(&file) {
+            Ok(m) if m.len() > MAX_MODULE_BYTES => errs.push(FieldError::new(
+                at,
+                "plugin.module_too_large",
+                format!(
+                    "`{}` is {} bytes; the limit is {MAX_MODULE_BYTES}",
+                    p.module,
+                    m.len()
+                ),
+            )),
+            Ok(_) => match std::fs::read(&file) {
+                Ok(bytes) => p.wasm = Some(std::sync::Arc::new(bytes)),
+                Err(e) => errs.push(FieldError::new(at, "definition.read_failed", e.to_string())),
+            },
+            Err(e) => errs.push(
+                FieldError::new(
+                    at,
+                    "plugin.module_missing",
+                    format!("cannot read `{}`: {e}", norm(&file)),
+                )
+                .hint("put the .wasm or .wat file in the app's plugins/ folder"),
+            ),
+        }
     }
 }
 
