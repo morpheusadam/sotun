@@ -33,6 +33,7 @@ use crate::{
 
 mod aggregate;
 mod link;
+mod provision;
 
 const STATEMENT_TIMEOUT_MS: &str = "15000";
 
@@ -50,7 +51,8 @@ impl PgStore {
     pub fn new(pool: PgPool, owner_url: Option<String>, apps: Vec<AppDef>) -> Self {
         Self {
             pool,
-            owner_url,
+            // A blank url counts as unset, like Config::owner_url (no half-configured owner).
+            owner_url: owner_url.filter(|u| !u.trim().is_empty()),
             owner: OnceCell::new(),
             catalog: Catalog::new(apps),
             ready: RwLock::new(HashSet::new()),
@@ -76,9 +78,9 @@ impl PgStore {
     }
 
     /// Tenants that have a model schema (found through the catalog, not through RLS tables).
+    /// Reads `pg_namespace` (world-readable), so it runs on the runtime pool and needs no owner.
     pub async fn tenant_schemas(&self) -> Result<Vec<Uuid>> {
-        let pool = self.owner().await?;
-        let rows = sqlx::query("select nspname::text as n from pg_namespace where nspname ~ '^t_[0-9a-f]{32}$' order by 1").fetch_all(pool).await?;
+        let rows = sqlx::query("select nspname::text as n from pg_namespace where nspname ~ '^t_[0-9a-f]{32}$' order by 1").fetch_all(&self.pool).await?;
         Ok(rows
             .iter()
             .filter_map(|r| r.try_get::<String, _>("n").ok())
@@ -125,6 +127,9 @@ impl PgStore {
         };
         for (what, sql) in [
             ("lock timeout", "set local lock_timeout = '15s'".to_string()),
+            // The owner role has no statement timeout of its own; make sure a long backfill or
+            // rewrite is not cut by a role/database default.
+            ("statement timeout", "set local statement_timeout = 0".to_string()),
             (
                 "create schema",
                 format!("create schema if not exists {}", q(&schema)),
@@ -208,7 +213,27 @@ impl PgStore {
             tx.rollback().await?;
             return Ok(plan);
         }
-        for app in &touched {
+        // Every app of the catalog carries the current fingerprint after an apply, not only the
+        // apps whose tables changed: `ensure` without an owner decides "is this tenant current?"
+        // by comparing the latest row of each app with the catalog fingerprint. A row is written
+        // only when the app was touched or its latest row is stale, so reruns do not grow the log.
+        let latest: HashMap<String, String> = sqlx::query(AssertSqlSafe(format!(
+            "select distinct on (app) app, fingerprint from {} order by app, id desc",
+            qt(&schema, "sotun_migrations")
+        )))
+        .fetch_all(&mut *tx)
+        .await?
+        .iter()
+        .filter_map(|r| Some((r.try_get("app").ok()?, r.try_get("fingerprint").ok()?)))
+        .collect();
+        let record: Vec<String> = self
+            .catalog
+            .ordered()
+            .iter()
+            .map(|a| a.app.clone())
+            .filter(|app| touched.contains(app) || latest.get(app) != Some(&plan.fingerprint))
+            .collect();
+        for app in &record {
             let mut tables = plan.manifest.get(app).cloned().unwrap_or_default();
             tables.extend(
                 kept.iter()
@@ -266,22 +291,34 @@ impl PgStore {
         if is_ready(self) {
             return Ok((tenant, schema));
         }
+        // Without an owner credential the store only checks (and asks the provisioner); the
+        // wait must not hold the global gate.
+        if self.owner_url.is_none() {
+            return self.ensure_delegated(p, tenant, schema).await;
+        }
         let _g = self.gate.lock().await;
         if is_ready(self) {
             return Ok((tenant, schema));
         }
-        if !p.operator {
-            let mut tx = sotun_db::begin(&self.pool, p).await?;
-            let row = sqlx::query("select exists(select 1 from sotun.tenants where id = $1) as e")
-                .bind(tenant)
-                .fetch_one(tx.conn())
-                .await?;
-            if !row.try_get::<bool, _>("e")? {
-                return Err(Error::not_found("tenant.not_found"));
-            }
-        }
+        self.require_workspace(p, tenant).await?;
         self.migrate_tenant(tenant, false).await?;
         Ok((tenant, schema))
+    }
+
+    /// The caller must see the workspace (RLS), operators excepted.
+    async fn require_workspace(&self, p: &Principal, tenant: Uuid) -> Result<()> {
+        if p.operator {
+            return Ok(());
+        }
+        let mut tx = sotun_db::begin(&self.pool, p).await?;
+        let row = sqlx::query("select exists(select 1 from sotun.tenants where id = $1) as e")
+            .bind(tenant)
+            .fetch_one(tx.conn())
+            .await?;
+        if !row.try_get::<bool, _>("e")? {
+            return Err(Error::not_found("tenant.not_found"));
+        }
+        Ok(())
     }
 
     async fn begin(&self, p: &Principal) -> Result<Tx> {
@@ -646,6 +683,25 @@ fn encode_cursor(sig: &str, vals: Value) -> String {
     URL_SAFE_NO_PAD.encode(json!({ "s": sig, "v": vals }).to_string())
 }
 
+/// Lock the target row, but only when it is inside the caller's scope. Runs before any link
+/// logic (`before_update`, `before_remove`, roll-up parent reads) so a caller who may not touch
+/// the row learns nothing about, and takes no locks on, its parents. No version or archive
+/// condition on purpose: `miss` still reports those conflicts afterwards.
+async fn lock_in_scope(tx: &mut Tx, shape: &Shape<'_>, id: Uuid, a: &Access) -> Result<()> {
+    let mut binds: Vec<Typed> = vec![];
+    let idp = uid(&mut binds, id);
+    let mut wh = format!("r.\"id\" = {idp}");
+    if let Some(s) = scope_sql(shape.model, a, &mut binds)? {
+        wh.push_str(&format!(" and ({s})"));
+    }
+    let sql = format!("select 1 as x from {} r where {wh} for update", shape.table());
+    let row = apply(sqlx::query(AssertSqlSafe(sql)), &binds)
+        .fetch_optional(tx.conn())
+        .await?;
+    row.map(|_| ())
+        .ok_or_else(|| Error::not_found("record.not_found"))
+}
+
 /// One record by id, inside the caller's scope, as the output record.
 async fn read_one(
     tx: &mut Tx,
@@ -948,6 +1004,7 @@ impl PgStore {
         let shape = self.shape(m, &schema)?;
         let model = shape.model;
         let mut tx = self.begin(p).await?;
+        lock_in_scope(&mut tx, &shape, id, a).await?;
         let mut patch = patch.clone();
         resolve_files(&mut tx, model, &mut patch).await?;
         let patch = &patch;
@@ -1089,6 +1146,7 @@ impl PgStore {
             shape.table()
         );
         let mut tx = self.begin(p).await?;
+        lock_in_scope(&mut tx, &shape, id, a).await?;
         link::before_remove(self, &mut tx, &schema, &shape, id).await?;
         let done = apply(sqlx::query(AssertSqlSafe(sql)), &binds)
             .execute(tx.conn())

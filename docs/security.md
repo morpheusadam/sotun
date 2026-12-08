@@ -17,13 +17,15 @@ internet.
 
 | Role | Used by | Can do |
 |---|---|---|
-| `sotun_owner` | `sotun migrate` only (`SOTUN_OWNER_DATABASE_URL`) | Create and alter the platform schema, create tenant schemas and tables. `NOBYPASSRLS`. |
+| `sotun_owner` | `sotun migrate` and `sotun provisioner` only (`SOTUN_OWNER_DATABASE_URL`) | Create and alter the platform schema, create tenant schemas and tables. `NOBYPASSRLS`. |
 | `sotun_app` | `sotun serve` (`SOTUN_DATABASE_URL`) | Read and write rows. No DDL. `NOBYPASSRLS`. |
 
-The server process holds the `sotun_app` password in normal operation. Only the migration step
-needs the owner password. If you run `migrate` in a separate step (init container, `ExecStartPre`),
-the long-running process never needs the owner URL. DDL is issued from one place in the code,
-`sotun-store`, and only from the owner pool.
+The server process holds the `sotun_app` password only. `sotun serve` drops any owner URL from its
+configuration (and refuses `SOTUN_SERVE_WITH_OWNER=1` in prod), so a flaw in the web process cannot run
+DDL. When a workspace needs a schema, the server files a request in `sotun.provision_requests` (a
+`sotun_app` insert allowed only for a workspace the caller belongs to) and the separate `sotun provisioner`
+process, which holds the owner URL, applies it; until then the request answers `503 store.provisioning`.
+DDL is issued from one place in the code, `sotun-store`, and only from the owner pool.
 
 Neither role is a superuser. Do not run Sotun as `postgres`: a superuser bypasses RLS and the whole
 isolation story is gone.
@@ -61,7 +63,7 @@ carry one request's identity into the next.
 |---|---|---|
 | Session cookie `sotun_session` | Browser | 30 days, `HttpOnly`, `SameSite=Lax`, `Secure` when `SOTUN_ENV=prod`. |
 | Session value as Bearer | CLI, scripts | Same value as the cookie, sent as `Authorization: Bearer <value>`. |
-| API token `stn_...` | Agents, integrations | Created with `POST /api/v1/auth/tokens`. Shown once. Optional workspace pin and expiry (`expires_in_days`). Revoke at any time. |
+| API token `stn_...` | Agents, integrations | Created with `POST /api/v1/auth/tokens`. Shown once. Optional workspace pin. Every token expires: 90 days unless `expires_in_days` says otherwise, at most 365 (the REST API and the CLI share this rule). Revoke at any time. |
 
 Only `sha256(secret)` is stored. A database leak does not reveal usable tokens or session values.
 
@@ -111,7 +113,37 @@ the roles of an owner, or remove another owner. An admin manages every other mem
 invite adds a member; it never rewrites the roles of someone who is already in.
 
 Policies can also narrow rows (`when`) and hide fields (`fields`). These run inside the engine on
-every read, list, export and report, whichever door the request came through.
+every read, list, export and report, whichever door the request came through. The live event
+stream (`GET /events`) applies the same policy on its own path, described below.
+
+A policy file is checked when it loads. A `fields` value that is not a list of names, or an object
+with only `allow`, `deny`, `read` and `write` (each a list of names), is refused with
+`policy.invalid_fields`; a `when` that is not a valid row filter is refused with
+`policy.invalid_when`. Both errors name the file and the index of the rule. If a malformed mask
+still reaches the engine, it denies every field (read and write) instead of ignoring the mask.
+
+### Related records and inherited fields
+A member who may read an order does not automatically read everything it points at:
+- A `one2many` or `many2many` field is hidden unless the caller may `list` the target model with
+  no row scope. A target that does not exist, is forbidden, or is limited by `when` hides the field.
+- A field a child copies from its parent (`parent.inherit`) is hidden unless the caller may `get`
+  the parent, read the source field there, and the parent has no `when` row scope for them (the
+  child row cannot be tied to one parent row here, so a scoped parent hides the copy).
+Owners, admins and operators see every field.
+
+### Live events
+`GET /api/v1/t/{slug}/events` filters every event on the subscriber's own principal:
+- A record event (`<app>.<model>.<verb>.v1` with `app`, `model` and `id` in the payload) reaches a
+  member only if `<app>.<model>.get` is permitted for them and the record is inside their row scope
+  (the stream reads the record back with the member's own access). A record the member cannot read,
+  an unknown model, or a record that was hard deleted is not delivered.
+- Every other kind (imports, `sotun.*`, custom events) is delivered to owners and admins only.
+- A workflow transition event carries `transition`, `from` and `to` only for members who can read
+  the workflow's state field; for everyone else only `app`, `model`, `id` and `version` remain.
+- The principal is fixed when the stream opens, so a stream ends after 15 minutes and the client
+  reconnects: a role change or a removed member takes effect within that time.
+- One user can hold 5 open streams; the sixth gets `429 rate_limited`.
+Event payloads carry ids and versions, never field values.
 
 ### Agents get the same checks
 
@@ -173,7 +205,7 @@ The container image runs as a non-root user; the compose file adds `read_only: t
 | `SOTUN_DB_POOL_MAX` | 20 | Connections per process. |
 | Login failures | 10 per 10 min per email, 30 per 10 min per client IP | Further attempts get `429` with `Retry-After`. A success clears the email counter. In-memory, per process. |
 | Sign-up | 10 per hour per client IP | `429` after that. |
-| `SOTUN_TRUST_PROXY` | `false` | When `true`, the client IP is the first `X-Forwarded-For` entry; set it only behind a proxy that overwrites that header. Otherwise the TCP peer address is used. |
+| `SOTUN_TRUST_PROXY` | `false` | When `true`, the client IP is the rightmost valid `X-Forwarded-For` entry (the one your proxy appended; entries to its left are client-controlled and ignored). Set it only behind a proxy you control. IPv6 clients are limited per /64. Otherwise the TCP peer address is used. |
 | `SOTUN_MAX_TENANTS_PER_USER` | 10 | Workspaces one user may own (`403 tenant.quota_exceeded`); `0` = unlimited. Operators are exempt. |
 | Job handler | 10 min | A handler that panics or runs longer is a failed attempt and goes through the normal retry. Jobs stuck in `running` are recovered every minute. |
 

@@ -86,7 +86,7 @@ async fn store(cfg: &Config) -> Result<PgStore> {
     let pool = sotun_db::connect(&cfg.database_url, 2).await?;
     Ok(PgStore::new(
         pool,
-        Some(cfg.owner_database_url.clone()),
+        Some(cfg.require_owner_url()?.to_string()),
         apps,
     ))
 }
@@ -168,5 +168,25 @@ pub async fn migrate(tenant: Option<&str>, allow_destructive: bool) -> Result<Va
             "skipped_destructive": if allow_destructive { 0 } else { skipped },
         }));
     }
-    Ok(json!({ "tenants": out }))
+    // Workspaces that `serve` filed a request for (it holds no owner credential) and that have no
+    // schema yet: create them now and clear the requests.
+    let mut provisioned = vec![];
+    if tenant.is_none() {
+        provisioned = st.run_provision_once().await?;
+    }
+    Ok(json!({ "tenants": out, "provisioned": provisioned }))
+}
+
+/// `sotun provisioner`: the owner-role process that creates tenant schemas for `serve`. It
+/// LISTENs on `sotun_provision` (plus a 10 s scan) and applies a non-destructive migration per
+/// request. `--once` serves what is queued and exits.
+pub async fn provisioner(once: bool) -> Result<Value> {
+    let cfg = Config::from_env()?;
+    let st = store(&cfg).await?;
+    if once {
+        let done = st.run_provision_once().await?;
+        return Ok(json!({ "provisioned": done }));
+    }
+    st.provisioner_loop(sotun_server::shutdown()).await?;
+    Ok(Value::Null)
 }

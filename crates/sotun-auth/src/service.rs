@@ -3,7 +3,7 @@ use axum::http::{Method, request::Parts};
 use serde::Serialize;
 use sotun_core::secret::{bearer, cookie_value, hash_secret, new_secret};
 use sotun_core::{ApiError, Config};
-use sotun_types::{Error, Principal, Result};
+use sotun_types::{CredentialKind, Error, Principal, Result};
 use sqlx::PgPool;
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
@@ -41,14 +41,28 @@ pub struct AuthUser {
 }
 
 impl AuthUser {
-    /// Principal without a tenant (tenancy adds tenant + roles).
+    /// Principal without a tenant (tenancy adds tenant + roles). It carries the token's pin and
+    /// the credential kind, and only a session keeps the operator flag: an operator's API token
+    /// is an ordinary member-level credential.
     pub fn principal(&self) -> Principal {
+        let credential = if self.via == AuthVia::ApiToken {
+            CredentialKind::ApiToken
+        } else {
+            CredentialKind::Session
+        };
         Principal {
             user_id: Some(self.user.id),
             tenant_id: None,
             roles: vec![],
-            operator: self.user.is_operator,
+            operator: self.user.is_operator && credential == CredentialKind::Session,
+            pinned_tenant: self.token_tenant,
+            credential,
         }
+    }
+
+    /// True when the credential is an API token pinned to one workspace.
+    pub fn is_pinned_token(&self) -> bool {
+        self.via == AuthVia::ApiToken && self.token_tenant.is_some()
     }
 }
 
@@ -171,7 +185,14 @@ pub async fn load_user(pool: &PgPool, id: Uuid) -> Result<User> {
     .await?)
 }
 
+/// Lifetime of an API token when the caller gives none (SEC-13e).
+pub const TOKEN_DEFAULT_DAYS: i64 = 90;
+/// Longest lifetime an API token can be given.
+pub const TOKEN_MAX_DAYS: i64 = 365;
+
 /// Create an API token; returns `(id, clear "stn_..." value)`. The value is shown once.
+/// A token never lives forever: `None` means [`TOKEN_DEFAULT_DAYS`], more than
+/// [`TOKEN_MAX_DAYS`] (or less than 1) is refused. Every caller (REST, CLI) goes through here.
 pub async fn create_api_token(
     pool: &PgPool,
     user_id: Uuid,
@@ -179,6 +200,14 @@ pub async fn create_api_token(
     tenant_id: Option<Uuid>,
     days: Option<i64>,
 ) -> Result<(Uuid, String)> {
+    let days = days.unwrap_or(TOKEN_DEFAULT_DAYS);
+    if !(1..=TOKEN_MAX_DAYS).contains(&days) {
+        return Err(Error::validation(vec![sotun_types::FieldError::new(
+            "/expires_in_days",
+            "auth.token_days_range",
+            format!("1 to {TOKEN_MAX_DAYS} days, or leave it out for {TOKEN_DEFAULT_DAYS} days"),
+        )]));
+    }
     let (clear, hash) = new_secret();
     let id = Uuid::now_v7();
     sqlx::query(
@@ -190,7 +219,7 @@ pub async fn create_api_token(
     .bind(name.trim())
     .bind(&hash[..])
     .bind(&clear[..6])
-    .bind(days.map(|d| OffsetDateTime::now_utc() + Duration::days(d)))
+    .bind(OffsetDateTime::now_utc() + Duration::days(days))
     .execute(pool)
     .await?;
     Ok((id, format!("{API_TOKEN_PREFIX}{clear}")))
@@ -275,9 +304,18 @@ pub async fn list_operators(pool: &PgPool) -> Result<Vec<User>> {
 async fn lookup(pool: &PgPool, value: &str, via: AuthVia) -> Result<AuthUser> {
     let hash = hash_secret(value).ok_or_else(Error::unauthorized)?;
     let (user_id, token_tenant): (Uuid, Option<Uuid>) = if via == AuthVia::ApiToken {
+        // `last_used_at` is refreshed at most every five minutes: a write per request would turn
+        // every authenticated call into a row update (and a hot row for a busy token).
         sqlx::query_as(
-            "update sotun.api_tokens set last_used_at = now() where token_hash = $1 and revoked_at is null
-             and (expires_at is null or expires_at > now()) returning user_id, tenant_id",
+            "with t as (
+                 select id, user_id, tenant_id from sotun.api_tokens
+                 where token_hash = $1 and revoked_at is null and (expires_at is null or expires_at > now())
+             ), u as (
+                 update sotun.api_tokens set last_used_at = now()
+                 where id in (select id from t)
+                   and (last_used_at is null or last_used_at < now() - interval '5 minutes')
+             )
+             select user_id, tenant_id from t",
         )
         .bind(&hash[..])
         .fetch_optional(pool)
@@ -285,7 +323,14 @@ async fn lookup(pool: &PgPool, value: &str, via: AuthVia) -> Result<AuthUser> {
         .ok_or_else(Error::unauthorized)?
     } else {
         let (uid,): (Uuid,) = sqlx::query_as(
-            "update sotun.sessions set last_seen_at = now() where id_hash = $1 and expires_at > now() returning user_id",
+            "with s as (
+                 select id_hash, user_id from sotun.sessions where id_hash = $1 and expires_at > now()
+             ), u as (
+                 update sotun.sessions set last_seen_at = now()
+                 where id_hash in (select id_hash from s)
+                   and last_seen_at < now() - interval '5 minutes'
+             )
+             select user_id from s",
         )
         .bind(&hash[..])
         .fetch_optional(pool)

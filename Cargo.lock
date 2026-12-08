@@ -2466,6 +2466,7 @@ dependencies = [
  "serde_json",
  "serde_yaml",
  "sotun-kernel",
+ "sotun-model",
  "sotun-types",
  "uuid",
 ]
@@ -2563,6 +2564,7 @@ dependencies = [
  "sotun-io",
  "sotun-jobs",
  "sotun-kernel",
+ "sotun-mcp",
  "sotun-model",
  "sotun-notify",
  "sotun-store",
@@ -2701,12 +2703,18 @@ dependencies = [
  "futures-util",
  "serde",
  "serde_json",
+ "sotun-authz",
+ "sotun-core",
+ "sotun-engine",
  "sotun-kernel",
+ "sotun-mcp",
+ "sotun-store",
  "sotun-tenancy",
  "sotun-types",
  "sqlx",
  "tokio",
  "tokio-stream",
+ "uuid",
 ]
 
 [[package]]
@@ -2714,6 +2722,7 @@ name = "sotun-server"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "futures-util",
  "serde",
  "serde_json",
  "sotun-auth",

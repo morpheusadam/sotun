@@ -217,6 +217,20 @@ pub struct WriteStamp {
     pub lost: Vec<LostField>,
 }
 
+/// How the caller proved who they are. `System` (the default) is for the CLI and internal paths
+/// that never came through a network credential.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CredentialKind {
+    /// A login session (cookie or session value as bearer).
+    Session,
+    /// An API token (`stn_...`), optionally pinned to one workspace.
+    ApiToken,
+    /// CLI, jobs and other in-process callers.
+    #[default]
+    System,
+}
+
 /// The verified caller. Built only by the auth layer (session, API token) or by the CLI for a
 /// local operator; adapters never invent one.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -229,9 +243,21 @@ pub struct Principal {
     pub roles: Vec<String>,
     /// True for the local operator of a CLI run (`sotun ... --as-operator`): platform admin.
     pub operator: bool,
+    /// Set when the credential is an API token pinned to one workspace: the kernel then refuses
+    /// every other workspace and every global capability except `sotun.system.ping` and
+    /// `sotun.me.whoami`.
+    #[serde(default)]
+    pub pinned_tenant: Option<Uuid>,
+    /// What kind of credential this principal came from.
+    #[serde(default)]
+    pub credential: CredentialKind,
 }
 
 impl Principal {
+    /// True for a login session (the only credential that can carry operator power).
+    pub fn is_session(&self) -> bool {
+        self.credential == CredentialKind::Session
+    }
     pub fn anonymous() -> Self {
         Self::default()
     }

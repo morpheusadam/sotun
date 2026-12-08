@@ -3,18 +3,17 @@
 [Unit]
 Description=Sotun application engine
 Documentation=https://github.com/morpheusadam/sotun
-After=network-online.target postgresql.service
-Wants=network-online.target
+After=network-online.target postgresql.service sotun-provisioner.service
+Wants=network-online.target sotun-provisioner.service
 
 [Service]
 Type=simple
 User=sotun
 Group=sotun
 WorkingDirectory=/opt/sotun
+# App credential only. The owner (DDL) credential lives in provisioner.env, which this service cannot read.
 EnvironmentFile=/etc/sotun/sotun.env
 Environment=SOTUN_DATA_DIR=/var/lib/sotun SOTUN_APPS_DIR=/opt/sotun/apps
-# Apply platform migrations and app tables first; an idempotent no-op when nothing changed.
-ExecStartPre=/opt/sotun/bin/sotun migrate
 ExecStart=/opt/sotun/bin/sotun serve
 Restart=on-failure
 RestartSec=3

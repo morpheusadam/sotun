@@ -60,7 +60,7 @@ enum Cmd {
         #[arg(long)]
         poll: bool,
     },
-    /// Apply platform migrations, then app tables (SOTUN_OWNER_DATABASE_URL).
+    /// Apply platform migrations, then app tables, then open provisioning requests (SOTUN_OWNER_DATABASE_URL).
     Migrate {
         /// Only this workspace (uuid); also creates its schema when missing. Default: every workspace that has one.
         #[arg(long)]
@@ -71,6 +71,12 @@ enum Cmd {
         /// Skip the app part.
         #[arg(long)]
         platform_only: bool,
+    },
+    /// Create model schemas that `serve` asked for (needs SOTUN_OWNER_DATABASE_URL; run it as its own process next to `serve`).
+    Provisioner {
+        /// Serve the open requests once and exit (default: keep listening).
+        #[arg(long)]
+        once: bool,
     },
     /// Check config, database reachability and loaded apps.
     Doctor,
@@ -226,7 +232,7 @@ async fn run(cli: Cli, json_out: bool) -> Result<serde_json::Value> {
             platform_only,
         } => {
             let cfg = Config::from_env()?;
-            let pool = sotun_db::connect(&cfg.owner_database_url, 2).await?;
+            let pool = sotun_db::connect(cfg.require_owner_url()?, 2).await?;
             sotun_db::migrate(&pool).await?;
             if platform_only {
                 return Ok(json!("migrations applied"));
@@ -251,6 +257,7 @@ async fn run(cli: Cli, json_out: bool) -> Result<serde_json::Value> {
             sotun_dev::run(opts).await?;
             Ok(serde_json::Value::Null)
         }
+        Cmd::Provisioner { once } => apps_cmd::provisioner(once).await,
         Cmd::Doctor => {
             let cfg = Config::from_env()?;
             let db = match sotun_db::connect(&cfg.database_url, 1).await {

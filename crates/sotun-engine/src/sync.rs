@@ -22,6 +22,7 @@ use std::collections::HashMap;
 
 use serde_json::{Map, Value, json};
 use sotun_kernel::{CapabilityDescriptor, Ctx, Registrar, Tier, handler};
+use sotun_mcp::AppCatalog;
 use sotun_sync::pg as syncpg;
 use sotun_sync::{
     ARCHIVED_FIELD, Change, ChangeOp, ConflictReason, DEFAULT_PULL_LIMIT, MAX_PULL_LIMIT,
@@ -30,6 +31,8 @@ use sotun_sync::{
 use sotun_types::{Error, FieldError, LostField, Result, WriteStamp, is_valid_key};
 use sqlx::PgPool;
 use uuid::Uuid;
+
+use crate::access::access_for;
 
 /// How often one operation is judged again after a concurrent write moved a clock or a version.
 const MAX_ATTEMPTS: usize = 6;
@@ -192,12 +195,17 @@ async fn pull(ctx: Ctx, input: Value) -> Result<Value> {
     // The records go through `list`, so the caller's row scope and field masks decide what is seen.
     let mut records: HashMap<(String, String, Uuid), Value> = HashMap::new();
     let mut readable: HashMap<(String, String), bool> = HashMap::new();
+    let mut deletes_visible: HashMap<(String, String), bool> = HashMap::new();
     for ((app, model), ids) in &groups {
         let cap = format!("{app}.{model}.list");
         let q = json!({ "filter": { "id": { "in": ids } }, "include_archived": true, "limit": MAX_PULL_LIMIT });
         match ctx.kernel().execute(ctx.clone(), &cap, q).await {
             Ok(v) => {
                 readable.insert((app.clone(), model.clone()), true);
+                deletes_visible.insert(
+                    (app.clone(), model.clone()),
+                    sees_every_delete(&ctx, app, model),
+                );
                 for item in v
                     .get("items")
                     .and_then(Value::as_array)
@@ -249,8 +257,14 @@ async fn pull(ctx: Ctx, input: Value) -> Result<Value> {
                 c.record = Some(rec.clone());
                 c.clocks = cl;
             }
-            // Gone for good, or outside the caller's scope. Only a delete is worth telling.
-            None if c.op == ChangeOp::Delete => {}
+            // Gone for good, or outside the caller's scope. Only a delete is worth telling, and
+            // only to a caller who may read every record of the model: a row-scoped caller cannot
+            // be told which gone record was in its scope, so it does not learn of foreign ones.
+            None if c.op == ChangeOp::Delete
+                && deletes_visible
+                    .get(&(c.app.clone(), c.model.clone()))
+                    .copied()
+                    .unwrap_or(false) => {}
             None => continue,
         }
         out.push(c);
@@ -263,6 +277,28 @@ async fn pull(ctx: Ctx, input: Value) -> Result<Value> {
         hlc,
     })
     .map_err(|_| Error::internal())
+}
+
+/// May the caller hear of deletes of `app.model` records it can no longer read? Only when its read
+/// access to the model has no row scope. A scoped caller would otherwise learn the ids and times of
+/// deletes outside its scope (realtime withholds them the same way).
+fn sees_every_delete(ctx: &Ctx, app: &str, model: &str) -> bool {
+    let p = &ctx.principal;
+    if p.operator || (p.tenant_id.is_some() && p.is_tenant_admin()) {
+        return true;
+    }
+    let Ok(cat) = ctx.resource::<AppCatalog>() else {
+        return false;
+    };
+    let Some(def) = cat
+        .0
+        .iter()
+        .find(|a| a.app == app)
+        .and_then(|a| a.models.get(model))
+    else {
+        return false;
+    };
+    matches!(access_for(ctx, &format!("{app}.{model}.list"), def), Ok(a) if a.scope.is_none())
 }
 
 // ---------------------------------------------------------------- push
