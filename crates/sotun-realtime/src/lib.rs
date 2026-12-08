@@ -19,8 +19,13 @@
 //!   tenant owners and admins receive it.
 //! - Tenant owners, admins and operators receive every event of the tenant.
 //!
-//! The principal is fixed when the stream opens: a role change takes effect on reconnect.
-//! A user may hold at most [`MAX_STREAMS_PER_USER`] open streams; the next one gets `429`.
+//! A member's copy of a record event carries only `app`, `model`, `id` and `version`; the workflow
+//! keys `transition`, `from` and `to` are kept only when the member may read the workflow's state
+//! field (they are that field's values).
+//!
+//! The principal is fixed when the stream opens, so a stream ends after [`MAX_STREAM_AGE`]: the
+//! client reconnects and is checked again (a revoked role or token stops receiving then at the
+//! latest). A user may hold at most [`MAX_STREAMS_PER_USER`] open streams; the next one gets `429`.
 //!
 //! Payloads carry ids and version numbers, never field values: do not put secrets in an event.
 
@@ -48,6 +53,10 @@ use uuid::Uuid;
 
 /// Open event streams one user may hold at the same time.
 pub const MAX_STREAMS_PER_USER: usize = 5;
+
+/// How long one stream stays open. The principal is read once at connect, so this bounds how long
+/// a revoked role or token keeps receiving events; clients reconnect on their own.
+pub const MAX_STREAM_AGE: Duration = Duration::from_secs(15 * 60);
 
 #[derive(serde::Deserialize, Default)]
 pub struct EventsQ {
@@ -113,9 +122,10 @@ fn record_ref(ev: &Event) -> Option<(String, String, Uuid)> {
 }
 
 impl Subscriber {
-    async fn may_see(&self, ev: &Event) -> bool {
+    /// The event as this subscriber may see it, `None` when it must not receive it.
+    async fn view(&self, ev: &Event) -> Option<Event> {
         if ev.tenant_id != Some(self.tenant) {
-            return false;
+            return None;
         }
         if !self.prefixes.is_empty()
             && !self
@@ -123,46 +133,54 @@ impl Subscriber {
                 .iter()
                 .any(|p| ev.kind.starts_with(p.as_str()))
         {
-            return false;
+            return None;
         }
         if self.admin {
-            return true;
+            return Some(ev.clone());
         }
-        let Some((app, model, id)) = record_ref(ev) else {
-            return false;
-        };
+        let (app, model, id) = record_ref(ev)?;
         let ctx = Ctx::new(&self.kernel, self.principal.clone(), Door::Http);
-        let Ok(catalog) = ctx.resource::<AppCatalog>() else {
-            return false;
-        };
-        let Some(def) = catalog
-            .0
-            .iter()
-            .find(|a| a.app == app)
-            .and_then(|a| a.model(&model))
-        else {
-            return false;
-        };
+        let catalog = ctx.resource::<AppCatalog>().ok()?;
+        let app_def = catalog.0.iter().find(|a| a.app == app)?;
+        let def = app_def.model(&model)?;
         let cap = format!("{app}.{model}.get");
-        if let Ok(policy) = ctx.resource::<PolicySet>()
-            && policy.decide(&self.principal, &cap, Door::Http).is_err()
-        {
-            return false;
+        if let Ok(policy) = ctx.resource::<PolicySet>() {
+            policy.decide(&self.principal, &cap, Door::Http).ok()?;
         }
-        let Ok(access) = access_for(&ctx, &cap, def) else {
-            return false;
-        };
-        if access.scope.is_none() {
-            return true;
+        let access = access_for(&ctx, &cap, def).ok()?;
+        if access.scope.is_some() {
+            let store = ctx.resource::<StoreHandle>().ok()?;
+            store
+                .get(&self.principal, &ModelRef::new(&app, &model), id, &access)
+                .await
+                .ok()?;
         }
-        let Ok(store) = ctx.resource::<StoreHandle>() else {
-            return false;
+        let readable = |f: &str| {
+            access
+                .read
+                .as_ref()
+                .is_none_or(|l| l.iter().any(|x| x == f))
         };
-        store
-            .get(&self.principal, &ModelRef::new(&app, &model), id, &access)
-            .await
-            .is_ok()
+        let state_readable = app_def
+            .workflows
+            .values()
+            .find(|w| w.model == model)
+            .is_some_and(|w| readable(&w.field));
+        let mut out = ev.clone();
+        if let Some(o) = out.payload.as_object_mut() {
+            o.retain(|k, _| match k.as_str() {
+                "app" | "model" | "id" | "version" => true,
+                "transition" | "from" | "to" => state_readable,
+                _ => false,
+            });
+        }
+        Some(out)
     }
+}
+
+/// End `s` after `age` (the stream's principal is only checked at connect).
+fn bounded<S: Stream>(s: S, age: Duration) -> impl Stream<Item = S::Item> {
+    s.take_until(tokio::time::sleep(age))
 }
 
 async fn events(
@@ -197,10 +215,7 @@ async fn events(
         let slot = slot.clone();
         async move {
             let _slot = slot;
-            let ev = r.ok()?;
-            if !sub.may_see(&ev).await {
-                return None;
-            }
+            let ev = sub.view(&r.ok()?).await?;
             let data = serde_json::to_string(&ev).ok()?;
             Some(Ok(SseEvent::default()
                 .event(ev.kind.clone())
@@ -208,5 +223,19 @@ async fn events(
                 .data(data)))
         }
     });
-    Ok(Sse::new(stream).keep_alive(KeepAlive::new().interval(Duration::from_secs(15))))
+    Ok(Sse::new(bounded(stream, MAX_STREAM_AGE))
+        .keep_alive(KeepAlive::new().interval(Duration::from_secs(15))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use futures_util::stream;
+
+    #[tokio::test]
+    async fn a_stream_ends_after_its_age() {
+        let s = bounded(stream::pending::<u8>(), Duration::from_millis(30));
+        let done = tokio::time::timeout(Duration::from_secs(5), s.collect::<Vec<_>>()).await;
+        assert!(matches!(done, Ok(v) if v.is_empty()), "the stream must end");
+    }
 }

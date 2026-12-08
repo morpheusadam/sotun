@@ -37,6 +37,18 @@ impl Sse {
     }
 }
 
+impl Sse {
+    /// The `payload` of every event received so far.
+    fn payloads(&self) -> Vec<serde_json::Value> {
+        self.text
+            .lines()
+            .filter_map(|l| l.strip_prefix("data:"))
+            .filter_map(|d| serde_json::from_str::<serde_json::Value>(d.trim()).ok())
+            .map(|e| e["payload"].clone())
+            .collect()
+    }
+}
+
 const WAIT: Duration = Duration::from_millis(900);
 
 async fn open(h: &Harness, a: &Actor) -> (StatusCode, Option<Sse>) {
@@ -192,4 +204,58 @@ async fn a_user_holds_at_most_five_streams_and_the_slot_returns_when_one_closes(
     drop(open_streams.pop());
     let (s, _) = open(&h, &a).await;
     assert_eq!(s, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_transition_event_hides_the_state_values_from_a_member_who_cannot_read_them() {
+    let Some(h) = harness!() else { return };
+    let owner = h.actor("rtl").await;
+    let blind = h.member(&owner, "rtm", &["shop.blind"]).await;
+    let plain = h.member(&owner, "rtn", &["member"]).await;
+    let mut hidden = open_ok(&h, &blind).await;
+    let mut shown = open_ok(&h, &plain).await;
+    let c = h.customer(&owner, "Flow").await;
+    let o = h
+        .create_ok(
+            &owner,
+            "order",
+            json!({ "number": format!("O-{}", common::uniq()), "customer": c["id"], "subtotal": "10.00" }),
+        )
+        .await;
+    let (s, placed) = h
+        .call(
+            &owner,
+            "shop.order.place",
+            json!({ "id": o["id"], "version": o["version"] }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{placed}");
+    let kinds = shown.kinds(WAIT).await;
+    assert!(
+        kinds.iter().any(|k| k == "shop.order.transitioned.v1"),
+        "{kinds:?}"
+    );
+    assert!(
+        shown
+            .payloads()
+            .iter()
+            .any(|p| p["from"] == "draft" && p["to"] == "placed"),
+        "a member who reads `status` gets the transition values: {}",
+        shown.text
+    );
+    let kinds = hidden.kinds(WAIT).await;
+    assert!(
+        kinds.iter().any(|k| k == "shop.order.transitioned.v1"),
+        "the member still learns that the order changed: {kinds:?}"
+    );
+    let seen = hidden.payloads();
+    assert!(!seen.is_empty());
+    for p in seen {
+        for key in ["from", "to", "transition"] {
+            assert!(
+                p.get(key).is_none(),
+                "`{key}` leaked to a member who cannot read `status`: {p}"
+            );
+        }
+    }
 }

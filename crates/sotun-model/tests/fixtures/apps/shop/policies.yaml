@@ -21,6 +21,9 @@ permit:
   - roles: [shop.mine]
     capabilities: ["shop.customer.get", "shop.customer.list"]
     when: { owner: true }
+  - roles: [shop.blind]
+    capabilities: ["shop.order.get", "shop.order.list"]
+    fields: { deny: [status] }
 forbid:
   - roles: [shop.intern]
     capabilities: ["shop.*.delete"]

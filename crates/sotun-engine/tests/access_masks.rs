@@ -27,7 +27,8 @@ fn app() -> AppDef {
                     "status": { "type": "enum", "values": ["open", "done"] },
                     "lines": { "type": "one2many", "to": "order_line", "inverse": "order" },
                     "tags": { "type": "many2many", "to": "tag" },
-                    "ghosts": { "type": "many2many", "to": "nowhere" }
+                    "ghosts": { "type": "many2many", "to": "nowhere" },
+                    "shout": { "type": "string", "compute": "coalesce(title, 'none')" }
                 }
             },
             "order_line": {
@@ -319,4 +320,36 @@ fn well_formed_masks_still_work() {
     let a = tag_access(json!({ "read": ["label"], "write": [] }));
     assert_eq!(a.read, Some(vec!["label".to_string()]));
     assert_eq!(a.write, Some(vec![]));
+}
+
+#[test]
+fn virtual_computed_fields_stay_readable_when_a_relation_is_hidden() {
+    // `ghosts` cannot be resolved, so the read mask is built; `shout` (computed on read, no
+    // column) must still be in it for a caller with no field mask of their own.
+    let c = ctx(BASE, clerk(), true);
+    let r = read_of(&c, "shop.order.get", "order");
+    assert!(!has(&r, "ghosts"), "{r:?}");
+    assert!(has(&r, "shout"), "a computed field vanished: {r:?}");
+}
+
+#[test]
+fn inherited_fields_are_hidden_when_the_parent_is_row_scoped() {
+    let c = ctx(
+        r#"
+permit:
+  - roles: [shop.clerk]
+    capabilities: [shop.order.get]
+    when: { owner: true }
+  - roles: [shop.clerk]
+    capabilities: [shop.order_line.get, shop.order_line.list]
+"#,
+        clerk(),
+        true,
+    );
+    let r = read_of(&c, "shop.order_line.get", "order_line");
+    assert!(has(&r, "qty"));
+    assert!(
+        !has(&r, "status"),
+        "the child row cannot say whether its parent is in the caller's scope: {r:?}"
+    );
 }

@@ -120,7 +120,7 @@ impl PolicySet {
                             why,
                         )
                         .hint(
-                            "`fields` is null, a list of field names, or an object with only                              `allow`, `deny`, `read`, `write`, each a list of field names",
+                            "`fields` is null, a list of field names, or an object with only `allow`, `deny`, `read`, `write`, each a list of field names",
                         ),
                     );
                 }

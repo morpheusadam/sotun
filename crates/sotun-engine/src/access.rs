@@ -6,7 +6,8 @@
 //! - `one2many` / `many2many` fields, unless the target model's `list` is permitted for the caller
 //!   without a row scope (the field would otherwise show rows the caller may not list);
 //! - fields a child model copies from its parent (`parent.inherit`), unless the caller may `get`
-//!   the parent and read the source field.
+//!   the parent without a row scope and read the source field there (the child row does not say
+//!   whether its parent is inside the caller's scope).
 //!
 //! Targets are resolved through the [`AppCatalog`] resource. When a target cannot be resolved the
 //! field is hidden. Admins and operators are never restricted.
@@ -262,9 +263,11 @@ fn hide_related(ctx: &Ctx, app: &str, model: &ModelDef, a: &mut Access) {
         let parent = resolve(cat, app, parent_to).and_then(|t| target_access(ctx, &t, "get"));
         for (child, source) in inherited {
             let readable = parent.as_ref().is_some_and(|pa| {
-                pa.read
-                    .as_ref()
-                    .is_none_or(|l| l.iter().any(|x| x == source))
+                pa.scope.is_none()
+                    && pa
+                        .read
+                        .as_ref()
+                        .is_none_or(|l| l.iter().any(|x| x == source))
             });
             if !readable {
                 hide.push(child);
@@ -275,7 +278,11 @@ fn hide_related(ctx: &Ctx, app: &str, model: &ModelDef, a: &mut Access) {
     if hide.is_empty() {
         return;
     }
-    let current = a.read.take().unwrap_or_else(|| stored_fields(model));
+    // Unrestricted means every field, virtual computed ones included.
+    let current = a
+        .read
+        .take()
+        .unwrap_or_else(|| model.fields.keys().cloned().collect());
     a.read = Some(
         current
             .into_iter()
