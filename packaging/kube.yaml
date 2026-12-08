@@ -4,7 +4,8 @@
 #      passwords URL-safe).
 #   3. podman kube play packaging/kube.yaml            (stop: podman kube down packaging/kube.yaml)
 # The pod publishes 127.0.0.1:8700; put a TLS reverse proxy in front for real use.
-# Both containers share the pod network, so the engine reaches Postgres on 127.0.0.1.
+# The containers share the pod network, so the engine reaches Postgres on 127.0.0.1.
+# Containers: db, sotun (web server, no owner credential while serving) and provisioner (prepares new workspaces).
 apiVersion: v1
 kind: Secret
 metadata:
@@ -106,6 +107,24 @@ spec:
         httpGet: { path: /healthz, port: 8700 }
         initialDelaySeconds: 5
         periodSeconds: 10
+    # Applies schema changes for new workspaces. The owner credential lives only in this container
+    # and, for the start-up migration, in `sotun` above (which drops it before the server starts).
+    - name: provisioner
+      image: localhost/sotun:latest
+      imagePullPolicy: Never
+      args: ["provisioner"]
+      env:
+        - { name: SOTUN_DB_HOST, value: 127.0.0.1 }
+        - { name: SOTUN_ENV, value: prod }
+        - { name: SOTUN_SKIP_MIGRATE, value: "1" }
+        - name: SOTUN_OWNER_PASSWORD
+          valueFrom: { secretKeyRef: { name: sotun-secrets, key: owner-password } }
+        - name: SOTUN_APP_PASSWORD
+          valueFrom: { secretKeyRef: { name: sotun-secrets, key: app-password } }
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: { drop: [ALL] }
   volumes:
     - name: pgdata
       persistentVolumeClaim: { claimName: sotun-pgdata }

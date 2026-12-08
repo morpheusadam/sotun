@@ -25,6 +25,15 @@ Build one workspace at a time: the compiler uses all the memory it is given.
 The server needs an empty database and two login roles. Neither may be a superuser or have
 `BYPASSRLS` (see `security.md`).
 
+The two roles are used by two different processes. `sotun serve` (the web server) connects only as
+`sotun_app` and never holds the owner credential. A second process, `sotun provisioner`, holds the
+owner (DDL) credential: it applies migrations and creates or updates a workspace schema when the
+server asks for one (a row in `sotun.provision_requests` plus `pg_notify('sotun_provision')`).
+While the provisioner is down, an already provisioned workspace keeps working; a brand new or
+out-of-date one answers `503 store.provisioning` with `Retry-After` until the provisioner runs.
+A bug or injection in the web server therefore cannot run DDL or read around row level security
+with the owner role.
+
 **On a database you control**, run the helper once with the superuser password on stdin:
 
 ```bash
@@ -65,8 +74,9 @@ pg_dump -Fc -h 127.0.0.1 -U sotun_owner sotun > sotun-$(date +%F).dump
 
 ```bash
 sudo packaging/install.sh                  # installs to /opt/sotun, user "sotun", unit sotun.service
-sudo $EDITOR /etc/sotun/sotun.env          # fill in the two database URLs and SOTUN_PUBLIC_URL
-sudo systemctl enable --now sotun
+sudo $EDITOR /etc/sotun/sotun.env          # app database URL and SOTUN_PUBLIC_URL (no owner credential)
+sudo $EDITOR /etc/sotun/provisioner.env    # owner and app database URLs (mode 0600 root:root)
+sudo systemctl enable --now sotun-provisioner sotun
 curl -s http://127.0.0.1:8700/healthz
 sudo -u sotun /opt/sotun/bin/sotun doctor  # config, database reachability, loaded apps
 ```
@@ -78,16 +88,24 @@ Layout:
 | `/opt/sotun/bin/sotun` | the binary |
 | `/opt/sotun/apps/` | app definitions; the reference apps are copied once, then yours to edit |
 | `/opt/sotun/web/dist/` | the browser app |
-| `/etc/sotun/sotun.env` | configuration (mode 0640, root:sotun) |
+| `/etc/sotun/sotun.env` | web server configuration, app credential only (mode 0640, root:sotun) |
+| `/etc/sotun/provisioner.env` | owner and app credentials of the provisioner (mode 0600, root:root) |
 | `/var/lib/sotun/` | data directory (mode 0700) |
 
-The unit runs `sotun migrate` before `serve` (`ExecStartPre`), so an upgrade is: build, run
-`install.sh` again, `systemctl restart sotun`. `install.sh` never overwrites `sotun.env` or an
-existing `apps/` folder. `--no-apps` skips the reference apps. `--uninstall` removes the binary,
-web files and unit and keeps config, data and apps.
+Two units: `sotun-provisioner.service` (runs `sotun migrate` in `ExecStartPre`, then `sotun
+provisioner`; `DynamicUser=yes`, and systemd reads its env file as root, so the web server account
+cannot read the owner password) and `sotun.service` (`sotun serve`, ordered after the provisioner).
+An upgrade is: build, run `install.sh` again, `systemctl restart sotun-provisioner sotun`.
+`install.sh` never overwrites `sotun.env`, `provisioner.env` or an existing `apps/` folder. If an
+older `sotun.env` still has `SOTUN_OWNER_DATABASE_URL`, move that line to `provisioner.env` (the
+installer warns; the server ignores it anyway). `--no-apps` skips the reference apps. `--uninstall`
+removes the binary, web files and units and keeps config, data and apps.
 
-Without root, `packaging/install.sh --user` installs a per-user service under `~/.local/share/sotun`
-and `~/.config/sotun`. Run `loginctl enable-linger $USER` if it should start without a login.
+Without root, `packaging/install.sh --user` installs per-user services under `~/.local/share/sotun`
+and `~/.config/sotun`. Run `loginctl enable-linger $USER` if it should start without a login. Both
+user services run as the same account, so file modes cannot hide the owner credential from the web
+server there; the process still never reads it, but use the system install or the containers when you
+need that separation as a hard boundary.
 
 `DESTDIR=/tmp/stage sudo -E packaging/install.sh` stages a system install into a folder, for
 packaging or a dry run.
@@ -110,7 +128,10 @@ unprivileged user 10001. Data goes to the volume `/data`. Port 8700 is the defau
 The entrypoint turns `SOTUN_APP_PASSWORD`, `SOTUN_OWNER_PASSWORD` and `SOTUN_DB_HOST` into the two
 database URLs (so you do not have to URL-encode them yourself; use URL-safe passwords such as
 `openssl rand -hex 24`), waits for the database with up to 20 migrate retries, and then starts the
-server. Any other first argument goes to the CLI: `podman run --rm localhost/sotun doctor`.
+server. Before `exec sotun serve` it removes `SOTUN_OWNER_*` from the environment, so the web server
+process never sees the owner credential. `entrypoint.sh provisioner` (same image, same variables)
+runs `sotun provisioner` instead and keeps them. Any other first argument goes to the CLI:
+`podman run --rm localhost/sotun doctor`. Test the entrypoint with `sh packaging/tests/entrypoint_env.sh`.
 
 ### Compose
 
@@ -120,7 +141,8 @@ podman compose -f packaging/compose.yaml up -d --build      # or: docker compose
 podman compose -f packaging/compose.yaml exec sotun sotun doctor
 ```
 
-The stack has Postgres 16 (no published port) and Sotun on `127.0.0.1:8700`. The Sotun container
+The stack has Postgres 16 (no published port), Sotun on `127.0.0.1:8700` and a `provisioner`
+service from the same image (no ports, starts once Sotun is healthy). The Sotun container
 runs with a read-only root file system, a tmpfs `/tmp`, all capabilities dropped and
 `no-new-privileges`. To use your own apps instead of the reference ones, uncomment the bind mount
 `../apps:/app/apps:ro,z`.
@@ -134,7 +156,7 @@ podman kube down packaging/kube.yaml            # stop it; volumes are kept
 ```
 
 `packaging/kube.yaml` holds a Secret, a ConfigMap with the role-creation script, two volume claims
-(`sotun-pgdata` 10 Gi, `sotun-data` 5 Gi) and one Pod with a `postgres:16` and a `sotun` container
+(`sotun-pgdata` 10 Gi, `sotun-data` 5 Gi) and one Pod with a `postgres:16`, a `sotun` and a `provisioner` container
 sharing localhost. It publishes 8700 on 127.0.0.1 only. The image `localhost/sotun:latest` must exist
 (`imagePullPolicy: Never`); on a real cluster push the image to a registry and change that field.
 The three CHANGE_ME values (`postgres-password`, `owner-password`, `app-password`) must be three
@@ -145,9 +167,10 @@ different secrets; do not put the file with real values into version control.
 | Variable | Default | Meaning |
 |---|---|---|
 | `SOTUN_DATABASE_URL` | none | Runtime URL, role `sotun_app`. Required. |
-| `SOTUN_OWNER_DATABASE_URL` | none | Migration URL, role `sotun_owner`. Needed by `migrate` only. |
+| `SOTUN_OWNER_DATABASE_URL` | none | DDL URL, role `sotun_owner`. Used by `migrate` and `provisioner`. `serve` ignores it (see below). |
+| `SOTUN_SERVE_WITH_OWNER` | off | `1`: let `serve` keep the owner URL and provision in process. Development only; the server refuses it when `SOTUN_ENV=prod`. |
 | `SOTUN_BIND` | `127.0.0.1:8700` | Address and port to listen on. |
-| `SOTUN_ENV` | `dev` | `prod` makes the session cookie `Secure` (needs https or `http://localhost`). |
+| `SOTUN_ENV` | `dev` | `prod` makes the session cookie `Secure`. The cookie is also `Secure` whenever `SOTUN_PUBLIC_URL` starts with `https://`, whatever `SOTUN_ENV` says. |
 | `SOTUN_PUBLIC_URL` | none | The URL users open. Used in invite and notification links and in the MCP origin check. |
 | `SOTUN_DATA_DIR` | `./data` | Files the engine writes. |
 | `SOTUN_APPS_DIR` | `./apps` | Where app folders are read from. |
@@ -157,6 +180,11 @@ different secrets; do not put the file with real values into version control.
 | `SOTUN_REQUEST_TIMEOUT_SECS` | `60` | A request that takes longer is answered with `408`. |
 | `SOTUN_BODY_LIMIT_BYTES` | `8388608` | Largest request body (8 MiB). A larger body is a `400 request.invalid_json`, not a 413. |
 | `RUST_LOG` | `info` | Log filter, for example `info,sqlx=warn,tower_http=info`. |
+
+Development with a single `.env`: it may hold both URLs, but `sotun serve` drops the owner URL, so a
+new workspace is prepared by a second terminal running `sotun provisioner` (or `sotun migrate`
+once). To keep the old one-process behaviour while developing, start the server with
+`SOTUN_SERVE_WITH_OWNER=1`.
 
 For the command line only: `SOTUN_SERVER` (server URL), `SOTUN_TOKEN` (API token) and
 `SOTUN_PASSWORD` (for `login --password-stdin` scripts).

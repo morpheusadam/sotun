@@ -3,6 +3,7 @@
 #   podman compose -f packaging/compose.yaml up -d --build        (or: docker compose ...)
 #   podman compose -f packaging/compose.yaml exec sotun sotun doctor
 # First start creates the roles and the database; the engine then applies its migrations itself.
+# `provisioner` holds the owner credential and prepares new workspaces; `sotun` (the web server) does not keep it.
 name: sotun
 
 services:
@@ -54,6 +55,33 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
+
+  # Applies schema changes for new workspaces. It is the only long-running process with the owner
+  # credential: the `sotun` service above uses it for the start-up migration and then drops it
+  # (the server runs without SOTUN_OWNER_*; see packaging/entrypoint.sh).
+  provisioner:
+    image: ${SOTUN_IMAGE:-localhost/sotun:latest}
+    command: ["provisioner"]
+    restart: unless-stopped
+    depends_on:
+      sotun:
+        condition: service_healthy   # the platform tables exist once the server is up
+    environment:
+      SOTUN_DB_HOST: db
+      SOTUN_OWNER_PASSWORD: ${SOTUN_OWNER_PASSWORD:?set SOTUN_OWNER_PASSWORD in packaging/.env}
+      SOTUN_APP_PASSWORD: ${SOTUN_APP_PASSWORD:?set SOTUN_APP_PASSWORD in packaging/.env}
+      SOTUN_ENV: ${SOTUN_ENV:-prod}
+      SOTUN_SKIP_MIGRATE: "1"
+    healthcheck:
+      disable: true
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    # No published port, no data volume: it only talks to the database.
 
 volumes:
   pgdata:

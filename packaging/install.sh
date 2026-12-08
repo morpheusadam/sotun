@@ -8,7 +8,7 @@
 # Options:
 #   --from DIR    source tree holding target/release/sotun, apps/ and web/dist (default: the repo of this script)
 #   --binary FILE use this sotun binary instead of DIR/target/release/sotun
-#   --enable      enable and start the service after installing (only if the env file has no CHANGE_ME left)
+#   --enable      enable and start sotun and sotun-provisioner after installing (only if both env files have no CHANGE_ME left)
 #   --no-apps     do not copy the reference apps (crm, accounting, portal); an existing apps/ is never overwritten
 # Environment: DESTDIR=/path stages a system install into that folder (no user creation, no systemctl).
 set -euo pipefail
@@ -34,10 +34,10 @@ DESTDIR=${DESTDIR:-}
 if [ "$MODE" = user ]; then
   [ -z "$DESTDIR" ] || { echo "DESTDIR is for system installs only" >&2; exit 2; }
   APP=$HOME/.local/share/sotun; CONF=$HOME/.config/sotun; UNITDIR=$HOME/.config/systemd/user
-  UNIT_SRC=$HERE/systemd/sotun.user.service; SC="systemctl --user"; OWNER=""; STATE=$APP/data
+  UNIT_SRC=$HERE/systemd/sotun.user.service; PROV_SRC=$HERE/systemd/sotun-provisioner.user.service; SC="systemctl --user"; OWNER=""; STATE=$APP/data
 else
   APP=$DESTDIR/opt/sotun; CONF=$DESTDIR/etc/sotun; UNITDIR=$DESTDIR/etc/systemd/system
-  UNIT_SRC=$HERE/systemd/sotun.service; SC="systemctl"; OWNER=sotun; STATE=$DESTDIR/var/lib/sotun
+  UNIT_SRC=$HERE/systemd/sotun.service; PROV_SRC=$HERE/systemd/sotun-provisioner.service; SC="systemctl"; OWNER=sotun; STATE=$DESTDIR/var/lib/sotun
   if [ -z "$DESTDIR" ] && [ "$(id -u)" -ne 0 ]; then echo "system install needs root (use sudo), or pass --user" >&2; exit 1; fi
 fi
 live() { [ -z "$DESTDIR" ]; }   # true when touching the real system
@@ -46,8 +46,8 @@ live() { [ -z "$DESTDIR" ]; }   # true when touching the real system
 clear_web() { if [ -d "${APP:?}/web/dist" ]; then find "$APP/web/dist" -mindepth 1 -delete; fi; return 0; }
 
 if [ "$UNINSTALL" = 1 ]; then
-  if live; then $SC disable --now sotun 2>/dev/null || true; fi
-  rm -f "${UNITDIR:?}/sotun.service" "${APP:?}/bin/sotun"
+  if live; then $SC disable --now sotun sotun-provisioner 2>/dev/null || true; fi
+  rm -f "${UNITDIR:?}/sotun.service" "${UNITDIR:?}/sotun-provisioner.service" "${APP:?}/bin/sotun"
   clear_web
   if live; then $SC daemon-reload || true; fi
   echo "removed the binary, web files and unit. Kept: $CONF (config), $STATE (data), $APP/apps (definitions)."
@@ -74,26 +74,36 @@ if [ "$APPS" = 1 ] && [ -d "$FROM/apps" ] && [ ! -e "$APP/apps" ]; then
 fi
 [ -e "$APP/apps" ] || install -d -m 0755 "$APP/apps"
 install -m 0644 "$UNIT_SRC" "$UNITDIR/sotun.service"
+install -m 0644 "$PROV_SRC" "$UNITDIR/sotun-provisioner.service"
 if [ ! -e "$CONF/sotun.env" ]; then
   install -m 0640 "$HERE/systemd/sotun.env.example" "$CONF/sotun.env"
   if [ "$MODE" = user ]; then chmod 0600 "$CONF/sotun.env"; fi
-  echo "wrote $CONF/sotun.env from the template: fill in the database passwords"
+  echo "wrote $CONF/sotun.env from the template: fill in the app database password"
+fi
+# The owner (DDL) credential lives only here, readable by root (systemd reads it) and nobody else.
+if [ ! -e "$CONF/provisioner.env" ]; then
+  install -m 0600 "$HERE/systemd/provisioner.env.example" "$CONF/provisioner.env"
+  echo "wrote $CONF/provisioner.env from the template: fill in both database passwords"
 fi
 if live && [ -n "$OWNER" ]; then
   chown -R root:sotun "$CONF"; chown -R sotun:sotun "$STATE"
   chmod 0750 "$CONF"; chmod 0640 "$CONF/sotun.env"
+  chown root:root "$CONF/provisioner.env"; chmod 0600 "$CONF/provisioner.env"
+fi
+if grep -qs '^SOTUN_OWNER_' "$CONF/sotun.env"; then
+  echo "warning: $CONF/sotun.env still holds an owner credential. Move it to provisioner.env; the web server no longer uses it." >&2
 fi
 
 if live; then
   $SC daemon-reload
   if [ "$ENABLE" = 1 ]; then
-    if grep -q CHANGE_ME "$CONF/sotun.env"; then
-      echo "not starting: $CONF/sotun.env still contains CHANGE_ME" >&2
+    if grep -q CHANGE_ME "$CONF/sotun.env" "$CONF/provisioner.env"; then
+      echo "not starting: $CONF/sotun.env or $CONF/provisioner.env still contains CHANGE_ME" >&2
     else
-      $SC enable --now sotun; echo "sotun enabled and started ($SC status sotun)"
+      $SC enable --now sotun-provisioner sotun; echo "sotun and sotun-provisioner enabled and started ($SC status sotun sotun-provisioner)"
     fi
   else
-    echo "installed. Next: edit $CONF/sotun.env, then: $SC enable --now sotun"
+    echo "installed. Next: edit $CONF/sotun.env and $CONF/provisioner.env, then: $SC enable --now sotun-provisioner sotun"
   fi
 else
   echo "staged into $DESTDIR (no users created, nothing started)"
