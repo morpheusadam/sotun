@@ -17,13 +17,15 @@ internet.
 
 | Role | Used by | Can do |
 |---|---|---|
-| `sotun_owner` | `sotun migrate` only (`SOTUN_OWNER_DATABASE_URL`) | Create and alter the platform schema, create tenant schemas and tables. `NOBYPASSRLS`. |
+| `sotun_owner` | `sotun migrate` and `sotun provisioner` only (`SOTUN_OWNER_DATABASE_URL`) | Create and alter the platform schema, create tenant schemas and tables. `NOBYPASSRLS`. |
 | `sotun_app` | `sotun serve` (`SOTUN_DATABASE_URL`) | Read and write rows. No DDL. `NOBYPASSRLS`. |
 
-The server process holds the `sotun_app` password in normal operation. Only the migration step
-needs the owner password. If you run `migrate` in a separate step (init container, `ExecStartPre`),
-the long-running process never needs the owner URL. DDL is issued from one place in the code,
-`sotun-store`, and only from the owner pool.
+The server process holds the `sotun_app` password only. `sotun serve` drops any owner URL from its
+configuration (and refuses `SOTUN_SERVE_WITH_OWNER=1` in prod), so a flaw in the web process cannot run
+DDL. When a workspace needs a schema, the server files a request in `sotun.provision_requests` (a
+`sotun_app` insert allowed only for a workspace the caller belongs to) and the separate `sotun provisioner`
+process, which holds the owner URL, applies it; until then the request answers `503 store.provisioning`.
+DDL is issued from one place in the code, `sotun-store`, and only from the owner pool.
 
 Neither role is a superuser. Do not run Sotun as `postgres`: a superuser bypasses RLS and the whole
 isolation story is gone.
