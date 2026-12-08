@@ -1,0 +1,37 @@
+# Test fixture (M8): a tiny ledger that exercises parent links (editable_when, locked_message,
+# inherit), roll-ups (sum and count) and ref_where. Used by the model and server tests; do not use
+# it as a template (see apps/ for real apps).
+app: ledger
+version: 0.1.0
+title: { en: Ledger }
+models:
+  account:
+    title: { en: Account }
+    display: name
+    fields:
+      name:   { type: string, required: true, max: 100 }
+      active: { type: bool, default: true }
+  entry:
+    title: { en: Entry }
+    display: memo
+    fields:
+      memo:       { type: string, max: 100 }
+      status:     { type: enum, values: [draft, posted], default: draft }
+      date:       { type: date }
+      rate:       { type: decimal, scale: 4 }
+      total:      { type: money, scale: 2, readonly: true, rollup: { from: line, via: entry, sum: amount } }
+      line_count: { type: int, readonly: true, rollup: { from: line, via: entry } }
+  line:
+    title: { en: Line }
+    parent:
+      field: entry
+      editable_when: { status: { eq: draft } }
+      locked_message: { en: The entry is posted }
+      inherit: { date: date, rate: rate }
+    fields:
+      entry:   { type: ref, to: entry, required: true }
+      date:    { type: date }
+      rate:    { type: decimal, scale: 4 }
+      amount:  { type: money, scale: 2 }
+      memo:    { type: string, max: 100 }
+      account: { type: ref, to: account, ref_where: { active: { eq: true } }, ref_message: { en: The account is closed } }

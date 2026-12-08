@@ -29,6 +29,7 @@ use crate::{
 };
 
 mod aggregate;
+mod link;
 
 const STATEMENT_TIMEOUT_MS: &str = "15000";
 
@@ -226,6 +227,21 @@ impl PgStore {
             .bind(json!({ "tables": tables, "steps": done.get(app) }))
             .execute(&mut *tx)
             .await?;
+        }
+        // Inherited fields and roll-ups follow the definitions even when a change needs no DDL
+        // (a new `inherit` pair, a roll-up that now sums another field), so they are brought in
+        // line on every apply (once per process and tenant); rows already right are not written.
+        for sql in self.inherit_backfill_sql(&schema)? {
+            sqlx::query(AssertSqlSafe(sql))
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| fail("inherit backfill", e))?;
+        }
+        for sql in self.rollup_backfill_sql(&schema)? {
+            sqlx::query(AssertSqlSafe(sql))
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| fail("roll-up backfill", e))?;
         }
         tx.commit().await?;
         if !touched.is_empty() {
@@ -784,7 +800,11 @@ impl PgStore {
         let (_, schema) = self.ensure(p).await?;
         let shape = self.shape(m, &schema)?;
         let model = shape.model;
-        let prep = prepare(model, input, true, a.write.as_deref(), &a.engine_fields)?;
+        let mut tx = self.begin(p).await?;
+        let mut input = input.clone();
+        let mut engine = a.engine_fields.clone();
+        link::before_create(self, &mut tx, &schema, &shape, &mut input, &mut engine).await?;
+        let prep = prepare(model, &input, true, a.write.as_deref(), &engine)?;
         let fields = out_fields(model, a, None, true)?;
         let id = a
             .stamp
@@ -804,7 +824,6 @@ impl PgStore {
             cols.join(", "),
             vals.join(", ")
         );
-        let mut tx = self.begin(p).await?;
         apply(sqlx::query(AssertSqlSafe(sql)), &binds)
             .execute(tx.conn())
             .await
@@ -812,6 +831,8 @@ impl PgStore {
         for (field, ids) in &prep.m2m {
             write_m2m(&mut tx, &shape, id, field, ids).await?;
         }
+        let parents = link::rollup_parents(self, &mut tx, &shape, m, id).await?;
+        link::settle(self, &mut tx, &schema, m, parents).await?;
         let rec = read_one(&mut tx, &shape, id, a, &fields)
             .await?
             .ok_or_else(out_of_scope)?;
@@ -833,7 +854,11 @@ impl PgStore {
         let (_, schema) = self.ensure(p).await?;
         let shape = self.shape(m, &schema)?;
         let model = shape.model;
-        let prep = prepare(model, patch, false, a.write.as_deref(), &a.engine_fields)?;
+        let mut tx = self.begin(p).await?;
+        let extra = link::before_update(self, &mut tx, &schema, &shape, id, patch).await?;
+        let mut engine = a.engine_fields.clone();
+        engine.extend(extra);
+        let prep = prepare(model, patch, false, a.write.as_deref(), &engine)?;
         if prep.cols.is_empty() && prep.m2m.is_empty() {
             return Err(Error::unprocessable("validation.empty")
                 .detail("the patch has no fields to change"));
@@ -860,7 +885,7 @@ impl PgStore {
             shape.table(),
             sets.join(", ")
         );
-        let mut tx = self.begin(p).await?;
+        let mut parents = link::rollup_parents(self, &mut tx, &shape, m, id).await?;
         let done = apply(sqlx::query(AssertSqlSafe(sql)), &binds)
             .execute(tx.conn())
             .await
@@ -871,6 +896,9 @@ impl PgStore {
         for (field, ids) in &prep.m2m {
             write_m2m(&mut tx, &shape, id, field, ids).await?;
         }
+        parents.extend(link::rollup_parents(self, &mut tx, &shape, m, id).await?);
+        link::settle(self, &mut tx, &schema, m, parents).await?;
+        link::propagate(self, &mut tx, &schema, m, id, &prep.names).await?;
         let rec = read_one(&mut tx, &shape, id, a, &fields)
             .await?
             .ok_or_else(out_of_scope)?;
@@ -896,6 +924,8 @@ impl PgStore {
         let before = read_one(&mut tx, &shape, id, a, &fields)
             .await?
             .ok_or_else(|| Error::not_found("record.not_found"))?;
+        link::before_remove(self, &mut tx, &schema, &shape, id).await?;
+        let parents = link::rollup_parents(self, &mut tx, &shape, m, id).await?;
         let mut binds: Vec<Typed> = vec![];
         let idp = uid(&mut binds, id);
         let vp = push(&mut binds, Typed::int(version));
@@ -928,6 +958,7 @@ impl PgStore {
             )
             .await);
         }
+        link::settle(self, &mut tx, &schema, m, parents).await?;
         audit(&mut tx, m, model, a, "delete", id, &[]).await?;
         record_change(&mut tx, m, id, ChangeOp::Delete, &[], a).await?;
         tx.commit().await?;
@@ -962,12 +993,15 @@ impl PgStore {
             shape.table()
         );
         let mut tx = self.begin(p).await?;
+        link::before_remove(self, &mut tx, &schema, &shape, id).await?;
         let done = apply(sqlx::query(AssertSqlSafe(sql)), &binds)
             .execute(tx.conn())
             .await?;
         if done.rows_affected() == 0 {
             return Err(miss(&mut tx, &shape, id, a, None, Some(true)).await);
         }
+        let parents = link::rollup_parents(self, &mut tx, &shape, m, id).await?;
+        link::settle(self, &mut tx, &schema, m, parents).await?;
         let rec = read_one(&mut tx, &shape, id, a, &fields)
             .await?
             .ok_or_else(out_of_scope)?;

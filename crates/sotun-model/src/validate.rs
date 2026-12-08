@@ -362,6 +362,203 @@ fn check_model(app: &AppDef, base: &str, mk: &str, m: &ModelDef, s: &mut Sink) {
         }
     }
     crate::validate_behaviour::check_compute_cycles(m, &mp, s);
+    if let Some(pd) = &m.parent {
+        check_parent(app, mk, m, pd, &format!("{mp}/parent"), s);
+    }
+    check_stored_over_links(m, &mp, s);
+}
+
+/// Stored computed fields are evaluated by the engine before the store writes, so they cannot
+/// depend (directly or through other computed fields) on values the store fills in afterwards:
+/// roll-ups and inherited fields would leave them stale.
+fn check_stored_over_links(m: &ModelDef, mp: &str, s: &mut Sink) {
+    let inherited: HashSet<&str> = m
+        .parent
+        .iter()
+        .flat_map(|pd| pd.inherit.keys().map(|k| k.as_str()))
+        .collect();
+    for (fk, f) in &m.fields {
+        let (Some(_), true) = (&f.compute, f.stored) else {
+            continue;
+        };
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut todo: Vec<String> = vec![fk.clone()];
+        let mut hit: Option<(String, &str)> = None;
+        while let Some(k) = todo.pop() {
+            if !seen.insert(k.clone()) {
+                continue;
+            }
+            let Some(src) = m.fields.get(&k).and_then(|o| o.compute.as_deref()) else {
+                continue;
+            };
+            let Ok(e) = crate::expr::Expr::parse(src) else {
+                continue;
+            };
+            for r in e.refs() {
+                match m.fields.get(r) {
+                    Some(o) if o.rollup.is_some() => {
+                        hit = Some((r.clone(), "definition.bad_rollup"))
+                    }
+                    Some(_) if inherited.contains(r.as_str()) => {
+                        hit = Some((r.clone(), "definition.bad_parent"))
+                    }
+                    Some(o) if o.compute.is_some() => todo.push(r.clone()),
+                    _ => {}
+                }
+                if hit.is_some() {
+                    break;
+                }
+            }
+            if hit.is_some() {
+                break;
+            }
+        }
+        if let Some((r, code)) = hit {
+            s.hint(
+                format!("{mp}/fields/{fk}/compute"),
+                code,
+                format!("stored computed `{fk}` depends on `{r}`, which the store fills in after the computation"),
+                "drop `stored: true` so it is computed on read",
+            );
+        }
+    }
+}
+
+fn check_parent(
+    app: &AppDef,
+    mk: &str,
+    m: &ModelDef,
+    pd: &crate::types::ParentDef,
+    pp: &str,
+    s: &mut Sink,
+) {
+    let fp = format!("{pp}/field");
+    let Some(rf) = m.fields.get(&pd.field) else {
+        s.hint(
+            fp,
+            "definition.unknown_field",
+            format!("no field `{}`", pd.field),
+            did_you_mean(
+                &pd.field,
+                field_names(m),
+                "name the `ref` field that points at the parent",
+            ),
+        );
+        return;
+    };
+    let target = match (
+        rf.ty,
+        rf.to.as_deref().and_then(|t| RefTarget::parse(t, &app.app)),
+    ) {
+        (FieldType::Ref, Some(RefTarget::Local(t))) if t != mk => t,
+        _ => {
+            s.hint(
+                fp,
+                "definition.bad_parent",
+                format!(
+                    "`{}` must be a `ref` to another model of the same app",
+                    pd.field
+                ),
+                "parent: { field: entry }, where entry is `type: ref, to: journal_entry`",
+            );
+            return;
+        }
+    };
+    let Some(pm) = app.models.get(&target) else {
+        return; // reported by the relation check
+    };
+    if !rf.required {
+        s.hint(
+            format!("{pp}/field"),
+            "definition.bad_parent",
+            "the parent field must be `required: true`, or a child could exist without a parent",
+            "add `required: true` to the field",
+        );
+    }
+    if let Some(w) = &pd.editable_when {
+        let mut errs = vec![];
+        w.validate(pm, &format!("{pp}/editable_when"), &mut errs);
+        for e in errs {
+            s.0.push(e);
+        }
+        if uses_variable(w) {
+            s.add(
+                format!("{pp}/editable_when"),
+                "definition.constraint_variable",
+                "`editable_when` cannot use `$` variables",
+            );
+        }
+    } else if pd.locked_message.is_some() {
+        s.add(
+            format!("{pp}/locked_message"),
+            "definition.not_applicable",
+            "`locked_message` needs `editable_when`",
+        );
+    }
+    for (ck, pk) in &pd.inherit {
+        let ip = format!("{pp}/inherit/{ck}");
+        if *ck == pd.field {
+            s.add(
+                &ip,
+                "definition.bad_parent",
+                "the parent field cannot inherit",
+            );
+            continue;
+        }
+        let (Some(cf), Some(pf)) = (m.fields.get(ck), pm.fields.get(pk)) else {
+            s.hint(
+                &ip,
+                "definition.unknown_field",
+                format!("`{ck}` must be a field of this model and `{pk}` a field of `{target}`"),
+                "inherit: { child_field: parent_field }",
+            );
+            continue;
+        };
+        if !is_scalar_stored(cf)
+            || !is_scalar_stored(pf)
+            || cf.ty == FieldType::Ref
+            || cf.ty != pf.ty
+        {
+            s.hint(
+                &ip,
+                "definition.bad_parent",
+                format!("`{ck}` and `{pk}` must be stored scalar fields of the same type"),
+                "date, enum, string, bool and number fields work",
+            );
+        } else if cf.ty == FieldType::Enum && cf.values != pf.values {
+            s.hint(
+                &ip,
+                "definition.bad_parent",
+                format!("enum `{ck}` and `{pk}` must list the same values"),
+                "copy the `values` list",
+            );
+        } else if matches!(cf.ty, FieldType::Decimal | FieldType::Money)
+            && cf.effective_scale() < pf.effective_scale()
+        {
+            // The copy into the children is plain SQL: a smaller scale would round silently.
+            s.hint(
+                &ip,
+                "definition.bad_parent",
+                format!("`{ck}` has fewer decimal places than `{pk}`"),
+                "give the child field the same `scale` as the parent field",
+            );
+        }
+        if pf.rollup.is_some() {
+            s.hint(
+                &ip,
+                "definition.bad_parent",
+                format!("`{pk}` is a roll-up; roll-ups are not copied into children"),
+                "inherit a field the parent writes itself",
+            );
+        }
+        if cf.compute.is_some() || cf.rollup.is_some() {
+            s.add(
+                &ip,
+                "definition.bad_parent",
+                format!("`{ck}` is computed and cannot inherit"),
+            );
+        }
+    }
 }
 
 fn check_column_list(m: &ModelDef, cols: &[String], path: &str, code: &str, s: &mut Sink) {
@@ -658,6 +855,44 @@ fn check_field(
         );
     }
 
+    // --- ref_where
+    if f.ref_where.is_some() || f.ref_message.is_some() {
+        let target = f.to.as_deref().and_then(|t| RefTarget::parse(t, &app.app));
+        match (ty, target) {
+            (FieldType::Ref, Some(RefTarget::Local(t))) => {
+                if let (Some(w), Some(tm)) = (&f.ref_where, app.models.get(&t)) {
+                    let mut errs = vec![];
+                    w.validate(tm, &format!("{fp}/ref_where"), &mut errs);
+                    for e in errs {
+                        s.0.push(e);
+                    }
+                    if uses_variable(w) {
+                        s.add(
+                            format!("{fp}/ref_where"),
+                            "definition.constraint_variable",
+                            "`ref_where` cannot use `$` variables",
+                        );
+                    }
+                } else if f.ref_where.is_none() {
+                    s.add(
+                        format!("{fp}/ref_message"),
+                        "definition.not_applicable",
+                        "`ref_message` needs `ref_where`",
+                    );
+                }
+            }
+            _ => s.hint(
+                format!("{fp}/ref_where"),
+                "definition.not_applicable",
+                "`ref_where` only works on a `ref` to a model of the same app",
+                "remove it, or point the field at a model of this app",
+            ),
+        }
+    }
+    // --- rollup
+    if let Some(r) = &f.rollup {
+        check_rollup(app, mk, fk, f, r, &format!("{fp}/rollup"), s);
+    }
     // --- rename
     if let Some(old) = &f.renamed_from {
         let p = format!("{fp}/renamed_from");
@@ -693,6 +928,134 @@ fn check_field(
                 format!("two fields claim to be renamed from `{old}`"),
             );
         }
+    }
+}
+
+fn check_rollup(
+    app: &AppDef,
+    mk: &str,
+    fk: &str,
+    f: &FieldDef,
+    r: &crate::types::RollupDef,
+    rp: &str,
+    s: &mut Sink,
+) {
+    if !f.readonly {
+        s.hint(
+            rp,
+            "definition.bad_rollup",
+            format!("roll-up field `{fk}` must be `readonly: true`"),
+            "the store writes it; callers must not",
+        );
+    }
+    if f.compute.is_some() || f.required || f.unique {
+        s.add(
+            rp,
+            "definition.bad_rollup",
+            "a roll-up field cannot be computed, required or unique",
+        );
+    }
+    if !matches!(f.ty, FieldType::Int | FieldType::Decimal | FieldType::Money) {
+        s.add(
+            rp,
+            "definition.bad_rollup",
+            "a roll-up field must be `int`, `decimal` or `money`",
+        );
+    }
+    let Some(cm) = app.models.get(&r.from) else {
+        s.hint(
+            format!("{rp}/from"),
+            "definition.unknown_model",
+            format!("no model `{}` in app `{}`", r.from, app.app),
+            did_you_mean(
+                &r.from,
+                app.models.keys().map(|k| k.as_str()),
+                "name a model of this app",
+            ),
+        );
+        return;
+    };
+    let ok_via = cm.fields.get(&r.via).is_some_and(|v| {
+        v.ty == FieldType::Ref
+            && matches!(
+                v.to.as_deref().and_then(|t| RefTarget::parse(t, &app.app)),
+                Some(RefTarget::Local(ref t)) if t == mk
+            )
+    });
+    if !ok_via {
+        s.hint(
+            format!("{rp}/via"),
+            "definition.bad_rollup",
+            format!(
+                "`{}` must be a `ref` field of `{}` that points at `{mk}`",
+                r.via, r.from
+            ),
+            "via: entry",
+        );
+    }
+    match &r.sum {
+        None => {
+            if f.ty != FieldType::Int {
+                s.add(
+                    rp,
+                    "definition.bad_rollup",
+                    "a count roll-up must be an `int` field",
+                );
+            }
+        }
+        Some(sf) => match cm.fields.get(sf) {
+            Some(c)
+                if c.is_stored()
+                    && matches!(c.ty, FieldType::Int | FieldType::Decimal | FieldType::Money) =>
+            {
+                if f.ty == FieldType::Int && c.ty != FieldType::Int {
+                    s.add(
+                        rp,
+                        "definition.bad_rollup",
+                        "summing a decimal needs a `decimal` or `money` roll-up field",
+                    );
+                } else if f.ty != FieldType::Int
+                    && c.ty != FieldType::Int
+                    && c.effective_scale() > f.effective_scale()
+                {
+                    s.hint(
+                        format!("{rp}/sum"),
+                        "definition.bad_rollup",
+                        format!("`{sf}` has more decimal places than roll-up field `{fk}`"),
+                        "give the roll-up field at least the `scale` of the summed field",
+                    );
+                }
+                if c.rollup.is_some() {
+                    s.hint(
+                        format!("{rp}/sum"),
+                        "definition.bad_rollup",
+                        format!("`{sf}` is itself a roll-up; roll-ups do not chain"),
+                        "sum a field the child writes itself",
+                    );
+                }
+                if cm
+                    .parent
+                    .as_ref()
+                    .is_some_and(|pd| pd.inherit.contains_key(sf))
+                {
+                    s.hint(
+                        format!("{rp}/sum"),
+                        "definition.bad_rollup",
+                        format!("`{sf}` is inherited from the parent and cannot be summed"),
+                        "sum a field the child writes itself",
+                    );
+                }
+            }
+            _ => s.hint(
+                format!("{rp}/sum"),
+                "definition.bad_rollup",
+                format!(
+                    "`{sf}` must be a stored `int`, `decimal` or `money` field of `{}`",
+                    r.from
+                ),
+                "sum: debit",
+            ),
+        },
     }
 }
 
