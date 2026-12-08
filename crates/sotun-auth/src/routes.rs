@@ -87,8 +87,9 @@ async fn login(
     headers: HeaderMap,
     Json(i): Json<LoginIn>,
 ) -> ApiResult<Response> {
-    let email = i.email.trim().to_lowercase();
-    limit::login_guard(&email, ip.as_deref())?;
+    // Reserve a slot before the password is verified, so parallel guesses cannot overshoot the
+    // limit; a wrong password keeps it, a right one gives it back.
+    let attempt = limit::login_begin(&i.email, ip.as_deref())?;
     let (token, user) = match service::login(
         &pool,
         &i.email,
@@ -100,13 +101,13 @@ async fn login(
     {
         Ok(r) => r,
         Err(e) => {
-            if e.status == 401 {
-                limit::login_failed(&email, ip.as_deref());
+            if e.status != 401 {
+                attempt.release(); // not a verdict on the password (bad input, server trouble)
             }
             return Err(e.into());
         }
     };
-    limit::login_ok(&email);
+    attempt.success();
     Ok(with_session(
         &cfg,
         &token,
@@ -151,6 +152,11 @@ fn require_session(user: &AuthUser) -> sotun_types::Result<()> {
     Ok(())
 }
 
+/// Lifetime of an API token when the caller gives none.
+const TOKEN_DEFAULT_DAYS: i64 = 90;
+/// Longest lifetime an API token can be given.
+const TOKEN_MAX_DAYS: i64 = 365;
+
 async fn create_token(
     State(pool): State<PgPool>,
     user: AuthUser,
@@ -167,21 +173,22 @@ async fn create_token(
             .into(),
         );
     }
-    if let Some(d) = i.expires_in_days
-        && !(1..=3650).contains(&d)
-    {
+    // A token never lives forever: no value means 90 days, the longest allowed is a year.
+    let days = i.expires_in_days.unwrap_or(TOKEN_DEFAULT_DAYS);
+    if !(1..=TOKEN_MAX_DAYS).contains(&days) {
         return Err(
             sotun_types::Error::validation(vec![sotun_types::FieldError::new(
                 "/expires_in_days",
                 "auth.token_days_range",
-                "1 to 3650 days, or leave it out for no expiry",
+                format!(
+                    "1 to {TOKEN_MAX_DAYS} days, or leave it out for {TOKEN_DEFAULT_DAYS} days"
+                ),
             )])
             .into(),
         );
     }
     let (id, token) =
-        service::create_api_token(&pool, user.user.id, &i.name, i.tenant_id, i.expires_in_days)
-            .await?;
+        service::create_api_token(&pool, user.user.id, &i.name, i.tenant_id, Some(days)).await?;
     Ok(Json(
         json!({ "id": id, "token": token, "note": "shown once; store it now" }),
     ))
