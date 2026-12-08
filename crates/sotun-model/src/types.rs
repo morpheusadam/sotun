@@ -102,6 +102,46 @@ pub struct ModelDef {
     /// Previous model key: the table is renamed instead of dropped and re-created.
     #[serde(default)]
     pub renamed_from: Option<String>,
+    /// Marks this model as the line (child) side of a document: its records belong to one record
+    /// of another model, which locks them and receives their roll-ups.
+    #[serde(default)]
+    pub parent: Option<ParentDef>,
+}
+
+/// Parent link of a child model, enforced by the store inside the write's own transaction.
+///
+/// On create, update, delete and restore of a child record the store locks the parent row
+/// (`FOR UPDATE`), requires it to be live and to match `editable_when`, makes the `ref` field
+/// immutable, copies the `inherit` fields from the parent, and recalculates the parent's
+/// `rollup` fields. When the parent changes an inherited field, the children follow.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ParentDef {
+    /// The `ref` field of this model that points at the parent model.
+    pub field: String,
+    /// Condition the parent must meet for its children to be written (filter language, no `$user`).
+    #[serde(default)]
+    pub editable_when: Option<Filter>,
+    /// Message when `editable_when` fails.
+    #[serde(default)]
+    pub locked_message: Option<I18n>,
+    /// Child field -> parent field. The child value always equals the parent value: filled in
+    /// when absent, rejected when different. Use plain scalar fields (date, enum, string, bool).
+    #[serde(default)]
+    pub inherit: IndexMap<String, String>,
+}
+
+/// A stored field the store keeps equal to an aggregate over the live child records.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RollupDef {
+    /// Child model key (same app).
+    pub from: String,
+    /// The `ref` field of the child that points at this model.
+    pub via: String,
+    /// Child field to add up (`int`, `decimal`, `money`). Absent: count the live child records.
+    #[serde(default)]
+    pub sum: Option<String>,
 }
 
 fn yes() -> bool {
@@ -219,6 +259,16 @@ pub struct FieldDef {
     /// Not writable through the API (set by the system or by workflows).
     #[serde(default)]
     pub readonly: bool,
+    /// Keep this field equal to an aggregate over child records (needs `readonly: true`).
+    #[serde(default)]
+    pub rollup: Option<RollupDef>,
+    /// `ref` only: the target record must be live and match this condition (filter language,
+    /// no `$user`). Checked on create and whenever the field is written.
+    #[serde(default)]
+    pub ref_where: Option<Filter>,
+    /// Message when `ref_where` fails.
+    #[serde(default)]
+    pub ref_message: Option<I18n>,
 }
 
 impl FieldDef {
