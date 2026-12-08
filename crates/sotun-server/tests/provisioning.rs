@@ -75,6 +75,7 @@ fn principal(a: &Actor) -> Principal {
         tenant_id: Some(a.tenant_id),
         roles: vec!["owner".into()],
         operator: false,
+        ..Default::default()
     }
 }
 
