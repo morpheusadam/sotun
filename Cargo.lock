@@ -1607,6 +1607,7 @@ dependencies = [
  "sotun-model",
  "sotun-notify",
  "sotun-store",
+ "sotun-sync",
  "sotun-types",
  "sqlx",
  "time",
@@ -1758,10 +1759,23 @@ dependencies = [
  "sha2",
  "sotun-db",
  "sotun-model",
+ "sotun-sync",
  "sotun-types",
  "sqlx",
  "tokio",
  "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "sotun-sync"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sotun-db",
+ "sotun-types",
+ "sqlx",
  "uuid",
 ]
 

@@ -134,6 +134,8 @@ pub struct Ctx {
     pub idempotency_key: Option<String>,
     /// Correlation id for logs and audit rows.
     pub request_id: String,
+    /// Set only by the sync push: the write replays a client operation (see `WriteStamp`).
+    pub stamp: Option<sotun_types::WriteStamp>,
     kernel: Kernel,
 }
 
@@ -144,11 +146,17 @@ impl Ctx {
             door,
             idempotency_key: None,
             request_id: uuid::Uuid::now_v7().to_string(),
+            stamp: None,
             kernel: kernel.clone(),
         }
     }
     pub fn with_idempotency_key(mut self, key: Option<String>) -> Self {
         self.idempotency_key = key;
+        self
+    }
+    /// Mark the call as a replay of a client operation (sync push).
+    pub fn with_stamp(mut self, stamp: Option<sotun_types::WriteStamp>) -> Self {
+        self.stamp = stamp;
         self
     }
     pub fn kernel(&self) -> &Kernel {
@@ -159,9 +167,11 @@ impl Ctx {
         self.kernel.resource::<T>()
     }
     /// A derived context for an event handler or nested call (`Internal` door, same principal).
+    /// It never inherits the sync stamp: a handler's own writes are server writes.
     pub fn internal(&self) -> Ctx {
         Ctx {
             door: Door::Internal,
+            stamp: None,
             ..self.clone()
         }
     }
