@@ -510,6 +510,22 @@ pub const RESERVED: &[&str] = &[
     "version",
 ];
 
+/// App keys an app may not use: the platform's own name and capability namespaces, and the static
+/// segments of the tenant REST routes (`/api/v1/t/<slug>/<segment>`), which would hide the app's
+/// generated routes (API-2). Keep in step with the server's route table.
+pub const RESERVED_APP_KEYS: &[&str] = &[
+    "sotun",
+    "engine",
+    "notify",
+    "files",
+    "cap",
+    "members",
+    "notifications",
+    "invites",
+    "events",
+    "meta",
+];
+
 /// Verbs of the generated CRUD capabilities `<app>.<model>.<verb>`.
 pub const STANDARD_VERBS: &[&str] = &["list", "get", "create", "update", "delete", "restore"];
 

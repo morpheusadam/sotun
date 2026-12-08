@@ -22,6 +22,7 @@ Unknown keys are rejected with a "did you mean" hint, so a typo never silently d
 
 ```yaml
 app: crm                      # key: ^[a-z][a-z0-9_]{0,62}$ ; table names are <app>_<model> (max 63 chars)
+                               # reserved: sotun, engine, notify, files, cap, members, notifications, invites, events, meta
 version: 0.1.0
 title: { en: CRM, fa: مدیریت مشتری }
 depends_on: [contacts]        # apps whose models this app references; checked for cycles

@@ -29,6 +29,7 @@ pub use loader::{load_app, load_app_files, load_plugin_modules, norm, read_app_f
 pub use plugin::{HookDef, OnFailure, Phase, PluginDef, PluginLimits};
 pub use types::{
     AppDef, CheckDef, FieldDef, FieldType, I18n, IndexDef, ModelDef, OnDelete, ParentDef, RESERVED,
+    RESERVED_APP_KEYS,
     RefTarget, RollupDef, STANDARD_VERBS, ViewDef, ViewKind, ViewSection, system_column_type,
 };
 pub use validate::{MAX_IDENT, column_type, dependency_order, validate_app, validate_apps};

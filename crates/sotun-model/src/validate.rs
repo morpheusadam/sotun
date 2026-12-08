@@ -9,7 +9,7 @@ use sotun_types::{Error, FieldError, Result, is_valid_key};
 
 use crate::filter::Filter;
 use crate::types::{
-    AppDef, FieldDef, FieldType, I18n, ModelDef, RESERVED, RefTarget, STANDARD_VERBS, ViewDef,
+    AppDef, FieldDef, FieldType, I18n, ModelDef, RESERVED, RESERVED_APP_KEYS, RefTarget, STANDARD_VERBS, ViewDef,
     ViewKind, system_column_type,
 };
 use crate::util::{decimal_shape, is_date, is_datetime, is_semver, suggest};
@@ -84,12 +84,15 @@ pub fn check_app(app: &AppDef, base: &str, s: &mut Sink) {
             format!("`{}` is not a valid app key", app.app),
             "lower-case snake_case, starts with a letter, at most 63 characters",
         );
-    } else if app.app == "sotun" {
+    } else if RESERVED_APP_KEYS.contains(&app.app.as_str()) {
         s.hint(
             format!("{head}/app"),
             "definition.reserved_app",
-            "`sotun` is the platform's own name",
-            "pick another app key",
+            format!(
+                "`{}` is reserved by the platform (its own name, a capability namespace or a REST route)",
+                app.app
+            ),
+            format!("pick another app key; reserved: {}", RESERVED_APP_KEYS.join(", ")),
         );
     }
     if !is_semver(&app.version) {

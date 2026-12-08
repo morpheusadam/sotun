@@ -75,6 +75,9 @@ impl Options {
 /// socket)? `sotun dev` creates a user with a published password, so it only runs against a local
 /// database unless told otherwise.
 pub fn db_url_is_local(url: &str) -> bool {
+    if url.trim().is_empty() {
+        return false; // no URL at all is not "this machine" (API-5)
+    }
     let rest = url.split_once("://").map_or(url, |(_, r)| r);
     let (authority, query) = match rest.split_once('?') {
         Some((a, q)) => (a, q),
@@ -135,8 +138,9 @@ pub fn guard_with(
             "`sotun dev` only listens on a loopback address (127.0.0.1 or ::1), not {addr}: its dev login is public"
         )));
     }
-    if !allow_remote_db
-        && !(db_url_is_local(&cfg.database_url) && db_url_is_local(&cfg.owner_database_url))
+    // dev migrates, so it needs the owner role: say which variable is missing (API-5)
+    let owner = cfg.require_owner_url()?;
+    if !allow_remote_db && !(db_url_is_local(&cfg.database_url) && db_url_is_local(owner))
     {
         return Err(Error::forbidden("dev.remote_database").detail(
             "`sotun dev` creates a user with a published password, so it only runs against a database on this machine (localhost, a loopback address or a unix socket); set SOTUN_DEV_ALLOW_REMOTE_DB=1 if you really mean to use this one",
@@ -164,7 +168,7 @@ pub async fn run(opts: Options) -> Result<()> {
     load::resolve_dirs(&opts.path)?;
 
     let limits = Limits::from_env();
-    let owner = sotun_db::connect(&cfg.owner_database_url, 2).await?;
+    let owner = sotun_db::connect(cfg.require_owner_url()?, 2).await?;
     sotun_db::migrate(&owner).await?;
     let pool = sotun_db::connect(&cfg.database_url, limits.db_pool_max).await?;
     let dev = seed::ensure(&pool).await?;
@@ -362,6 +366,9 @@ mod database_guard_tests {
             "postgres://u:localhost@db.example.com/localhost",
             "postgres://u@localhost,db.example.com/db",
             "postgres://u@localhost/db?host=db.example.com",
+            // no URL at all
+            "",
+            "  ",
         ] {
             assert!(!db_url_is_local(url), "{url} is remote");
         }
@@ -394,5 +401,14 @@ mod database_guard_tests {
             guard_with(&owner_remote, None, false).unwrap_err().code,
             "dev.remote_database"
         );
+    }
+
+    #[test]
+    fn a_missing_owner_url_is_named_not_mistaken_for_a_remote_one() {
+        let mut c = cfg("postgres://u@localhost/db");
+        c.owner_database_url = String::new();
+        let e = guard_with(&c, None, false).unwrap_err();
+        assert_eq!(e.code, "config.missing", "{e:?}");
+        assert!(format!("{e:?}").contains("SOTUN_OWNER_DATABASE_URL"));
     }
 }
