@@ -161,6 +161,7 @@ impl Harness {
             tenant_id: Some(owner.tenant_id),
             roles: vec!["owner".into()],
             operator: false,
+            ..Default::default()
         };
         let (_, clear) = sotun_tenancy::service::invite(
             &self.pool,

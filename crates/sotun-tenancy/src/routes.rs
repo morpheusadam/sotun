@@ -5,6 +5,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sotun_auth::AuthUser;
 use sotun_core::{ApiResult, Config, Json};
+use sotun_types::Error;
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -29,6 +30,17 @@ where
         .route("/api/v1/invites/accept", post(accept))
 }
 
+/// A token pinned to one workspace must not reach beyond it: it may not list the user's other
+/// workspaces, create new ones or accept invites to others (SEC-2).
+fn not_pinned(user: &AuthUser) -> std::result::Result<(), sotun_core::ApiError> {
+    if user.is_pinned_token() {
+        return Err(Error::forbidden("auth.token_pinned")
+            .detail("this API token is pinned to one workspace; use an unpinned token or sign in")
+            .into());
+    }
+    Ok(())
+}
+
 #[derive(Deserialize)]
 struct CreateIn {
     slug: String,
@@ -41,7 +53,9 @@ async fn create(
     user: AuthUser,
     Json(i): Json<CreateIn>,
 ) -> ApiResult<Json<Value>> {
-    let cap = if user.user.is_operator {
+    not_pinned(&user)?;
+    // only a signed-in operator session is exempt from the quota, never an operator's API token
+    let cap = if user.principal().operator {
         0
     } else {
         cfg.max_tenants_per_user
@@ -51,6 +65,7 @@ async fn create(
 }
 
 async fn list(State(pool): State<PgPool>, user: AuthUser) -> ApiResult<Json<Value>> {
+    not_pinned(&user)?;
     let items: Vec<Value> = service::my_tenants(&pool, user.user.id)
         .await?
         .into_iter()
@@ -129,6 +144,7 @@ async fn accept(
     user: AuthUser,
     Json(i): Json<AcceptIn>,
 ) -> ApiResult<Json<Value>> {
+    not_pinned(&user)?;
     let t = service::accept_invite(&pool, user.user.id, &i.token).await?;
     Ok(Json(json!({ "tenant": t })))
 }
