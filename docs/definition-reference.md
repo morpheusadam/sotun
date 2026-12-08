@@ -45,6 +45,11 @@ constraints:                  # database CHECKs written in the filter language
     check: { amount: { gte: 0 } }
     message: { en: Amount cannot be negative }
 renamed_from: old_model_key   # rename the table instead of drop + create
+parent:                       # this model is a child of another one (lines of an entry)
+  field: entry                # a required `ref` to the parent model; it cannot change later
+  editable_when: { status: { eq: draft } }   # children are writable only while the parent matches
+  locked_message: { en: The entry is posted }
+  inherit: { date: date }     # child field: parent field, always equal to the parent's value
 fields:
   name:    { type: string, required: true, max: 200, label: { en: Name, fa: نام } }
   email:   { type: email, unique: true }
@@ -52,6 +57,8 @@ fields:
   amount:  { type: money, scale: 2, min: 0 }
   company: { type: ref, to: company, on_delete: restrict }     # many2one
   tags:    { type: many2many, to: tag }
+  total:   { type: money, scale: 2, readonly: true, rollup: { from: line, via: entry, sum: amount } }
+  account: { type: ref, to: account, ref_where: { active: true }, ref_message: { en: The account is closed } }
   notes:   { type: text }
 ```
 
@@ -77,6 +84,33 @@ Common options: `required`, `default`, `label`, `help`, `unique`, `index`, `read
 through the API), `renamed_from` (rename the column instead of drop + add), `compute` (an expression,
 read only; see Computed fields) with `stored: true` to keep it in a column.
 
+### Parent links, roll-ups and `ref_where`
+- `parent` (model key) makes the model a child of another model of the same app. `field` must be a
+  `required: true` `ref` to it; changing it later answers `422 validation.immutable`.
+  `editable_when` is a filter on the parent (no `$` variables): while the parent does not match it,
+  creating, updating, deleting or restoring a child answers `409 parent.locked` with
+  `locked_message`. `inherit` maps a child field to a parent field of the same stored scalar type
+  (same enum `values`; a decimal or money child needs at least the parent's `scale`; not computed,
+  not a roll-up). Left out, the value is copied from the parent; a different value answers
+  `422 validation.inherited` (decimals compare as numbers, so `1.5` equals `1.50`); changing the
+  parent field rewrites the value in every child in the same transaction.
+- `rollup: { from, via, sum }` (field option) keeps a stored number equal to an aggregate over the
+  live (not archived) child records: `from` is the child model, `via` its `ref` field that points at
+  this model, `sum` a stored `int`, `decimal` or `money` field of the child (left out: count the
+  children). The field must be `readonly: true` and `int`, `decimal` or `money` (a count needs
+  `int`); it cannot be computed, required or unique. The summed field cannot have more decimal
+  places than the roll-up, and cannot itself be a roll-up or an inherited field. The store updates
+  the roll-up in the same transaction as every child write (the parent row is locked first) and
+  fills it in on migrate; each update adds 1 to the parent's `version`.
+- A stored computed field (`stored: true`) cannot read a roll-up or an inherited field, directly or
+  through other computed fields: the store writes those after the computed fields are evaluated.
+- `ref_where` (option of a `ref` to a model of the same app) is a filter the target record must
+  match (no `$` variables), checked on create and whenever the reference is written. A target that
+  fails it, or is archived, answers `422 validation.ref_rejected` with `ref_message`.
+- Definition mistakes are reported as `definition.bad_parent`, `definition.bad_rollup`,
+  `definition.constraint_variable` (a `$` variable in `editable_when` or `ref_where`),
+  `definition.not_applicable` (`locked_message` without `editable_when`, `ref_message` without
+  `ref_where`), `definition.unknown_field` and `definition.unknown_model`.
 ### Columns every table has (do not declare)
 
 `id` (uuid v7), `tenant_id`, `created_at`, `created_by`, `updated_at`, `updated_by`, `archived_at`,

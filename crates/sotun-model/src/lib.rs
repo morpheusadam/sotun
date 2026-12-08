@@ -28,7 +28,7 @@ pub use filter::{Filter, Op};
 pub use loader::{load_app, norm};
 pub use plugin::{HookDef, OnFailure, Phase, PluginDef, PluginLimits};
 pub use types::{
-    AppDef, CheckDef, FieldDef, FieldType, I18n, IndexDef, ModelDef, OnDelete, RESERVED, RefTarget,
-    STANDARD_VERBS, ViewDef, ViewKind, ViewSection, system_column_type,
+    AppDef, CheckDef, FieldDef, FieldType, I18n, IndexDef, ModelDef, OnDelete, ParentDef, RESERVED,
+    RefTarget, RollupDef, STANDARD_VERBS, ViewDef, ViewKind, ViewSection, system_column_type,
 };
 pub use validate::{MAX_IDENT, column_type, dependency_order, validate_app, validate_apps};
