@@ -29,12 +29,13 @@ Known gaps (honest list, not fixed):
 `sotun dev <app dir>` runs the server, watches the app definition files and hot-applies changes to a dev workspace, with the web UI served and live-reloaded. Design and choices: D-M8-dev-1 to D-M8-dev-8. How to use it: docs/writing-an-app.md section 8.
 
 Verified:
-- `cargo test -p sotun-dev`: 43 unit tests (diff, debounce and sequencing through a fake `Applier`, watcher incl. poll fallback and missing folder, error rendering en/fa, dev routes, dev guards).
+- `cargo test -p sotun-dev`: 53 unit tests (diff, debounce and sequencing through a fake `Applier`, watcher incl. poll fallback and missing folder, error rendering en/fa, dev routes, dev guards).
 - `crates/sotun-dev/tests/reload_db.rs` against real PostgreSQL: first load serves the model; saving a new field and a new model changes the running server and migrates the tables; a broken save reports every problem and the old definitions keep serving; reverting is `unchanged`; removing a field is reported as a destructive warning and the rows survive; deleting a model file removes its routes.
-- Web: 5 new vitest tests (`web/src/dev/liveReload.test.ts`), `tsc -b` clean.
+- Web: 8 new vitest tests (`web/src/dev/liveReload.test.ts`), `tsc -b` clean.
 - End to end on a real run: `/__dev/status`, `/__dev/events`, a safe change applied, a broken YAML reported while the old definitions kept serving.
 - `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --all --check` clean.
 
+- Review hardening (D-M8-dev-9..12): Host check (421), remote-database refusal, SSE streams end on Ctrl-C, run id for stale tabs, missing `web/dist` warning; each has unit tests (hub, routes, lib, msg, web `liveReload.test.ts`).
 Not done (honest gaps):
 - The browser does a full page reload on `reloaded`; there is no state-preserving hot module replacement of definitions.
 - Only the dev workspace is migrated; other workspaces in the same database are left alone.
@@ -42,6 +43,8 @@ Not done (honest gaps):
 - The Vite dev server proxies only `/__dev`; running `pnpm dev` against `sotun dev` needs the usual API proxy settings.
 - A folder of several apps is covered at the load and diff level, not end to end in a browser.
 - Rust hooks and plugin code are not reloaded (they are compiled in); only definitions (YAML) are.
+- A tab that is left open while `sotun dev` is stopped keeps showing the old page until the dev server is back; it then reloads (run id), but the browser's own reconnect delay applies.
+- The `Host` check and the remote-database check are heuristics for accidents and DNS rebinding; they are not an authentication system. `SOTUN_DEV_ALLOW_REMOTE_DB=1` turns the second one off.
 
 ## History
 

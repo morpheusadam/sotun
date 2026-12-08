@@ -71,8 +71,59 @@ impl Options {
     }
 }
 
+/// Does this PostgreSQL URL point at this machine (a loopback address, `localhost` or a unix
+/// socket)? `sotun dev` creates a user with a published password, so it only runs against a local
+/// database unless told otherwise.
+pub fn db_url_is_local(url: &str) -> bool {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    let (authority, query) = match rest.split_once('?') {
+        Some((a, q)) => (a, q),
+        None => (rest, ""),
+    };
+    let authority = authority.split('/').next().unwrap_or("");
+    let hostport = authority.rsplit('@').next().unwrap_or("");
+    let mut hosts: Vec<String> = hostport
+        .split(',')
+        .map(|hp| {
+            if let Some(v6) = hp.strip_prefix('[') {
+                v6.split(']').next().unwrap_or("").to_string()
+            } else {
+                hp.split(':').next().unwrap_or("").to_string()
+            }
+        })
+        .collect();
+    // `?host=...` overrides the authority (the usual way to name a unix socket directory).
+    for kv in query.split('&') {
+        if let Some(v) = kv.strip_prefix("host=") {
+            hosts = v.split(',').map(str::to_string).collect();
+        }
+    }
+    hosts.iter().all(|h| {
+        let h = h.trim().to_ascii_lowercase();
+        h.is_empty()
+            || h == "localhost"
+            || h.starts_with('/')
+            || h.starts_with("%2f")
+            || h.parse::<std::net::IpAddr>()
+                .is_ok_and(|ip| ip.is_loopback())
+    })
+}
+
 /// The checks that must pass before anything starts. Returns the address to listen on.
+/// `SOTUN_DEV_ALLOW_REMOTE_DB=1` lifts the local-database check.
 pub fn guard(cfg: &Config, bind: Option<SocketAddr>) -> Result<SocketAddr> {
+    let allow_remote = std::env::var("SOTUN_DEV_ALLOW_REMOTE_DB")
+        .is_ok_and(|v| matches!(v.trim(), "1" | "true" | "yes" | "on"));
+    guard_with(cfg, bind, allow_remote)
+}
+
+/// [`guard`] with the remote-database switch given explicitly (so tests do not touch the
+/// process environment).
+pub fn guard_with(
+    cfg: &Config,
+    bind: Option<SocketAddr>,
+    allow_remote_db: bool,
+) -> Result<SocketAddr> {
     if cfg.env == RunEnv::Prod {
         return Err(Error::forbidden("dev.refused_prod").detail(
             "`sotun dev` creates a user with a published password and must not run with SOTUN_ENV=prod; use `sotun serve`",
@@ -83,6 +134,13 @@ pub fn guard(cfg: &Config, bind: Option<SocketAddr>) -> Result<SocketAddr> {
         return Err(Error::bad_request("dev.bind_not_loopback").detail(format!(
             "`sotun dev` only listens on a loopback address (127.0.0.1 or ::1), not {addr}: its dev login is public"
         )));
+    }
+    if !allow_remote_db
+        && !(db_url_is_local(&cfg.database_url) && db_url_is_local(&cfg.owner_database_url))
+    {
+        return Err(Error::forbidden("dev.remote_database").detail(
+            "`sotun dev` creates a user with a published password, so it only runs against a database on this machine (localhost, a loopback address or a unix socket); set SOTUN_DEV_ALLOW_REMOTE_DB=1 if you really mean to use this one",
+        ));
     }
     Ok(addr)
 }
@@ -138,7 +196,9 @@ pub async fn run(opts: Options) -> Result<()> {
     hub.publish(first);
 
     let (guard, mut changes) = watch::watch(&opts.path, opts.poll)?;
-    let front = routes::router(hub.clone()).merge(swap.router());
+    let front = routes::router(hub.clone())
+        .merge(swap.router())
+        .layer(axum::middleware::from_fn(routes::loopback_host_only));
     let listener = tokio::net::TcpListener::bind(addr)
         .await
         .map_err(|e| Error::unavailable().detail(format!("bind {addr}: {e}")))?;
@@ -149,6 +209,14 @@ pub async fn run(opts: Options) -> Result<()> {
             web: opts.web.display().to_string(),
         },
     );
+    if !opts.web.join("index.html").is_file() {
+        say(
+            lang,
+            &Msg::WebMissing {
+                web: opts.web.display().to_string(),
+            },
+        );
+    }
     say(
         lang,
         &Msg::Login {
@@ -170,7 +238,7 @@ pub async fn run(opts: Options) -> Result<()> {
     );
 
     let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
-    let server = tokio::spawn(async move {
+    let mut server = tokio::spawn(async move {
         axum::serve(
             listener,
             front.into_make_service_with_connect_info::<SocketAddr>(),
@@ -196,8 +264,17 @@ pub async fn run(opts: Options) -> Result<()> {
             }
         }
     }
+    // Open browser tabs hold `/__dev/events` streams that never end by themselves: close them,
+    // then give the server a moment to finish; a stuck connection must not make Ctrl-C hang (the
+    // signal handler is already consumed, so a second Ctrl-C would do nothing).
+    hub.shutdown();
     let _ = stop_tx.send(());
-    let _ = server.await;
+    if tokio::time::timeout(Duration::from_secs(3), &mut server)
+        .await
+        .is_err()
+    {
+        server.abort();
+    }
     say(lang, &Msg::Stopped);
     Ok(())
 }
@@ -208,8 +285,8 @@ mod tests {
 
     fn cfg(env: RunEnv, bind: &str) -> Config {
         Config {
-            database_url: "postgres://x".into(),
-            owner_database_url: "postgres://x".into(),
+            database_url: "postgres://sotun@localhost:55432/sotun".into(),
+            owner_database_url: "postgres://sotun@localhost:55432/sotun".into(),
             bind: bind.parse().unwrap(),
             data_dir: "./data".into(),
             apps_dir: "./apps".into(),
@@ -223,14 +300,17 @@ mod tests {
     #[test]
     fn dev_mode_on_loopback_is_allowed() {
         let c = cfg(RunEnv::Dev, "127.0.0.1:8700");
-        assert_eq!(guard(&c, None).unwrap(), "127.0.0.1:8700".parse().unwrap());
+        assert_eq!(
+            guard_with(&c, None, false).unwrap(),
+            "127.0.0.1:8700".parse().unwrap()
+        );
         let v6: SocketAddr = "[::1]:9000".parse().unwrap();
-        assert_eq!(guard(&c, Some(v6)).unwrap(), v6);
+        assert_eq!(guard_with(&c, Some(v6), false).unwrap(), v6);
     }
 
     #[test]
     fn prod_is_refused() {
-        let e = guard(&cfg(RunEnv::Prod, "127.0.0.1:8700"), None).unwrap_err();
+        let e = guard_with(&cfg(RunEnv::Prod, "127.0.0.1:8700"), None, false).unwrap_err();
         assert_eq!(e.code, "dev.refused_prod");
         assert_eq!(e.status, 403);
     }
@@ -240,10 +320,79 @@ mod tests {
         let c = cfg(RunEnv::Dev, "127.0.0.1:8700");
         let public: SocketAddr = "0.0.0.0:8700".parse().unwrap();
         assert_eq!(
-            guard(&c, Some(public)).unwrap_err().code,
+            guard_with(&c, Some(public), false).unwrap_err().code,
             "dev.bind_not_loopback"
         );
         let c = cfg(RunEnv::Dev, "192.168.1.5:8700");
-        assert_eq!(guard(&c, None).unwrap_err().code, "dev.bind_not_loopback");
+        assert_eq!(
+            guard_with(&c, None, false).unwrap_err().code,
+            "dev.bind_not_loopback"
+        );
+    }
+}
+
+#[cfg(test)]
+mod database_guard_tests {
+    use super::*;
+
+    #[test]
+    fn local_database_urls_are_recognised() {
+        for url in [
+            "postgres://u:p@localhost:5432/db",
+            "postgres://u:p@127.0.0.1:55432/db",
+            "postgres://u:p@[::1]:5432/db",
+            "postgresql://u@localhost/db?sslmode=disable",
+            "postgres:///db",
+            "postgres://u@/db?host=/var/run/postgresql",
+            "postgres://u@%2Fvar%2Frun%2Fpostgresql/db",
+            "postgres://u:p%40ss@LOCALHOST/db",
+        ] {
+            assert!(db_url_is_local(url), "{url} is local");
+        }
+    }
+
+    #[test]
+    fn remote_database_urls_are_recognised() {
+        for url in [
+            "postgres://u:p@db.example.com:5432/db",
+            "postgres://u:p@10.0.0.5/db",
+            "postgres://u:p@postgres:5432/db",
+            "postgres://u:p@localhost.evil.example/db",
+            // a `localhost` in the password or the database name does not make it local
+            "postgres://u:localhost@db.example.com/localhost",
+            "postgres://u@localhost,db.example.com/db",
+            "postgres://u@localhost/db?host=db.example.com",
+        ] {
+            assert!(!db_url_is_local(url), "{url} is remote");
+        }
+    }
+
+    fn cfg(url: &str) -> Config {
+        Config {
+            database_url: url.into(),
+            owner_database_url: "postgres://owner@localhost/db".into(),
+            bind: "127.0.0.1:8700".parse().unwrap(),
+            data_dir: "./data".into(),
+            apps_dir: "./apps".into(),
+            env: RunEnv::Dev,
+            public_url: "http://127.0.0.1:8700".into(),
+            trust_proxy: false,
+            max_tenants_per_user: 10,
+        }
+    }
+
+    #[test]
+    fn a_remote_database_is_refused_unless_allowed() {
+        let c = cfg("postgres://u:p@db.example.com/db");
+        let e = guard_with(&c, None, false).unwrap_err();
+        assert_eq!(e.code, "dev.remote_database");
+        assert_eq!(e.status, 403);
+        assert!(guard_with(&c, None, true).is_ok());
+        let mut owner_remote = cfg("postgres://u@localhost/db");
+        owner_remote.owner_database_url = "postgres://o@db.example.com/db".into();
+        assert_eq!(
+            guard_with(&owner_remote, None, false).unwrap_err().code,
+            "dev.remote_database"
+        );
     }
 }

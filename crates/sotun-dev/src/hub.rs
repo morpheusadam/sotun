@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
 use sotun_types::Error;
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 
 use crate::diff::Change;
 
@@ -41,6 +41,12 @@ impl DevEvent {
 pub struct Hub {
     tx: broadcast::Sender<DevEvent>,
     last: Arc<Mutex<Option<DevEvent>>>,
+    /// Identifies this process: a browser tab that sees a different run knows the dev server was
+    /// restarted (event numbers start again at 1) and must reload.
+    run: u64,
+    /// Set on shutdown so the open event streams end (otherwise the server never finishes its
+    /// graceful shutdown while a browser tab is connected).
+    closed: Arc<watch::Sender<bool>>,
 }
 
 impl Default for Hub {
@@ -54,6 +60,29 @@ impl Hub {
         Self {
             tx: broadcast::channel(64).0,
             last: Arc::new(Mutex::new(None)),
+            run: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| u64::try_from(d.as_millis()).unwrap_or(0))
+                .unwrap_or(0),
+            closed: Arc::new(watch::channel(false).0),
+        }
+    }
+
+    /// The id of this process (milliseconds since the epoch at start).
+    pub fn run_id(&self) -> u64 {
+        self.run
+    }
+
+    /// End every open event stream (called once, when the dev server stops).
+    pub fn shutdown(&self) {
+        self.closed.send_replace(true);
+    }
+
+    /// Resolves when [`Hub::shutdown`] has been called.
+    pub fn closed(&self) -> impl std::future::Future<Output = ()> + Send + use<> {
+        let mut rx = self.closed.subscribe();
+        async move {
+            let _ = rx.wait_for(|v| *v).await;
         }
     }
 
@@ -103,5 +132,40 @@ mod tests {
         hub.publish(DevEvent::Unchanged { seq: 2 });
         assert_eq!(rx.recv().await.unwrap(), DevEvent::Unchanged { seq: 2 });
         assert_eq!(hub.last(), Some(DevEvent::Unchanged { seq: 2 }));
+    }
+}
+
+#[cfg(test)]
+mod shutdown_tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[tokio::test]
+    async fn shutdown_resolves_closed_for_old_and_new_waiters() {
+        let hub = Hub::new();
+        let early = hub.closed();
+        hub.shutdown();
+        let late = hub.closed();
+        let both = async {
+            early.await;
+            late.await;
+        };
+        tokio::time::timeout(Duration::from_secs(2), both)
+            .await
+            .expect("closed() must resolve after shutdown()");
+    }
+
+    #[tokio::test]
+    async fn closed_stays_pending_until_shutdown() {
+        let hub = Hub::new();
+        let pending = tokio::time::timeout(Duration::from_millis(50), hub.closed()).await;
+        assert!(pending.is_err());
+    }
+
+    #[test]
+    fn every_hub_has_a_run_id_that_clones_share() {
+        let hub = Hub::new();
+        assert!(hub.run_id() > 0);
+        assert_eq!(hub.clone().run_id(), hub.run_id());
     }
 }

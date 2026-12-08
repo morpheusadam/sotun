@@ -9,6 +9,7 @@
 //! | `dev.no_apps` | the folder has no `app.yaml` and no app sub-folder |
 //! | `dev.watch_failed` | the file watcher could not start |
 //! | `dev.seed_failed` | the dev user or workspace could not be created |
+//! | `dev.remote_database` | the database URL is not on this machine (the dev seed must not touch a shared database; `SOTUN_DEV_ALLOW_REMOTE_DB=1` overrides) |
 
 /// Output language of the dev loop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -71,6 +72,10 @@ pub enum Msg {
     Warning {
         text: String,
     },
+    /// The web UI folder has no `index.html` (the API still works).
+    WebMissing {
+        web: String,
+    },
     Stopped,
 }
 
@@ -124,6 +129,12 @@ pub fn text(lang: Lang, m: &Msg) -> String {
         }
         (En, Msg::Warning { text }) => format!("warning: {text}"),
         (Fa, Msg::Warning { text }) => format!("هشدار: {text}"),
+        (En, Msg::WebMissing { web }) => format!(
+            "no web UI build at {web} (index.html is missing): only the API is served; build it with `pnpm --dir web build` or pass --web"
+        ),
+        (Fa, Msg::WebMissing { web }) => format!(
+            "ساخت رابط وب در {web} پیدا نشد (index.html نیست): فقط API سرویس می‌شود؛ با `pnpm --dir web build` بسازید یا --web بدهید"
+        ),
         (En, Msg::Stopped) => "dev server stopped".into(),
         (Fa, Msg::Stopped) => "سرور توسعه متوقف شد".into(),
     }
@@ -168,6 +179,9 @@ mod tests {
             Msg::ReloadFailed { seq: 4 },
             Msg::KeepingPrevious,
             Msg::Warning { text: "x".into() },
+            Msg::WebMissing {
+                web: "web/dist".into(),
+            },
             Msg::Stopped,
         ];
         for m in &all {

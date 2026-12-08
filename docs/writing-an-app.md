@@ -201,7 +201,7 @@ hint) and the previous definitions keep serving. Fix the file and save again. De
 (dropping a field or model) are not run in dev: you get a warning, and `sotun migrate
 --allow-destructive` is the explicit way. Flags: `--bind` (loopback only), `--web <dir>`,
 `--lang en|fa`, `--poll` (or `SOTUN_DEV_POLL=1`, for network drives and containers). It refuses to
-start with `SOTUN_ENV=prod`. Rust hooks are compiled in and are not reloaded, only YAML.
+start with `SOTUN_ENV=prod` and against a database on another machine (set `SOTUN_DEV_ALLOW_REMOTE_DB=1` only if you really mean it), and it answers only requests addressed to `localhost` or a loopback IP. Ctrl-C ends it even with browser tabs open; a tab opened before a restart reloads itself. Rust hooks are compiled in and are not reloaded, only YAML.
 
 ## 9. Try it
 

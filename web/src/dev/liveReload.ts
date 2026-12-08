@@ -7,6 +7,7 @@
  * - `reloaded`: the metadata changed, so the page reloads and reads the new definitions.
  * - `failed`: the last save was rejected; the old definitions keep serving. A banner lists the problems.
  * - `unchanged`: the failure banner (if any) goes away.
+ * - a different `run` id (the dev server was restarted): the page reloads.
  */
 
 export interface DevProblem {
@@ -17,9 +18,9 @@ export interface DevProblem {
 }
 
 export type DevEvent =
-  | { type: 'reloaded'; seq: number }
-  | { type: 'unchanged'; seq: number }
-  | { type: 'failed'; seq: number; problems: DevProblem[]; summary: string }
+  | { type: 'reloaded'; seq: number; run?: number }
+  | { type: 'unchanged'; seq: number; run?: number }
+  | { type: 'failed'; seq: number; problems: DevProblem[]; summary: string; run?: number }
 
 /** Turn the JSON of one server event into a DevEvent, or null when it is not one. */
 export function parseDevEvent(data: string): DevEvent | null {
@@ -32,7 +33,8 @@ export function parseDevEvent(data: string): DevEvent | null {
   if (!v || typeof v !== 'object') return null
   const o = v as Record<string, unknown>
   const seq = typeof o.seq === 'number' ? o.seq : 0
-  if (o.type === 'reloaded' || o.type === 'unchanged') return { type: o.type, seq }
+  const run = typeof o.run === 'number' ? { run: o.run } : {}
+  if (o.type === 'reloaded' || o.type === 'unchanged') return { type: o.type, seq, ...run }
   if (o.type === 'failed') {
     const e = (o.error ?? {}) as Record<string, unknown>
     const list = Array.isArray(e.errors) ? (e.errors as Record<string, unknown>[]) : []
@@ -43,7 +45,7 @@ export function parseDevEvent(data: string): DevEvent | null {
       hint: typeof p.hint === 'string' ? p.hint : null,
     }))
     const summary = String(e.detail ?? e.code ?? 'reload failed')
-    return { type: 'failed', seq, problems, summary }
+    return { type: 'failed', seq, problems, summary, ...run }
   }
   return null
 }
@@ -77,7 +79,7 @@ export interface LiveReloadEnv {
  * for an event whose sequence number is past the one it was loaded with.
  */
 export async function startLiveReload(env: LiveReloadEnv): Promise<() => void> {
-  let status: { dev?: boolean; last?: { seq?: number } | null }
+  let status: { dev?: boolean; run?: number; last?: { seq?: number } | null }
   try {
     const r = await env.fetchStatus()
     if (!r.ok || !(r.headers.get('content-type') ?? '').includes('json')) return () => {}
@@ -87,11 +89,19 @@ export async function startLiveReload(env: LiveReloadEnv): Promise<() => void> {
   }
   if (status.dev !== true) return () => {}
   let seen = status.last?.seq ?? 0
+  const run = typeof status.run === 'number' ? status.run : null
   const src = env.open('/__dev/events')
   const on = (name: string) =>
     src.addEventListener(name, (e) => {
       const ev = parseDevEvent(e.data)
-      if (!ev || ev.seq <= seen) return
+      if (!ev) return
+      // A different run id means the dev server was restarted since this page loaded: event
+      // numbers start again, so the page is stale whatever the number says.
+      if (run !== null && ev.run !== undefined && ev.run !== run) {
+        env.reload()
+        return
+      }
+      if (ev.seq <= seen) return
       seen = ev.seq
       if (ev.type === 'reloaded') env.reload()
       else if (ev.type === 'failed') env.showFailure(failureText(ev, env.lang()))

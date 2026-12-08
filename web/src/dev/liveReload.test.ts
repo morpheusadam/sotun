@@ -90,4 +90,27 @@ describe('startLiveReload', () => {
     stop()
     expect(calls.closed).toBe(1)
   })
+  it('reloads when the dev server was restarted (a different run id), even for an old event number', async () => {
+    const { env, listeners, calls } = fakeEnv({ body: { dev: true, run: 100, last: { seq: 7 } } })
+    await startLiveReload(env)
+    // Same process: the replayed event changes nothing.
+    listeners.unchanged({ data: '{"type":"unchanged","seq":7,"run":100}' })
+    expect(calls.reload).toBe(0)
+    // Restarted process: numbers start at 1 again, the page is stale.
+    listeners.unchanged({ data: '{"type":"unchanged","seq":1,"run":200}' })
+    expect(calls.reload).toBe(1)
+  })
+  it('keeps working against a server that sends no run id', async () => {
+    const { env, listeners, calls } = fakeEnv({ body: { dev: true, last: { seq: 1 } } })
+    await startLiveReload(env)
+    listeners.reloaded({ data: '{"type":"reloaded","seq":2,"run":5}' })
+    expect(calls.reload).toBe(1)
+  })
+})
+
+describe('parseDevEvent run id', () => {
+  it('carries the run id when the server sends one', () => {
+    expect(parseDevEvent('{"type":"unchanged","seq":4,"run":9}')).toEqual({ type: 'unchanged', seq: 4, run: 9 })
+    expect(parseDevEvent('{"type":"unchanged","seq":4,"run":"x"}')).toEqual({ type: 'unchanged', seq: 4 })
+  })
 })
