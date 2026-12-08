@@ -161,7 +161,7 @@ pub async fn record(
         sqlx::query(
             "insert into sotun.sync_ops
                (tenant_id, op_id, seq, app, model, record_id, op, hlc, user_id, status)
-             values (sotun.tid(), $1, $2, $3, $4, $5, $6, $7, sotun.uid(), 'applied')",
+             values (sotun.tid(), $1, $2, $3, $4, $5, $6, $7, coalesce(sotun.uid(), '00000000-0000-0000-0000-000000000000'::uuid), 'applied')",
         )
         .bind(&s.op_id)
         .bind(seq)
@@ -267,7 +267,7 @@ pub async fn record_superseded(
     sqlx::query(
         "insert into sotun.sync_ops
            (tenant_id, op_id, seq, app, model, record_id, op, hlc, user_id, status)
-         values (sotun.tid(), $1, null, $2, $3, $4, $5, $6, sotun.uid(), 'superseded')",
+         values (sotun.tid(), $1, null, $2, $3, $4, $5, $6, coalesce(sotun.uid(), '00000000-0000-0000-0000-000000000000'::uuid), 'superseded')",
     )
     .bind(op_id)
     .bind(app)
@@ -387,12 +387,14 @@ pub struct KnownOp {
     pub conflicts: Vec<Conflict>,
 }
 
+/// Operation ids are scoped to the calling user: another member's id never matches.
 pub async fn find_op(tx: &mut Tx, op_id: &str) -> Result<Option<KnownOp>> {
     let Some(r) = sqlx::query(
         "select o.status, o.seq, o.op, c.fields
            from sotun.sync_ops o
            left join sotun.sync_changes c on c.tenant_id = o.tenant_id and c.seq = o.seq
-          where o.tenant_id = sotun.tid() and o.op_id = $1",
+          where o.tenant_id = sotun.tid() and o.op_id = $1
+            and o.user_id = coalesce(sotun.uid(), '00000000-0000-0000-0000-000000000000'::uuid)",
     )
     .bind(op_id)
     .fetch_optional(tx.conn())
@@ -438,7 +440,8 @@ fn conflict_of(r: &sqlx::postgres::PgRow) -> Result<Conflict> {
 pub async fn conflicts_of_op(tx: &mut Tx, op_id: &str) -> Result<Vec<Conflict>> {
     let rows = sqlx::query(
         "select field, reason, winner_hlc, loser_hlc, value from sotun.sync_conflicts
-          where tenant_id = sotun.tid() and op_id = $1 order by id",
+          where tenant_id = sotun.tid() and op_id = $1 and user_id is not distinct from sotun.uid()
+          order by id",
     )
     .bind(op_id)
     .fetch_all(tx.conn())

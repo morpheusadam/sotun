@@ -426,6 +426,19 @@ impl Kernel {
         tracing::Instrument::instrument(h(ctx, input), span).await
     }
 
+    /// The door and authorization checks of [`Kernel::execute`] without running the handler:
+    /// may this caller run `id` at all? Row scopes and field masks stay with the handler.
+    pub fn check_access(&self, ctx: &Ctx, id: &str) -> Result<()> {
+        let (desc, _) = self.inner.caps.get(id).ok_or_else(|| {
+            Error::not_found("kernel.unknown_capability").detail(format!("no capability `{id}`"))
+        })?;
+        if !desc.exposed_on(ctx.door) {
+            return Err(Error::forbidden("kernel.door_not_allowed")
+                .detail(format!("`{id}` is not exposed on {}", ctx.door.as_str())));
+        }
+        self.inner.authorizer.authorize(ctx, desc)
+    }
+
     pub fn capability(&self, id: &str) -> Option<&CapabilityDescriptor> {
         self.inner.caps.get(id).map(|(d, _)| d)
     }

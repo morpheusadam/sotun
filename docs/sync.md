@@ -107,7 +107,8 @@ POST /api/v1/t/{slug}/_sync/push        { "ops": [ … ] }      (1 to 200 operat
 | `rejected` | Invalid or not allowed; `error` is the API error (`sync.invalid_op_id`, `sync.invalid_hlc`, `sync.clock_skew`, `sync.unknown_model`, `sync.no_fields`, `validation.*`, `authz.denied`, `record.not_found`). | **no**: fix it and resend the same id |
 
 Sending an `op_id` again returns the earlier outcome with `duplicate: true` and writes nothing, inside
-one batch and across batches. The id is scoped to the tenant.
+one batch and across batches. The id is scoped to the tenant **and the user who sent it**: another member
+sending the same `op_id` is a new operation (and never reads someone else's outcome or conflicts).
 
 ## The rules
 
@@ -127,6 +128,19 @@ one batch and across batches. The id is scoped to the tenant.
 6. **A push never overwrites a newer write that lands at the same moment.** The clock update is
    conditional inside the transaction; when it did not move, the operation is judged again (up to 6
    attempts), the same for an optimistic-concurrency (412) clash.
+
+7. **Permissions are checked before judging.** The caller needs the capability of the verb that would
+   run (`{app}.{model}.create|update|delete|restore`, with create-of-existing counted as update) even
+   when every field would lose, so a caller who may not write leaves no stored conflict or `superseded`
+   mark.
+8. **The `sotun` app is reserved.** Pull and push never reach platform models (`me`, `sync`, `users`);
+   such ops are `rejected` with `sync.unknown_model`.
+9. **Pull lists only readable field names.** The `fields` of a change and its `clocks` are limited to
+   what the caller may read, so a masked field's name and clock are not revealed.
+
+Known limits: a `delete` change carries no record, so its id is listed even when the record is outside
+the caller's row scope (an id only, no data); a conflict's `winner_hlc` for a field the caller cannot
+read can still show when it was last edited.
 
 ## Conflicts
 
@@ -148,8 +162,11 @@ Migration `0070_sync_change_log.sql`; all tables carry `tenant_id` and the usual
 | `sync_state` | one row per tenant: last `seq`, server HLC. Locked per write, which makes `seq` gapless. |
 | `sync_changes` | the log: `seq, app, model, record_id, op, fields, hlc, op_id, at` |
 | `sync_clocks` | per record and field: the winning HLC |
-| `sync_ops` | processed client operations (idempotency) with their outcome |
+| `sync_ops` | processed client operations (idempotency) with their outcome; key `(tenant_id, user_id, op_id)` |
 | `sync_conflicts` | the lost fields, with the value |
+
+Clock columns (`hlc`) use collation `"C"`, so SQL compares them byte by byte like the Rust `Hlc`
+ordering, whatever the database locale.
 
 Everything is written in the transaction of the data write, so the log can never disagree with the
 data. The recorder lives in the `sotun-sync` crate (HLC and wire types are database-neutral; `pg` is

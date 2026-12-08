@@ -21,7 +21,7 @@ create table sotun.sync_changes (
   record_id uuid not null,
   op        text not null check (op in ('create', 'update', 'delete', 'restore')),
   fields    text[] not null default '{}',
-  hlc       text not null,
+  hlc       text collate "C" not null,
   at        timestamptz not null default now(),
   user_id   uuid,
   op_id     text,
@@ -29,18 +29,22 @@ create table sotun.sync_changes (
 );
 create index sync_changes_record_idx on sotun.sync_changes (tenant_id, app, model, record_id);
 
--- Per-field last-writer-wins clocks. Field `_archived` orders delete and restore.
+-- Per-field last-writer-wins clocks. Field `_archived` orders delete and restore. Clock columns use
+-- collation "C" so SQL compares them byte by byte, exactly like the Rust `Hlc` order (a locale
+-- collation would order node ids that differ in case or punctuation differently).
 create table sotun.sync_clocks (
   tenant_id uuid not null references sotun.tenants(id) on delete cascade,
   app       text not null,
   model     text not null,
   record_id uuid not null,
   field     text not null,
-  hlc       text not null,
+  hlc       text collate "C" not null,
   primary key (tenant_id, app, model, record_id, field)
 );
 
 -- Client operations already processed (idempotency). `seq` is null for a superseded operation.
+-- An operation id is unique per user (`user_id` is the nil uuid for a caller without a user), so one
+-- member can neither replay nor squat another member's ids.
 create table sotun.sync_ops (
   tenant_id uuid not null references sotun.tenants(id) on delete cascade,
   op_id     text not null,
@@ -49,11 +53,11 @@ create table sotun.sync_ops (
   model     text not null,
   record_id uuid not null,
   op        text not null check (op in ('create', 'update', 'delete', 'restore')),
-  hlc       text not null,
-  user_id   uuid,
+  hlc       text collate "C" not null,
+  user_id   uuid not null default '00000000-0000-0000-0000-000000000000',
   status    text not null check (status in ('applied', 'superseded')),
   at        timestamptz not null default now(),
-  primary key (tenant_id, op_id)
+  primary key (tenant_id, user_id, op_id)
 );
 
 -- Fields of operations that lost, with the value the client tried to write.
@@ -66,8 +70,8 @@ create table sotun.sync_conflicts (
   record_id  uuid not null,
   field      text not null,
   reason     text not null,
-  winner_hlc text,
-  loser_hlc  text not null,
+  winner_hlc text collate "C",
+  loser_hlc  text collate "C" not null,
   value      jsonb,
   user_id    uuid,
   at         timestamptz not null default now()

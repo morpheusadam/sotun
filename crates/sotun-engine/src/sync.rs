@@ -242,6 +242,10 @@ async fn pull(ctx: Ctx, input: Value) -> Result<Value> {
                         }
                     }
                 }
+                // The field list is the caller's view too: names the read mask hides stay hidden.
+                if let Some(obj) = rec.as_object() {
+                    c.fields.retain(|f| obj.contains_key(f));
+                }
                 c.record = Some(rec.clone());
                 c.clocks = cl;
             }
@@ -335,7 +339,8 @@ async fn push_one(ctx: &Ctx, pool: &PgPool, op: PushOp) -> Result<OpResult> {
         let e = Error::bad_request("sync.invalid_hlc").detail(e.to_string());
         return Ok(rejected(&op.op_id, &e));
     }
-    if !is_valid_key(&op.app) || !is_valid_key(&op.model) {
+    // `sotun` is the platform's own namespace (me, sync, ...): never a synced app.
+    if op.app == "sotun" || !is_valid_key(&op.app) || !is_valid_key(&op.model) {
         let e = Error::not_found("sync.unknown_model");
         return Ok(rejected(&op.op_id, &e));
     }
@@ -387,6 +392,11 @@ async fn judge_and_apply(ctx: &Ctx, pool: &PgPool, op: &PushOp) -> Result<OpResu
         (ChangeOp::Create, true) => ChangeOp::Update,
         (v, _) => v,
     };
+
+    // May the caller run this verb at all? Without it a caller who cannot write would still get
+    // conflicts stored and their clock folded into the server's through the `supersede` paths.
+    ctx.kernel()
+        .check_access(ctx, &format!("{}.{}.{}", op.app, op.model, verb.as_str()))?;
 
     match verb {
         ChangeOp::Create => {

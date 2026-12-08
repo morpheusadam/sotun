@@ -1077,3 +1077,195 @@ async fn pull_marks_a_hard_deleted_record_with_a_null_state() {
     assert_eq!(r["status"], "superseded", "{r}");
     assert_eq!(r["conflicts"][0]["reason"], "record_deleted");
 }
+
+#[tokio::test]
+async fn an_op_id_belongs_to_the_user_who_sent_it() {
+    let Some(h) = harness!() else { return };
+    let owner = h.actor("sync-opscope").await;
+    let member = h.member(&owner, "scoped", &["member"]).await;
+    let c = h.customer(&owner, "Scoped").await;
+    let id = c["id"].as_str().unwrap().to_string();
+    let t = now_ms() + 1_000;
+    let r = push1(
+        &h,
+        &member,
+        op(
+            "same-id",
+            "customer",
+            &id,
+            "update",
+            &hlc(t, 0),
+            json!({ "name": "From member" }),
+        ),
+    )
+    .await;
+    assert_eq!(r["status"], "applied", "{r}");
+    // another member's identical op id is a different operation, not a replay of the first
+    let r = push1(
+        &h,
+        &owner,
+        op(
+            "same-id",
+            "customer",
+            &id,
+            "update",
+            &hlc(t + 10, 0),
+            json!({ "name": "From owner" }),
+        ),
+    )
+    .await;
+    assert_eq!(r["status"], "applied", "{r}");
+    assert_eq!(r["duplicate"], false, "{r}");
+    assert_eq!(
+        record(&h, &owner, "customer", &id).await["name"],
+        "From owner"
+    );
+    // each user's own repeat is still recognised
+    let r = push1(
+        &h,
+        &member,
+        op(
+            "same-id",
+            "customer",
+            &id,
+            "update",
+            &hlc(t, 0),
+            json!({ "name": "From member" }),
+        ),
+    )
+    .await;
+    assert_eq!(r["duplicate"], true, "{r}");
+    assert_eq!(r["status"], "applied", "{r}");
+}
+
+#[tokio::test]
+async fn a_caller_who_may_not_write_leaves_no_trace_even_when_every_field_would_lose() {
+    let Some(h) = harness!() else { return };
+    let owner = h.actor("sync-notrace").await;
+    let member = h.member(&owner, "reader2", &["member"]).await;
+    let tag = h
+        .create_ok(&owner, "tag", json!({ "name": format!("t-{}", uniq()) }))
+        .await;
+    let id = tag["id"].as_str().unwrap().to_string();
+    // an old clock: it would lose, and a superseded answer would store a conflict
+    for (i, kind) in ["update", "delete"].iter().enumerate() {
+        let r = push1(
+            &h,
+            &member,
+            op(
+                &format!("nt-{i}"),
+                "tag",
+                &id,
+                kind,
+                &hlc(now_ms() - 600_000, 0),
+                if *kind == "update" {
+                    json!({ "name": "x" })
+                } else {
+                    json!({})
+                },
+            ),
+        )
+        .await;
+        assert_eq!(r["status"], "rejected", "{kind}: {r}");
+        assert!(r["error"].to_string().contains("authz.denied"), "{r}");
+    }
+    let (s, mine) = h
+        .get(&member, &Harness::url(&member, "_sync/conflicts"))
+        .await;
+    assert_eq!(s, StatusCode::OK, "{mine}");
+    assert_eq!(mine["items"].as_array().unwrap().len(), 0, "{mine}");
+}
+
+#[tokio::test]
+async fn the_platform_namespace_is_not_a_sync_target() {
+    let Some(h) = harness!() else { return };
+    let a = h.actor("sync-reserved").await;
+    for model in ["me", "sync", "users"] {
+        let r = push1(
+            &h,
+            &a,
+            json!({ "op_id": format!("rs-{model}"), "app": "sotun", "model": model,
+                    "id": new_id(), "op": "update", "hlc": hlc(now_ms() - 1_000, 0),
+                    "fields": { "name": "x" } }),
+        )
+        .await;
+        assert_eq!(r["status"], "rejected", "{model}: {r}");
+        assert!(r["error"].to_string().contains("sync.unknown_model"), "{r}");
+    }
+}
+
+#[tokio::test]
+async fn pull_lists_only_the_field_names_the_caller_may_read() {
+    let Some(h) = harness!() else { return };
+    let owner = h.actor("sync-fieldnames").await;
+    let member = h.member(&owner, "reader3", &["member"]).await;
+    let c = h.customer(&owner, "Names").await;
+    let id = c["id"].as_str().unwrap().to_string();
+    let r = push1(
+        &h,
+        &owner,
+        op(
+            "fn-1",
+            "customer",
+            &id,
+            "update",
+            &hlc(now_ms() + 1_000, 0),
+            json!({ "name": "Names 2", "secret_note": "hush" }),
+        ),
+    )
+    .await;
+    assert_eq!(r["status"], "applied", "{r}");
+    let upd = |page: &Value| -> Value {
+        changes_of(page)
+            .into_iter()
+            .rev()
+            .find(|c| c["op"] == "update")
+            .expect("an update change")
+    };
+    let theirs = upd(&pull(&h, &member, 0, 100).await);
+    let fields: Vec<&str> = theirs["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f.as_str().unwrap())
+        .collect();
+    assert!(fields.contains(&"name"), "{theirs}");
+    assert!(
+        !fields.contains(&"secret_note"),
+        "masked field name leaked: {theirs}"
+    );
+    let ours = upd(&pull(&h, &owner, 0, 100).await);
+    assert!(ours["fields"].to_string().contains("secret_note"), "{ours}");
+}
+
+#[tokio::test]
+async fn clock_columns_compare_bytewise_like_the_rust_clock() {
+    let Some(h) = harness!() else { return };
+    for (table, column) in [
+        ("sync_changes", "hlc"),
+        ("sync_clocks", "hlc"),
+        ("sync_ops", "hlc"),
+        ("sync_conflicts", "winner_hlc"),
+        ("sync_conflicts", "loser_hlc"),
+    ] {
+        let c: Option<String> = sqlx::query_scalar(
+            "select collation_name::text from information_schema.columns
+              where table_schema = 'sotun' and table_name = $1 and column_name = $2",
+        )
+        .bind(table)
+        .bind(column)
+        .fetch_one(&h.owner)
+        .await
+        .unwrap();
+        assert_eq!(c.as_deref(), Some("C"), "{table}.{column}");
+    }
+    // the text form of two clocks that differ only in the node id: upper case sorts first
+    let lt: bool = sqlx::query_scalar(
+        "select '000000000001-0000-Zed' collate \"C\" < '000000000001-0000-alpha'",
+    )
+    .fetch_one(&h.owner)
+    .await
+    .unwrap();
+    assert!(lt);
+    assert!(hlc(1, 0).replace("dev1", "Zed") < hlc(1, 0).replace("dev1", "alpha"));
+}
