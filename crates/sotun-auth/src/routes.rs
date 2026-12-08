@@ -10,6 +10,7 @@ use sotun_core::{ApiResult, Config, Json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use crate::limit::{self, ClientIp};
 use crate::service::{self, AuthUser, AuthVia, SESSION_COOKIE, SESSION_DAYS};
 
 /// `/api/v1/auth/*`. Mount with `.merge(sotun_auth::router())` on a state that provides
@@ -43,16 +44,10 @@ struct LoginIn {
     password: String,
 }
 
-fn client_meta(h: &HeaderMap) -> (Option<String>, Option<String>) {
-    let ip = h
-        .get("x-forwarded-for")
+fn user_agent(h: &HeaderMap) -> Option<String> {
+    h.get(header::USER_AGENT)
         .and_then(|v| v.to_str().ok())
-        .map(|s| s.split(',').next().unwrap_or("").trim().to_string());
-    let ua = h
-        .get(header::USER_AGENT)
-        .and_then(|v| v.to_str().ok())
-        .map(|s| s.chars().take(300).collect());
-    (ip, ua)
+        .map(|s| s.chars().take(300).collect())
 }
 
 fn with_session(cfg: &Config, token: &str, body: Value) -> Response {
@@ -71,12 +66,13 @@ fn with_session(cfg: &Config, token: &str, body: Value) -> Response {
 async fn signup(
     State(pool): State<PgPool>,
     State(cfg): State<Config>,
+    ClientIp(ip): ClientIp,
     headers: HeaderMap,
     Json(i): Json<SignupIn>,
 ) -> ApiResult<Response> {
+    limit::signup_guard(ip.as_deref())?;
     let user = service::signup(&pool, &i.email, &i.password, &i.display_name).await?;
-    let (ip, ua) = client_meta(&headers);
-    let token = service::open_session(&pool, user.id, ip, ua).await?;
+    let token = service::open_session(&pool, user.id, ip, user_agent(&headers)).await?;
     Ok(with_session(
         &cfg,
         &token,
@@ -87,11 +83,30 @@ async fn signup(
 async fn login(
     State(pool): State<PgPool>,
     State(cfg): State<Config>,
+    ClientIp(ip): ClientIp,
     headers: HeaderMap,
     Json(i): Json<LoginIn>,
 ) -> ApiResult<Response> {
-    let (ip, ua) = client_meta(&headers);
-    let (token, user) = service::login(&pool, &i.email, &i.password, ip, ua).await?;
+    let email = i.email.trim().to_lowercase();
+    limit::login_guard(&email, ip.as_deref())?;
+    let (token, user) = match service::login(
+        &pool,
+        &i.email,
+        &i.password,
+        ip.clone(),
+        user_agent(&headers),
+    )
+    .await
+    {
+        Ok(r) => r,
+        Err(e) => {
+            if e.status == 401 {
+                limit::login_failed(&email, ip.as_deref());
+            }
+            return Err(e.into());
+        }
+    };
+    limit::login_ok(&email);
     Ok(with_session(
         &cfg,
         &token,

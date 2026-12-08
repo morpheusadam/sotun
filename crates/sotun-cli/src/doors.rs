@@ -383,6 +383,8 @@ pub fn gen_openapi(
             env: sotun_core::config::RunEnv::Dev,
             public_url: std::env::var("SOTUN_PUBLIC_URL")
                 .unwrap_or_else(|_| "http://127.0.0.1:8700".into()),
+            trust_proxy: false,
+            max_tenants_per_user: 10,
         },
         Err(e) => return Err(e),
     };

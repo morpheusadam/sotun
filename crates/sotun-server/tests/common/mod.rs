@@ -95,6 +95,8 @@ impl Harness {
             apps_dir: fixtures(),
             env: RunEnv::Dev,
             public_url: "http://localhost".into(),
+            trust_proxy: false,
+            max_tenants_per_user: 0,
         };
         let pool = sotun_db::connect(&url, 8).await.expect("connect app role");
         let owner = sotun_db::connect(&owner_url, 4)
@@ -126,7 +128,7 @@ impl Harness {
             .await
             .expect("signup");
         let slug = format!("{tag}-{}", &n[..10]);
-        let tenant = sotun_tenancy::service::create_tenant(&self.pool, user.id, &slug, tag)
+        let tenant = sotun_tenancy::service::create_tenant(&self.pool, user.id, &slug, tag, 0)
             .await
             .expect("create tenant");
         let (_, token) = sotun_auth::service::create_api_token(

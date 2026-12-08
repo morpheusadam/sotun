@@ -85,6 +85,11 @@ enum Cmd {
         #[command(subcommand)]
         cmd: doors::TokenCmd,
     },
+    /// Grant, revoke or list platform operators (local database only; the first user is no longer one).
+    Operator {
+        #[command(subcommand)]
+        cmd: OperatorCmd,
+    },
     /// Validate app definitions in SOTUN_APPS_DIR (or the given folder).
     Validate { dir: Option<PathBuf> },
     /// Scaffold a new app folder in SOTUN_APPS_DIR.
@@ -112,6 +117,16 @@ enum Cmd {
         #[arg(long)]
         tenant: Option<String>,
     },
+}
+
+#[derive(Subcommand)]
+enum OperatorCmd {
+    /// Make an existing user a platform operator.
+    Grant { email: String },
+    /// Remove operator rights from a user.
+    Revoke { email: String },
+    /// List platform operators.
+    List,
 }
 
 #[derive(Subcommand)]
@@ -262,6 +277,24 @@ async fn run(cli: Cli, json_out: bool) -> Result<serde_json::Value> {
                 doors::token_local(&pool, cmd).await
             }
         },
+        Cmd::Operator { cmd } => {
+            let cfg = Config::from_env()?;
+            let pool = sotun_db::connect(&cfg.database_url, 2).await?;
+            match cmd {
+                OperatorCmd::Grant { email } => {
+                    let u = sotun_auth::service::set_operator(&pool, &email, true).await?;
+                    Ok(json!({ "ok": true, "user": u }))
+                }
+                OperatorCmd::Revoke { email } => {
+                    let u = sotun_auth::service::set_operator(&pool, &email, false).await?;
+                    Ok(json!({ "ok": true, "user": u }))
+                }
+                OperatorCmd::List => {
+                    let ops = sotun_auth::service::list_operators(&pool).await?;
+                    Ok(json!({ "operators": ops }))
+                }
+            }
+        }
         Cmd::Validate { dir } => {
             let dir = match dir {
                 Some(d) => d,

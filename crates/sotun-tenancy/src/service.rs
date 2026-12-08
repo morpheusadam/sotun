@@ -104,8 +104,16 @@ where
     }
 }
 
-/// Create a workspace; the creator becomes `owner`.
-pub async fn create_tenant(pool: &PgPool, user_id: Uuid, slug: &str, name: &str) -> Result<Tenant> {
+/// Create a workspace; the creator becomes `owner`. `max_owned` (0 = unlimited) caps how many
+/// workspaces one user may own: every workspace creates a schema and tables, so unbounded
+/// creation is a cheap way to fill the database.
+pub async fn create_tenant(
+    pool: &PgPool,
+    user_id: Uuid,
+    slug: &str,
+    name: &str,
+    max_owned: u32,
+) -> Result<Tenant> {
     let slug = slug.trim().to_lowercase();
     let mut errs = vec![];
     if !is_valid_slug(&slug) {
@@ -126,6 +134,22 @@ pub async fn create_tenant(pool: &PgPool, user_id: Uuid, slug: &str, name: &str)
     }
     let id = Uuid::now_v7();
     let mut tx = sotun_db::begin_scoped(pool, Some(user_id), Some(id)).await?;
+    if max_owned > 0 {
+        // Serialise concurrent creates of the same user so the count cannot be raced past the cap.
+        sqlx::query("select pg_advisory_xact_lock(hashtextextended('sotun.tenants:' || sotun.uid()::text, 0))")
+            .execute(tx.conn())
+            .await?;
+        let (owned,): (i64,) = sqlx::query_as(
+            "select count(*) from sotun.memberships where user_id = sotun.uid() and 'owner' = any(roles)",
+        )
+        .fetch_one(tx.conn())
+        .await?;
+        if owned >= i64::from(max_owned) {
+            return Err(Error::forbidden("tenant.quota_exceeded").detail(format!(
+                "you already own {owned} workspaces (limit {max_owned})"
+            )));
+        }
+    }
     let t = sqlx::query_as::<_, Tenant>(
         "insert into sotun.tenants (id, slug, name, created_by) values ($1, $2, $3, sotun.uid()) returning id, slug, name",
     )
@@ -197,6 +221,22 @@ fn check_roles(roles: &[String]) -> Result<()> {
     }
 }
 
+/// Only an owner (or the platform operator) may hand out, take away or touch the `owner` role.
+fn can_manage_owners(p: &Principal) -> bool {
+    p.has_role("owner") || p.operator
+}
+
+/// Is `user_id` an owner of the current workspace? (Run inside the request transaction.)
+async fn is_owner(tx: &mut sotun_db::Tx, user_id: Uuid) -> Result<bool> {
+    let row: Option<(bool,)> = sqlx::query_as(
+        "select 'owner' = any(roles) from sotun.memberships where tenant_id = sotun.tid() and user_id = $1",
+    )
+    .bind(user_id)
+    .fetch_optional(tx.conn())
+    .await?;
+    Ok(row.is_some_and(|r| r.0))
+}
+
 pub async fn set_roles(
     pool: &PgPool,
     p: &Principal,
@@ -204,10 +244,15 @@ pub async fn set_roles(
     roles: Vec<String>,
 ) -> Result<()> {
     check_roles(&roles)?;
-    if roles.iter().any(|r| r == "owner") && !p.has_role("owner") && !p.operator {
+    let grants_owner = roles.iter().any(|r| r == "owner");
+    if grants_owner && !can_manage_owners(p) {
         return Err(Error::forbidden("tenant.owner_required"));
     }
     let mut tx = sotun_db::begin(pool, p).await?;
+    if !can_manage_owners(p) && is_owner(&mut tx, user_id).await? {
+        // An admin must not demote or rewrite an owner.
+        return Err(Error::forbidden("tenant.owner_required"));
+    }
     let n = sqlx::query(
         "update sotun.memberships set roles = $2 where tenant_id = sotun.tid() and user_id = $1",
     )
@@ -227,6 +272,9 @@ pub async fn set_roles(
 
 pub async fn remove_member(pool: &PgPool, p: &Principal, user_id: Uuid) -> Result<()> {
     let mut tx = sotun_db::begin(pool, p).await?;
+    if Some(user_id) != p.user_id && !can_manage_owners(p) && is_owner(&mut tx, user_id).await? {
+        return Err(Error::forbidden("tenant.owner_required"));
+    }
     sqlx::query("delete from sotun.memberships where tenant_id = sotun.tid() and user_id = $1")
         .bind(user_id)
         .execute(tx.conn())
@@ -258,6 +306,9 @@ pub async fn invite(
     roles: Vec<String>,
 ) -> Result<(Uuid, String)> {
     check_roles(&roles)?;
+    if roles.iter().any(|r| r == "owner") && !can_manage_owners(p) {
+        return Err(Error::forbidden("tenant.owner_required"));
+    }
     let (clear, hash) = sotun_core::secret::new_secret();
     let id = Uuid::now_v7();
     let mut tx = sotun_db::begin(pool, p).await?;
@@ -276,7 +327,8 @@ pub async fn invite(
     Ok((id, clear))
 }
 
-/// Accept an invite as the signed-in user; returns the tenant.
+/// Accept an invite as the signed-in user; returns the tenant. Someone who is already a member
+/// keeps their roles: an invite can add a member, never rewrite (promote or demote) one.
 pub async fn accept_invite(pool: &PgPool, user_id: Uuid, token: &str) -> Result<Tenant> {
     let hash = sotun_core::secret::hash_secret(token)
         .ok_or_else(|| Error::bad_request("invite.invalid"))?;
@@ -292,7 +344,7 @@ pub async fn accept_invite(pool: &PgPool, user_id: Uuid, token: &str) -> Result<
     tx.scope_tenant(tenant_id).await?;
     sqlx::query(
         "insert into sotun.memberships (tenant_id, user_id, roles) values (sotun.tid(), sotun.uid(), $1)
-         on conflict (tenant_id, user_id) do update set roles = excluded.roles",
+         on conflict (tenant_id, user_id) do nothing",
     )
     .bind(&roles)
     .execute(tx.conn())

@@ -11,6 +11,26 @@ use uuid::Uuid;
 
 use crate::sql::Typed;
 
+/// Text of a JSON number sent for a decimal or money field. Integers are exact. A fraction is a
+/// binary float after parsing (serde_json has no arbitrary precision), so it is trusted only up to
+/// 15 significant digits, where the shortest round-trip text is the text the client wrote
+/// (`0.1` is `0.1`); more digits, or an exponent, must come as a string.
+fn number_text(n: &serde_json::Number) -> Option<String> {
+    let s = n.to_string();
+    if n.is_i64() || n.is_u64() {
+        return Some(s);
+    }
+    if s.contains(['e', 'E']) {
+        return None;
+    }
+    let sig = s
+        .chars()
+        .filter(char::is_ascii_digit)
+        .skip_while(|c| *c == '0')
+        .count();
+    (sig <= 15).then_some(s)
+}
+
 pub const MAX_JSON_BYTES: usize = 1_000_000;
 pub const MAX_STRING: usize = 10_000;
 pub const MAX_TEXT: usize = 1_000_000;
@@ -212,7 +232,15 @@ pub fn field_value(
         FieldType::Decimal | FieldType::Money => {
             let text = match v {
                 Value::String(s) => s.clone(),
-                Value::Number(n) => n.to_string(),
+                Value::Number(n) => match number_text(n) {
+                    Some(t) => t,
+                    None => {
+                        return bad(
+                            errs,
+                            format!("`{name}` must be a decimal string such as \"12.30\""),
+                        );
+                    }
+                },
                 _ => return bad(errs, format!("`{name}` must be a decimal string or number")),
             };
             let Some((int_digits, frac_digits)) = decimal_shape(&text) else {
@@ -337,7 +365,8 @@ pub fn filter_value(ty: FieldType, f: Option<&FieldDef>, v: &Value) -> Result<Ty
         FieldType::Decimal | FieldType::Money => {
             let text = match v {
                 Value::String(s) => s.clone(),
-                Value::Number(n) => n.to_string(),
+                Value::Number(n) => number_text(n)
+                    .ok_or_else(|| "send decimals as strings, e.g. \"12.30\"".to_string())?,
                 _ => return Err("expected a decimal number".into()),
             };
             if decimal_shape(&text).is_none() {

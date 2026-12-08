@@ -155,7 +155,7 @@ async fn a_token_pinned_to_one_workspace_cannot_be_used_for_another() {
     // the same user owns two workspaces, the token is pinned to the first
     let a = h.actor("pin").await;
     let slug2 = format!("pin2-{}", uniq());
-    let t2 = sotun_tenancy::service::create_tenant(&h.pool, a.user_id, &slug2, "second")
+    let t2 = sotun_tenancy::service::create_tenant(&h.pool, a.user_id, &slug2, "second", 0)
         .await
         .unwrap();
     let second = common::Actor {

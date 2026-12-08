@@ -44,6 +44,10 @@ pub fn app_capabilities(app: &AppDef) -> Vec<String> {
     out
 }
 
+/// Notification channels the server can deliver: `inbox` is the in-app list, `log` writes to the
+/// server log (`sotun_notify::LogNotifier`). Keep in step with the notifiers `serve` registers.
+pub const BUILTIN_CHANNELS: &[&str] = &["inbox", "log"];
+
 // ------------------------------------------------------------------------------ computed fields
 
 /// Checks of the `compute` / `stored` keys of one field (called from `check_field`).
@@ -101,6 +105,17 @@ pub(crate) fn check_compute(m: &ModelDef, fk: &str, f: &FieldDef, fp: &str, s: &
                 &p,
                 "definition.compute_cycle",
                 "a computed field cannot read itself",
+            );
+        } else if f.stored
+            && !m.fields.contains_key(r)
+            && crate::types::system_column_type(r).is_some()
+        {
+            // id, version, created_at ... do not exist yet while a create is being calculated.
+            s.hint(
+                &p,
+                "definition.bad_compute",
+                format!("`{r}` is a system column, a stored field cannot read it"),
+                "read a model field instead, or drop `stored` so it is computed on read",
             );
         } else if f.stored
             && let Some(o) = m.fields.get(r)
@@ -901,7 +916,15 @@ fn check_notification(app: &AppDef, np: &str, n: &NotificationDef, s: &mut Sink)
             format!("{np}/channel"),
             "definition.bad_key",
             format!("channel `{}` is invalid", n.channel),
-            "`inbox` or a lower-case channel name",
+            "`inbox` or `log`",
+        );
+    } else if !BUILTIN_CHANNELS.contains(&n.channel.as_str()) {
+        // A channel nobody delivers would only fail later, inside a background job.
+        s.hint(
+            format!("{np}/channel"),
+            "notification.unknown_channel",
+            format!("channel `{}` is not available in this build", n.channel),
+            "use `inbox` (in-app list) or `log` (server log); email, telegram and webhook channels are not built in",
         );
     }
     if i18n_empty(&n.title) {

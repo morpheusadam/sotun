@@ -9,6 +9,7 @@
 //! - [`AuthUser`]: axum extractor (401 when missing). [`MaybeUser`]: optional variant.
 //! - [`router`]: `/api/v1/auth/*` routes.
 
+pub mod limit;
 pub mod password;
 mod routes;
 pub mod service;

@@ -219,7 +219,7 @@ pub async fn run(
 
     // stored computed fields
     plan.apply(&model, user.as_deref(), None, None, &mut scratch);
-    plan.eval_stored(&model, &scratch, &mut patch, user.as_deref(), &mut engine);
+    plan.eval_stored(&model, &scratch, &mut patch, user.as_deref(), &mut engine)?;
 
     let mut ua = a.clone();
     ua.engine_fields = engine;

@@ -4,7 +4,9 @@
 //! transaction via [`enqueue_tx`], so the job exists only if the change commits). One or more
 //! [`Worker`]s claim due jobs with `FOR UPDATE SKIP LOCKED`, run the handler registered for the
 //! job `kind`, and mark them `done`, or re-queue with exponential backoff until `max_attempts`,
-//! then `failed`. Jobs stuck in `running` for 15 minutes (crashed worker) are re-queued.
+//! then `failed`. A handler runs in its own task, so a panic fails that one job (retried with
+//! backoff) instead of killing the worker; it also has a 10 minute time limit. Jobs stuck in
+//! `running` for 15 minutes (crashed process) are re-queued, at startup and then every minute.
 //!
 //! Kinds are namespaced like capabilities: `<owner>.<name>` (`notify.email`, `crm.reindex`).
 
@@ -74,6 +76,11 @@ pub async fn enqueue_tx(
     Ok(id)
 }
 
+/// A handler running longer than this fails the attempt (kept below the stale-job recovery age).
+const HANDLER_TIMEOUT: Duration = Duration::from_secs(600);
+/// How often `spawn` re-queues jobs left `running` by a crashed process.
+const RECOVER_EVERY: Duration = Duration::from_secs(60);
+
 pub struct Worker {
     pool: PgPool,
     handlers: HashMap<String, JobHandler>,
@@ -119,7 +126,16 @@ impl Worker {
             .cloned()
             .ok_or_else(Error::internal)?;
         let (id, attempts, max) = (job.id, job.attempts, job.max_attempts);
-        let outcome = h(self.pool.clone(), job).await;
+        let fut = h(self.pool.clone(), job);
+        // Own task: a panicking handler must not unwind through (and kill) the worker loop.
+        let outcome = match tokio::time::timeout(HANDLER_TIMEOUT, tokio::spawn(fut)).await {
+            Ok(Ok(r)) => r,
+            Ok(Err(join)) => {
+                tracing::error!(job = %id, panic = join.is_panic(), "job handler aborted");
+                Err(Error::internal().detail("job handler panicked"))
+            }
+            Err(_) => Err(Error::internal().detail("job handler timed out")),
+        };
         match outcome {
             Ok(()) => {
                 sqlx::query("update sotun.jobs set status = 'done', finished_at = now(), last_error = null where id = $1")
@@ -158,8 +174,16 @@ impl Worker {
     /// Run forever on the tokio runtime.
     pub fn spawn(self) -> tokio::task::JoinHandle<()> {
         tokio::spawn(async move {
-            let _ = self.recover_stale().await;
+            let mut last_recover = None::<std::time::Instant>;
             loop {
+                if last_recover.is_none_or(|t| t.elapsed() >= RECOVER_EVERY) {
+                    last_recover = Some(std::time::Instant::now());
+                    match self.recover_stale().await {
+                        Ok(0) => {}
+                        Ok(n) => tracing::warn!(jobs = n, "re-queued stale running jobs"),
+                        Err(e) => tracing::error!(error = %e, "stale job recovery failed"),
+                    }
+                }
                 match self.run_once().await {
                     Ok(true) => continue,
                     Ok(false) => tokio::time::sleep(self.poll).await,

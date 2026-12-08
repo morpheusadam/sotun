@@ -20,6 +20,8 @@ pub enum RunEnv {
 /// | `SOTUN_ENV` | `dev` | `dev` or `prod` (prod: Secure cookies) |
 /// | `SOTUN_PUBLIC_URL` | `http://<bind>` | external base URL (links in mails, CORS origin) |
 /// | `SOTUN_APPS_DIR` | `./apps` | folder of app definitions loaded at start |
+/// | `SOTUN_TRUST_PROXY` | off | `1`: take the client address from `X-Forwarded-For` (only behind a reverse proxy that sets it) |
+/// | `SOTUN_MAX_TENANTS_PER_USER` | `10` | workspaces one user may create (`0` = no limit) |
 /// | `RUST_LOG` | `info` | tracing filter |
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -30,6 +32,11 @@ pub struct Config {
     pub apps_dir: PathBuf,
     pub env: RunEnv,
     pub public_url: String,
+    /// `SOTUN_TRUST_PROXY`: use `X-Forwarded-For` as the client address. Off by default: a client
+    /// can send that header itself, so trusting it without a proxy defeats per-address limits.
+    pub trust_proxy: bool,
+    /// `SOTUN_MAX_TENANTS_PER_USER`: workspaces one user may create; `0` = unlimited.
+    pub max_tenants_per_user: u32,
 }
 
 impl Config {
@@ -64,6 +71,13 @@ impl Config {
                 .into(),
             env,
             public_url: var("SOTUN_PUBLIC_URL").unwrap_or_else(|| format!("http://{bind}")),
+            trust_proxy: matches!(
+                var("SOTUN_TRUST_PROXY").as_deref(),
+                Some("1" | "true" | "yes" | "on")
+            ),
+            max_tenants_per_user: var("SOTUN_MAX_TENANTS_PER_USER")
+                .and_then(|v| v.trim().parse().ok())
+                .unwrap_or(10),
         })
     }
 

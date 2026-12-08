@@ -4,7 +4,7 @@ use axum::routing::{get, patch, post};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sotun_auth::AuthUser;
-use sotun_core::{ApiResult, Json};
+use sotun_core::{ApiResult, Config, Json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -15,6 +15,7 @@ pub fn router<S>() -> Router<S>
 where
     S: Clone + Send + Sync + 'static,
     PgPool: FromRef<S>,
+    Config: FromRef<S>,
 {
     Router::new()
         .route("/api/v1/tenants", get(list).post(create))
@@ -36,10 +37,16 @@ struct CreateIn {
 
 async fn create(
     State(pool): State<PgPool>,
+    State(cfg): State<Config>,
     user: AuthUser,
     Json(i): Json<CreateIn>,
 ) -> ApiResult<Json<Value>> {
-    let t = service::create_tenant(&pool, user.user.id, &i.slug, &i.name).await?;
+    let cap = if user.user.is_operator {
+        0
+    } else {
+        cfg.max_tenants_per_user
+    };
+    let t = service::create_tenant(&pool, user.user.id, &i.slug, &i.name, cap).await?;
     Ok(Json(json!({ "tenant": t, "roles": ["owner"] })))
 }
 

@@ -240,6 +240,10 @@ impl Plan {
 
     /// Calculate the stored computed fields from `base` (the record as it will be after the write)
     /// and add them to `patch`; their names go into `engine` so the store lets them through.
+    ///
+    /// A null result is the documented outcome of division by zero or overflow and is stored as
+    /// null. An input that is missing from the record is different: it would silently store a
+    /// wrong (null) value, so the write fails instead.
     pub fn eval_stored(
         &self,
         model: &ModelDef,
@@ -247,9 +251,9 @@ impl Plan {
         patch: &mut Record,
         user: Option<&str>,
         engine: &mut Vec<String>,
-    ) {
+    ) -> Result<()> {
         if self.stored.is_empty() {
-            return;
+            return Ok(());
         }
         let now = OffsetDateTime::now_utc();
         let mut scratch = base.clone();
@@ -263,13 +267,19 @@ impl Plan {
                 user,
                 now,
             };
-            let v = item.expr.eval_for(&cx, def).unwrap_or(Value::Null);
+            let v = item.expr.eval_for(&cx, def).map_err(|m| {
+                Error::internal().detail(format!(
+                    "stored field `{}` could not be calculated: input `{}` is missing",
+                    item.name, m.0
+                ))
+            })?;
             scratch.insert(item.name.clone(), v.clone());
             patch.insert(item.name.clone(), v);
             if !engine.contains(&item.name) {
                 engine.push(item.name.clone());
             }
         }
+        Ok(())
     }
 }
 

@@ -245,3 +245,21 @@ fn decimal_text_compares_exactly() {
     assert_eq!(coerce::dec_cmp_int("-0.5", 0), Less);
     assert_eq!(coerce::dec_cmp_int("99999999999999999999.99", 10), Greater);
 }
+
+#[test]
+fn json_numbers_for_money_are_taken_only_when_they_lose_nothing() {
+    // an integer and a short fraction are exact
+    assert!(create("customer", json!({ "name": "A", "credit_limit": 12 })).is_ok());
+    let p = create("customer", json!({ "name": "A", "credit_limit": 19.99 })).unwrap();
+    assert_eq!(text_of(&p, "credit_limit").as_deref(), Some("19.99"));
+    // anything that went through a binary float with more digits than f64 holds exactly is refused
+    assert!(
+        create(
+            "customer",
+            json!({ "name": "A", "credit_limit": 0.30000000000000004 })
+        )
+        .is_err()
+    );
+    assert!(create("customer", json!({ "name": "A", "credit_limit": 12.345 })).is_err());
+    assert!(create("customer", json!({ "name": "A", "credit_limit": 1.0e25 })).is_err());
+}

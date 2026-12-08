@@ -101,8 +101,100 @@ impl Plugin for SystemPlugin {
                 Ok(serde_json::to_value(&ctx.principal).unwrap_or(Value::Null))
             }),
         );
+        let mut audit = CapabilityDescriptor::query(
+            "sotun.audit.list",
+            "Read the workspace audit log",
+            json!({
+                "type": "object",
+                "properties": {
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 200, "default": 50 },
+                    "before_id": { "type": "integer", "description": "Page cursor: the `next_before_id` of the previous page." },
+                    "action": { "type": "string", "description": "Exact action, e.g. `crm.lead.update`." },
+                    "target": { "type": "string", "description": "Exact target, e.g. `crm.lead:<id>`." },
+                    "user_id": { "type": "string", "format": "uuid" }
+                },
+                "additionalProperties": false
+            }),
+        )
+        .describe(
+            "Who changed what and when, newest first: action, target (`crm.lead:<id>`), door, user, request id and the names of the changed fields (never their values). Workspace admins only.",
+        );
+        audit.tier = sotun_kernel::Tier::Admin;
+        r.capability(
+            audit,
+            handler(|ctx: Ctx, input: Value| async move {
+                let pool = ctx.resource::<PgPool>()?;
+                audit_list(&pool, &ctx.principal, &input).await
+            }),
+        );
         Ok(())
     }
+}
+
+/// One page of `sotun.audit_log` for the principal's workspace (RLS `audit_read` does the scoping).
+async fn audit_list(pool: &PgPool, p: &Principal, input: &Value) -> Result<Value> {
+    let limit = input
+        .get("limit")
+        .and_then(Value::as_i64)
+        .unwrap_or(50)
+        .clamp(1, 200);
+    let before = input.get("before_id").and_then(Value::as_i64);
+    let text = |k: &str| input.get(k).and_then(Value::as_str).map(str::to_string);
+    let user: Option<uuid::Uuid> = match input.get("user_id").and_then(Value::as_str) {
+        Some(s) => Some(uuid::Uuid::try_parse(s).map_err(|_| {
+            sotun_types::Error::validation(vec![sotun_types::FieldError::new(
+                "/user_id",
+                "validation.bad_uuid",
+                "expected a uuid",
+            )])
+        })?),
+        None => None,
+    };
+    type Row = (
+        i64,
+        Option<uuid::Uuid>,
+        String,
+        String,
+        Option<String>,
+        Value,
+        Option<String>,
+        String,
+    );
+    let mut tx = sotun_db::begin(pool, p).await?;
+    let rows: Vec<Row> = sqlx::query_as(
+        "select id, user_id, door, action, target, data, request_id,
+                to_char(at at time zone 'utc', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')
+         from sotun.audit_log
+         where tenant_id = sotun.tid()
+           and ($1::bigint is null or id < $1)
+           and ($2::text is null or action = $2)
+           and ($3::text is null or target = $3)
+           and ($4::uuid is null or user_id = $4)
+         order by id desc limit $5",
+    )
+    .bind(before)
+    .bind(text("action"))
+    .bind(text("target"))
+    .bind(user)
+    .bind(limit)
+    .fetch_all(tx.conn())
+    .await?;
+    tx.commit().await?;
+    let next = if rows.len() as i64 == limit {
+        rows.last().map(|r| r.0)
+    } else {
+        None
+    };
+    let items: Vec<Value> = rows
+        .into_iter()
+        .map(
+            |(id, user_id, door, action, target, data, request_id, at)| {
+                json!({ "id": id, "at": at, "user_id": user_id, "door": door, "action": action,
+                    "target": target, "data": data, "request_id": request_id })
+            },
+        )
+        .collect();
+    Ok(json!({ "items": items, "next_before_id": next }))
 }
 
 /// Load every `apps/<app>/` folder (skips folders without `app.yaml`) and its `policies.yaml`.
@@ -212,7 +304,9 @@ pub fn router_with(state: AppState, limits: Limits) -> Router {
             axum::http::StatusCode::REQUEST_TIMEOUT,
             std::time::Duration::from_secs(limits.request_timeout_secs),
         ))
-        .layer(axum::extract::DefaultBodyLimit::max(limits.body_limit_bytes))
+        .layer(axum::extract::DefaultBodyLimit::max(
+            limits.body_limit_bytes,
+        ))
         .with_state(state)
 }
 
@@ -312,10 +406,13 @@ pub async fn serve(cfg: Config) -> Result<()> {
         body_limit_bytes = limits.body_limit_bytes,
         "sotun listening"
     );
-    axum::serve(listener, router_with(state, limits))
-        .with_graceful_shutdown(shutdown())
-        .await
-        .map_err(|e| sotun_types::Error::internal().detail(e.to_string()))
+    axum::serve(
+        listener,
+        router_with(state, limits).into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown())
+    .await
+    .map_err(|e| sotun_types::Error::internal().detail(e.to_string()))
 }
 
 async fn shutdown() {

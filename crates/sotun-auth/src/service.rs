@@ -68,19 +68,21 @@ fn normalize_email(email: &str) -> Result<String> {
 }
 
 async fn hash_blocking(pw: String) -> Result<String> {
+    let _permit = crate::limit::argon_permit().await?;
     tokio::task::spawn_blocking(move || password::hash(&pw))
         .await
         .map_err(|_| Error::internal())?
 }
 
-/// Create a user. The first user ever created becomes the platform operator.
+/// Create a user. Nobody becomes platform operator by signing up (that was a race and a
+/// take-over risk on a fresh instance): grant it with `sotun operator grant <email>`.
 pub async fn signup(pool: &PgPool, email: &str, pw: &str, display_name: &str) -> Result<User> {
     let email = normalize_email(email)?;
     password::validate(pw)?;
     let hash = hash_blocking(pw.to_string()).await?;
     let user = sqlx::query_as::<_, User>(
         "insert into sotun.users (id, email, display_name, password_hash, is_operator)
-         values ($1, $2, $3, $4, not exists (select 1 from sotun.users))
+         values ($1, $2, $3, $4, false)
          returning id, email, display_name, locale, is_operator",
     )
     .bind(Uuid::now_v7())
@@ -120,6 +122,7 @@ pub async fn login(
         .and_then(|r| r.1.clone())
         .unwrap_or_else(|| password::dummy_hash().to_string());
     let pw2 = pw.to_string();
+    let _permit = crate::limit::argon_permit().await?;
     let ok = tokio::task::spawn_blocking(move || password::verify(&pw2, &phc))
         .await
         .unwrap_or(false);
@@ -245,6 +248,27 @@ pub async fn user_by_email(pool: &PgPool, email: &str) -> Result<User> {
     .await?;
     let (id,) = id.ok_or_else(|| Error::not_found("auth.user_not_found"))?;
     load_user(pool, id).await
+}
+
+/// Grant or revoke the platform-operator flag (operator tooling only: `sotun operator ...`).
+/// Returns the user. Revoking the last operator is allowed (an instance may run without one).
+pub async fn set_operator(pool: &PgPool, email: &str, on: bool) -> Result<User> {
+    let u = user_by_email(pool, email).await?;
+    sqlx::query("update sotun.users set is_operator = $2 where id = $1")
+        .bind(u.id)
+        .bind(on)
+        .execute(pool)
+        .await?;
+    load_user(pool, u.id).await
+}
+
+/// Platform operators (active users), by email.
+pub async fn list_operators(pool: &PgPool) -> Result<Vec<User>> {
+    Ok(sqlx::query_as::<_, User>(
+        "select id, email, display_name, locale, is_operator from sotun.users where is_operator and disabled_at is null order by email",
+    )
+    .fetch_all(pool)
+    .await?)
 }
 
 /// Look up a credential value (already stripped of the `stn_` prefix for API tokens).

@@ -224,7 +224,7 @@ pub(crate) fn stored_for_create(
             &mut input,
             user_of(ctx).as_deref(),
             &mut ea.engine_fields,
-        );
+        )?;
     }
     Ok((input, ea))
 }
@@ -257,7 +257,7 @@ pub(crate) async fn stored_for_update(
             &mut patch,
             user_of(ctx).as_deref(),
             &mut ea.engine_fields,
-        );
+        )?;
     }
     Ok((patch, ea))
 }
