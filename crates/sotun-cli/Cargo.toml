@@ -17,6 +17,7 @@ sotun-core.workspace = true
 sotun-db.workspace = true
 sotun-model.workspace = true
 sotun-server.workspace = true
+sotun-dev.workspace = true
 sotun-store.workspace = true
 uuid.workspace = true
 sotun-mcp.workspace = true

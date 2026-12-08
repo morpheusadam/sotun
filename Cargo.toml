@@ -32,6 +32,8 @@ uuid = { version = "1", features = ["v4", "v7", "serde"] }
 time = { version = "0.3", features = ["serde", "formatting", "parsing"] }
 rust_decimal = { version = "1", default-features = false, features = ["std"] }
 csv = "1"
+# file watching for sotun dev (CC0-1.0, see DECISIONS D-M8-dev-2); no FSEvents/kqueue extras
+notify = { version = "8", default-features = false, features = ["macos_fsevent"] }
 
 # wasm plugin runtime (Apache-2.0 WITH LLVM-exception); Pulley interpreter + Cranelift, no WASI
 wasmtime = { version = "51", default-features = false, features = ["runtime", "cranelift", "async", "wat", "std", "pulley"] }
@@ -67,6 +69,7 @@ sotun-engine = { path = "crates/sotun-engine" }
 sotun-io = { path = "crates/sotun-io" }
 sotun-server = { path = "crates/sotun-server" }
 sotun-mcp = { path = "crates/sotun-mcp" }
+sotun-dev = { path = "crates/sotun-dev" }
 sotun-cli = { path = "crates/sotun-cli" }
 sotun-wasm = { path = "crates/sotun-wasm" }
 
