@@ -1,0 +1,37 @@
+[package]
+name = "sotun-dev"
+description = "`sotun dev`: run the server on an app folder, watch the definitions, hot-apply changes to a dev workspace (M8)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+sotun-types = { workspace = true, features = ["sqlx"] }
+sotun-kernel.workspace = true
+sotun-core.workspace = true
+sotun-db.workspace = true
+sotun-model.workspace = true
+sotun-authz = { workspace = true }
+sotun-server.workspace = true
+sotun-store.workspace = true
+sotun-engine.workspace = true
+sotun-jobs.workspace = true
+sotun-notify.workspace = true
+sotun-mcp.workspace = true
+sotun-auth.workspace = true
+sotun-tenancy.workspace = true
+axum.workspace = true
+tower.workspace = true
+tokio = { workspace = true, features = ["net", "fs"] }
+tokio-stream.workspace = true
+futures-util.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+sqlx.workspace = true
+uuid.workspace = true
+notify.workspace = true
+
+[dev-dependencies]
+serde_yaml.workspace = true
