@@ -197,7 +197,8 @@ Please do not file a public issue for a vulnerability.
 
 - Files: stored under `<tenant>/<file id>`; every access re-checks the `sotun.files` row under row-level security first, so a
   guessed id from another workspace is a 404. Uploads are limited by size and type, and the first bytes must match the declared
-  image, pdf or zip type. Downloads are `Content-Disposition: attachment` with `X-Content-Type-Options: nosniff` and a
+  image, pdf, zip or Office type. A model `file` field accepts only the `id` of a file of the same workspace and
+  rebuilds the rest from the files table, so name, type and size cannot be forged. Downloads are `Content-Disposition: attachment` with `X-Content-Type-Options: nosniff` and a
   sandboxing CSP; `?inline` is allowed only for png, jpeg, gif and webp. The filename is cleaned before it is stored.
 - Search: the user's text is always a bound parameter of `websearch_to_tsquery`, so it cannot change the SQL. A caller who
   cannot read a field is never searched over it.

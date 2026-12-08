@@ -364,3 +364,107 @@ async fn mcp_uploads_and_lists_but_never_streams_bytes() {
     assert_eq!(r["result"]["isError"], true, "{r}");
     assert!(r.to_string().contains("file.type_mismatch"), "{r}");
 }
+
+/// A `file` field stores what the server knows about the upload, never what the client claims.
+#[tokio::test]
+async fn file_field_is_resolved_against_the_workspace_files() {
+    let Some(h) = harness!() else { return };
+    let a = h.actor("ffielda").await;
+    let b = h.actor("ffieldb").await;
+    let (s, mine) = upload(&h, &a, "mine.pdf", "application/pdf", b"%PDF-1.4 mine").await;
+    assert_eq!(s, StatusCode::CREATED, "{mine}");
+    let (s, other) = upload(&h, &b, "theirs.pdf", "application/pdf", b"%PDF-1.4 theirs").await;
+    assert_eq!(s, StatusCode::CREATED, "{other}");
+
+    // a forged object: only the id is trusted, the rest is rebuilt from the files table
+    let forged = json!({
+        "id": mine["id"], "name": "evil.exe", "content_type": "application/x-msdownload",
+        "size": 1, "sha256": "0", "extra": "x"
+    });
+    let doc = h
+        .create_ok(
+            &a,
+            "document",
+            json!({ "title": "d1", "attachment": forged }),
+        )
+        .await;
+    assert_eq!(doc["attachment"]["id"], mine["id"], "{doc}");
+    assert_eq!(doc["attachment"]["name"], "mine.pdf", "{doc}");
+    assert_eq!(
+        doc["attachment"]["content_type"], "application/pdf",
+        "{doc}"
+    );
+    assert_eq!(doc["attachment"]["size"], mine["size"], "{doc}");
+    assert_eq!(doc["attachment"]["sha256"], mine["sha256"], "{doc}");
+    assert!(doc["attachment"].get("extra").is_none(), "{doc}");
+
+    // bad values are validation errors with a path, never a stored value
+    let missing = "00000000-0000-7000-8000-000000000000";
+    for bad in [
+        json!({ "id": missing }),
+        json!({ "id": other["id"] }), // another workspace's file is just not found
+        json!({ "id": "not-a-uuid" }),
+        json!({ "name": "no id" }),
+        json!("a string"),
+        json!(42),
+    ] {
+        let (s, v) = h
+            .create(
+                &a,
+                "document",
+                json!({ "title": "bad", "attachment": bad.clone() }),
+            )
+            .await;
+        assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{bad}: {v}");
+        assert!(v.to_string().contains("/fields/attachment"), "{bad}: {v}");
+    }
+
+    // update: a patch is resolved the same way, and null clears the field
+    let id = doc["id"].as_str().unwrap();
+    let version = doc["version"].as_i64().unwrap();
+    let (s, v) = h
+        .patch(
+            &a,
+            "document",
+            id,
+            version,
+            json!({ "attachment": { "id": other["id"] } }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
+    let (s, v) = h
+        .patch(&a, "document", id, version, json!({ "attachment": null }))
+        .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert!(v["attachment"].is_null(), "{v}");
+}
+
+/// Enum fields can be part of a model's `fulltext` (the index casts them to text).
+#[tokio::test]
+async fn enum_fulltext_field_is_searchable() {
+    let Some(h) = harness!() else { return };
+    let a = h.actor("fenum").await;
+    h.create_ok(
+        &a,
+        "document",
+        json!({ "title": "alpha", "kind": "contract" }),
+    )
+    .await;
+    h.create_ok(
+        &a,
+        "document",
+        json!({ "title": "beta", "kind": "invoice" }),
+    )
+    .await;
+    let (s, v) = h
+        .get(&a, &Harness::url(&a, "shop/document?q=contract"))
+        .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let titles: Vec<&str> = v["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|i| i["title"].as_str())
+        .collect();
+    assert_eq!(titles, vec!["alpha"], "{v}");
+}

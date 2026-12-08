@@ -297,6 +297,14 @@ fn magic_of(ct: &str) -> Option<Magic> {
         "image/gif" => |b| b.starts_with(b"GIF87a") || b.starts_with(b"GIF89a"),
         "image/webp" => |b| b.len() >= 12 && &b[0..4] == b"RIFF" && &b[8..12] == b"WEBP",
         "application/pdf" => |b| b.starts_with(b"%PDF-"),
+        // a zip (and the Office formats, which are zips) starts with a local-file header, or with
+        // the end-of-archive record when it is empty
+        "application/zip"
+        | "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        | "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        | "application/vnd.openxmlformats-officedocument.presentationml.presentation" => {
+            |b| b.starts_with(b"PK\x03\x04") || b.starts_with(b"PK\x05\x06")
+        }
         _ => return None,
     })
 }
@@ -350,6 +358,25 @@ mod tests {
             s.check("application/pdf", b"MZ....").unwrap_err().code,
             "file.type_mismatch"
         );
+    }
+
+    #[test]
+    fn zip_and_office_types_need_a_zip_header() {
+        let s = svc(100);
+        for ct in [
+            "application/zip",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        ] {
+            assert_eq!(s.check(ct, b"PK\x03\x04rest").unwrap(), ct);
+            assert!(s.check(ct, b"PK\x05\x06empty").is_ok());
+            assert_eq!(
+                s.check(ct, b"MZ\x90\x00 not a zip").unwrap_err().code,
+                "file.type_mismatch",
+                "{ct}"
+            );
+        }
     }
 
     #[test]

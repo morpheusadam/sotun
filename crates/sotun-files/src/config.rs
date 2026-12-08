@@ -21,7 +21,7 @@ pub const DEFAULT_MAX_BYTES: usize = 10 * 1024 * 1024;
 
 pub const DEFAULT_ALLOWED: &str = "image/png,image/jpeg,image/gif,image/webp,application/pdf,text/plain,text/csv,application/json,application/zip,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.openxmlformats-officedocument.presentationml.presentation";
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct S3Config {
     pub endpoint: String,
     pub bucket: String,
@@ -29,6 +29,20 @@ pub struct S3Config {
     pub access_key: String,
     pub secret_key: String,
     pub prefix: String,
+}
+
+// credentials must never reach a log line: a config is printed with `{:?}` in places
+impl std::fmt::Debug for S3Config {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("S3Config")
+            .field("endpoint", &self.endpoint)
+            .field("bucket", &self.bucket)
+            .field("region", &self.region)
+            .field("access_key", &"<redacted>")
+            .field("secret_key", &"<redacted>")
+            .field("prefix", &self.prefix)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -155,6 +169,25 @@ mod tests {
         assert_eq!(s.endpoint, "http://minio:9000");
         assert_eq!(s.prefix, "x/");
         assert_eq!(s.region, "us-east-1");
+    }
+
+    #[test]
+    fn debug_output_hides_credentials() {
+        let c = FilesConfig::from_lookup(
+            Path::new("/d"),
+            lookup(&[
+                ("SOTUN_FILES_BACKEND", "s3"),
+                ("SOTUN_FILES_S3_ENDPOINT", "http://minio:9000"),
+                ("SOTUN_FILES_S3_BUCKET", "b"),
+                ("SOTUN_FILES_S3_ACCESS_KEY", "AKIAEXAMPLEKEY"),
+                ("SOTUN_FILES_S3_SECRET_KEY", "topsecretvalue"),
+            ]),
+        )
+        .unwrap();
+        let shown = format!("{c:?}");
+        assert!(!shown.contains("topsecretvalue"), "{shown}");
+        assert!(!shown.contains("AKIAEXAMPLEKEY"), "{shown}");
+        assert!(shown.contains("minio"));
     }
 
     #[test]

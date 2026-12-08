@@ -63,9 +63,18 @@ pub fn field_schema(f: &FieldDef) -> Value {
             set("type", json!("string"));
             set("enum", json!(f.values));
         }
-        FieldType::Ref | FieldType::File => {
+        FieldType::Ref => {
             set("type", json!("string"));
             set("pattern", json!(UUID_PATTERN));
+        }
+        FieldType::File => {
+            // what the upload returned; only `id` is read, the server fills in the rest
+            set("type", json!("object"));
+            set("required", json!(["id"]));
+            set(
+                "properties",
+                json!({ "id": { "type": "string", "pattern": UUID_PATTERN } }),
+            );
         }
         FieldType::Many2many => {
             set("type", json!("array"));

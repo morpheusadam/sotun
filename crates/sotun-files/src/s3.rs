@@ -107,6 +107,9 @@ fn amz_now() -> String {
     )
 }
 
+/// Upper bound for one object read into memory (uploads are capped far lower by the service).
+const MAX_OBJECT_BYTES: u64 = 256 * 1024 * 1024;
+
 pub struct S3Store {
     cfg: S3Config,
     client: reqwest::Client,
@@ -116,16 +119,34 @@ pub struct S3Store {
 impl S3Store {
     pub fn new(cfg: S3Config) -> Result<Self> {
         crate::tls::ensure_crypto_provider();
+        let mut cfg = cfg;
         let url = reqwest::Url::parse(&cfg.endpoint).map_err(|e| {
             Error::internal().detail(format!("SOTUN_FILES_S3_ENDPOINT is not a URL: {e}"))
         })?;
+        // The signature covers `/bucket/key` only, so an endpoint with its own path (or query,
+        // or credentials) would be signed for a different URI than the one requested.
+        if !matches!(url.scheme(), "http" | "https")
+            || url.path() != "/"
+            || url.query().is_some()
+            || url.fragment().is_some()
+            || !url.username().is_empty()
+            || url.password().is_some()
+        {
+            return Err(Error::internal().detail(
+                "SOTUN_FILES_S3_ENDPOINT must be a bare http(s)://host[:port] URL (no path, query or credentials)",
+            ));
+        }
+        cfg.endpoint = cfg.endpoint.trim_end_matches('/').to_string();
         let host = match (url.host_str(), url.port()) {
             (Some(h), Some(p)) => format!("{h}:{p}"),
             (Some(h), None) => h.to_string(),
             _ => return Err(Error::internal().detail("SOTUN_FILES_S3_ENDPOINT has no host")),
         };
+        // Never follow redirects: a hostile or misconfigured endpoint must not bounce signed
+        // requests (or the stored bytes) to another host.
         let client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(60))
+            .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|e| storage_failed("http client", e))?;
         Ok(Self { cfg, client, host })
@@ -202,11 +223,24 @@ impl FileStore for S3Store {
                 .call(reqwest::Method::GET, &key, Vec::new(), None)
                 .await?;
             match r.status().as_u16() {
-                200..=299 => r
-                    .bytes()
-                    .await
-                    .map(|b| b.to_vec())
-                    .map_err(|e| storage_failed("s3 read body", e)),
+                200..=299 => {
+                    if r.content_length().is_some_and(|n| n > MAX_OBJECT_BYTES) {
+                        return Err(storage_failed("s3 get", "object larger than the read cap"));
+                    }
+                    let mut r = r;
+                    let mut out = Vec::new();
+                    while let Some(chunk) = r
+                        .chunk()
+                        .await
+                        .map_err(|e| storage_failed("s3 read body", e))?
+                    {
+                        if out.len() as u64 + chunk.len() as u64 > MAX_OBJECT_BYTES {
+                            return Err(storage_failed("s3 get", "object larger than the read cap"));
+                        }
+                        out.extend_from_slice(&chunk);
+                    }
+                    Ok(out)
+                }
                 404 => Err(Error::not_found("file.not_found")),
                 s => Err(storage_failed("s3 get", s)),
             }
@@ -322,6 +356,57 @@ mod tests {
             }
             _ => (StatusCode::METHOD_NOT_ALLOWED, vec![]),
         }
+    }
+
+    #[test]
+    fn endpoint_must_be_bare() {
+        let mk = |e: &str| {
+            S3Store::new(S3Config {
+                endpoint: e.into(),
+                bucket: "b".into(),
+                region: "r".into(),
+                access_key: "a".into(),
+                secret_key: "s".into(),
+                prefix: String::new(),
+            })
+        };
+        assert!(mk("https://s3.example.com").is_ok());
+        assert!(mk("https://s3.example.com/").is_ok());
+        for bad in [
+            "https://s3.example.com/minio",
+            "https://s3.example.com/?x=1",
+            "https://u:p@s3.example.com",
+            "ftp://s3.example.com",
+        ] {
+            assert!(mk(bad).is_err(), "{bad} must be refused");
+        }
+    }
+
+    #[tokio::test]
+    async fn redirects_are_not_followed() {
+        let app = Router::new().route(
+            "/{*p}",
+            get(|| async {
+                (
+                    axum::http::StatusCode::FOUND,
+                    [("location", "http://127.0.0.1:1/evil")],
+                )
+            }),
+        );
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        let s = S3Store::new(S3Config {
+            endpoint: format!("http://{addr}"),
+            bucket: "b".into(),
+            region: "r".into(),
+            access_key: "a".into(),
+            secret_key: "s".into(),
+            prefix: String::new(),
+        })
+        .unwrap();
+        let e = s.get("t/2026/f".into()).await.unwrap_err();
+        assert_eq!(e.code, "file.storage_failed");
     }
 
     #[tokio::test]

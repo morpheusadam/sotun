@@ -46,6 +46,20 @@ impl SmtpTransport {
     }
 }
 
+/// Drops addresses that cannot be mailed. One bad stored address must not fail the whole fan-out
+/// (the job would retry for ever and nobody else would be notified).
+fn mailable(to: Vec<String>) -> Vec<String> {
+    to.into_iter()
+        .filter(|a| {
+            let ok = a.parse::<Mailbox>().is_ok();
+            if !ok {
+                tracing::warn!("email notification skipped a recipient with an invalid address");
+            }
+            ok
+        })
+        .collect()
+}
+
 fn one_line(s: &str) -> String {
     s.chars()
         .map(|c| if c.is_control() { ' ' } else { c })
@@ -116,7 +130,7 @@ impl Notifier for EmailNotifier {
 
     fn send<'a>(&'a self, n: &'a Notification) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
-            let to = self.recipients(n).await?;
+            let to = mailable(self.recipients(n).await?);
             if to.is_empty() {
                 tracing::debug!(id = %n.id, "email notification has no recipient; skipped");
                 return Ok(());
@@ -131,5 +145,21 @@ impl Notifier for EmailNotifier {
             }
             Ok(())
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invalid_addresses_are_skipped_not_fatal() {
+        let got = mailable(vec![
+            "a@example.com".into(),
+            "not an address".into(),
+            "b@example.com\r\nBcc: evil@example.com".into(),
+            "c@example.com".into(),
+        ]);
+        assert_eq!(got, vec!["a@example.com", "c@example.com"]);
     }
 }

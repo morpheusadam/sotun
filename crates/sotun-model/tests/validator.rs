@@ -44,7 +44,7 @@ fn expect_code(from: &str, to: &str, code: &str) {
 #[test]
 fn the_fixture_is_valid() {
     let app = common::shop();
-    assert_eq!(app.models.len(), 3);
+    assert_eq!(app.models.len(), 4);
     assert!(validate_apps(&[app]).is_ok());
 }
 

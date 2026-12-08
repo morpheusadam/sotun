@@ -155,7 +155,7 @@ different secrets; do not put the file with real values into version control.
 | `SOTUN_TRUST_PROXY` | off | `1`, `true`, `yes` or `on`: take the client address for rate limits from `X-Forwarded-For`. Set it only behind a proxy you control that overwrites that header. |
 | `SOTUN_MAX_TENANTS_PER_USER` | `10` | Most workspaces one user can create. |
 | `SOTUN_REQUEST_TIMEOUT_SECS` | `60` | A request that takes longer is answered with `408`. |
-| `SOTUN_BODY_LIMIT_BYTES` | `8388608` | Largest request body (8 MiB). A larger body is a `400 request.invalid_json`, not a 413. |
+| `SOTUN_BODY_LIMIT_BYTES` | `8388608` | Largest request body (8 MiB; a base64 upload through `/cap` or MCP is about a third bigger than the file, so raise this to about 1.4 times `SOTUN_FILES_MAX_BYTES` if those doors must take full-size files). A larger body is a `400 request.invalid_json`, not a 413. |
 | `SOTUN_FILES_BACKEND` | `local` | `local` (disk) or `s3` (any S3-compatible store, path-style). |
 | `SOTUN_FILES_DIR` | `<SOTUN_DATA_DIR>/files` | Folder of the local backend; back it up with the database. |
 | `SOTUN_FILES_MAX_BYTES` | `10485760` | Largest upload (10 MiB); larger is `413 file.too_large`. Keep `SOTUN_BODY_LIMIT_BYTES` in step: the files route has its own limit. |

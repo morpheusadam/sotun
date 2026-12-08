@@ -159,7 +159,7 @@ podman kube down packaging/kube.yaml            # stop it; volumes are kept
 | `SOTUN_APPS_DIR` | `./apps` | جایی که پوشه‌ی برنامه‌ها خوانده می‌شود. |
 | `SOTUN_DB_POOL_MAX` | `20` | بیشترین تعداد اتصال پایگاه داده در استخر. |
 | `SOTUN_REQUEST_TIMEOUT_SECS` | `60` | درخواستی که بیشتر طول بکشد با `408` پاسخ داده می‌شود. |
-| `SOTUN_BODY_LIMIT_BYTES` | `8388608` | بزرگ‌ترین بدنه‌ی درخواست (۸ مگابایت). بدنه‌ی بزرگ‌تر `400 request.invalid_json` می‌شود، نه 413. |
+| `SOTUN_BODY_LIMIT_BYTES` | `8388608` | بزرگ‌ترین بدنه‌ی درخواست (۸ مگابایت). بدنه‌ی بزرگ‌تر `400 request.invalid_json` می‌شود، نه 413. آپلود از راه `/cap` یا MCP با base64 حدود یک‌سوم بزرگ‌تر از خود فایل است؛ اگر فایل‌های کامل (تا `SOTUN_FILES_MAX_BYTES`) باید از این درها بروند، این حد را حدود ۱٫۴ برابر کنید. |
 | `SOTUN_FILES_BACKEND` | `local` | ‏`local` (دیسک) یا `s3` (هر انبار سازگار با S3، به‌سبک path). |
 | `SOTUN_FILES_DIR` | `<SOTUN_DATA_DIR>/files` | پوشه‌ی انبار محلی؛ همراه پایگاه داده پشتیبان بگیرید. |
 | `SOTUN_FILES_MAX_BYTES` | `10485760` | بزرگ‌ترین بارگذاری (۱۰ مگابایت)؛ بزرگ‌تر `413 file.too_large` می‌شود. |

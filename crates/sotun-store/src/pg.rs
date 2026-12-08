@@ -489,6 +489,61 @@ fn fulltext_cond(
     ))
 }
 
+/// A `file` field holds the metadata of an uploaded file. Whatever the client sends, only its `id`
+/// is trusted: it must name a file of this workspace (RLS hides other workspaces' files), and the
+/// stored value is rebuilt from `sotun.files`, so name, type, size and hash cannot be forged.
+async fn resolve_files(tx: &mut Tx, model: &ModelDef, input: &mut Record) -> Result<()> {
+    let mut errs = vec![];
+    for (name, f) in &model.fields {
+        if !matches!(f.ty, FieldType::File) {
+            continue;
+        }
+        let Some(v) = input.get(name).filter(|v| !v.is_null()) else {
+            continue;
+        };
+        let path = format!("/fields/{name}");
+        let Some(id) = v
+            .get("id")
+            .and_then(Value::as_str)
+            .and_then(|s| Uuid::parse_str(s).ok())
+        else {
+            errs.push(
+                FieldError::new(
+                    &path,
+                    "validation.invalid",
+                    format!("`{name}` must be a file object with an `id`"),
+                )
+                .hint("send the JSON object returned by the file upload"),
+            );
+            continue;
+        };
+        let row = sqlx::query(
+            "select jsonb_build_object('id', id, 'name', name, 'content_type', content_type,              'size', size, 'sha256', sha256,              'created_at', to_char(created_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')) as rec              from sotun.files where id = $1",
+        )
+        .bind(id)
+        .fetch_optional(tx.conn())
+        .await?;
+        match row {
+            Some(r) => {
+                input.insert(name.clone(), r.try_get::<Value, _>("rec")?);
+            }
+            None => errs.push(
+                FieldError::new(
+                    &path,
+                    "validation.ref_missing",
+                    format!("`{name}`: no uploaded file with that id"),
+                )
+                .hint("upload the file first, then send the returned object"),
+            ),
+        }
+    }
+    if errs.is_empty() {
+        Ok(())
+    } else {
+        Err(Error::validation(errs))
+    }
+}
+
 fn scope_sql(model: &ModelDef, a: &Access, binds: &mut Vec<Typed>) -> Result<Option<String>> {
     match &a.scope {
         None => Ok(None),
@@ -825,6 +880,7 @@ impl PgStore {
         let mut tx = self.begin(p).await?;
         let mut input = input.clone();
         let mut engine = a.engine_fields.clone();
+        resolve_files(&mut tx, model, &mut input).await?;
         link::before_create(self, &mut tx, &schema, &shape, &mut input, &mut engine).await?;
         let prep = prepare(model, &input, true, a.write.as_deref(), &engine)?;
         let fields = out_fields(model, a, None, true)?;
@@ -872,6 +928,9 @@ impl PgStore {
         let shape = self.shape(m, &schema)?;
         let model = shape.model;
         let mut tx = self.begin(p).await?;
+        let mut patch = patch.clone();
+        resolve_files(&mut tx, model, &mut patch).await?;
+        let patch = &patch;
         let extra = link::before_update(self, &mut tx, &schema, &shape, id, patch).await?;
         let mut engine = a.engine_fields.clone();
         engine.extend(extra);

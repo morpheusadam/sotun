@@ -39,6 +39,14 @@ models:
     archive: false
     fields:
       name: { type: string, required: true, max: 40, unique: true }
+  document:
+    title: { en: Document }
+    display: title
+    fulltext: [title, kind]
+    fields:
+      title:      { type: string, required: true, max: 100 }
+      kind:       { type: enum, values: [invoice, contract, other], default: other }
+      attachment: { type: file }
 workflows:
   order:
     model: order

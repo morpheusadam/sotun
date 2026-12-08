@@ -39,6 +39,26 @@ fn bad(msg: impl Into<String>) -> Error {
     Error::internal().detail(msg)
 }
 
+/// `smtp://user:pass@host` without `?tls=required` would send the password in clear text: refuse
+/// it unless the server is on this machine. (`smtps://` is implicit TLS and always fine.)
+fn check_smtp_credentials(url: &str) -> Result<()> {
+    if !url.starts_with("smtp://") {
+        return Ok(());
+    }
+    let parsed = reqwest::Url::parse(url).map_err(|_| bad("SOTUN_SMTP_URL is not a valid URL"))?;
+    let has_credentials = !parsed.username().is_empty() || parsed.password().is_some();
+    let local = matches!(parsed.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+    let tls_required = parsed
+        .query_pairs()
+        .any(|(k, v)| k == "tls" && v == "required");
+    if has_credentials && !local && !tls_required {
+        return Err(bad(
+            "SOTUN_SMTP_URL has credentials over plain smtp://: use smtps://, or add ?tls=required",
+        ));
+    }
+    Ok(())
+}
+
 impl ChannelsConfig {
     pub fn from_env() -> Result<Self> {
         Self::from_lookup(|k| std::env::var(k).ok())
@@ -56,6 +76,7 @@ impl ChannelsConfig {
                 if !(url.starts_with("smtp://") || url.starts_with("smtps://")) {
                     return Err(bad("SOTUN_SMTP_URL must start with smtp:// or smtps://"));
                 }
+                check_smtp_credentials(&url)?;
                 Some(SmtpConfig { url, from })
             }
             (Some(_), None) => return Err(bad("SOTUN_SMTP_FROM is required with SOTUN_SMTP_URL")),
@@ -143,6 +164,17 @@ mod tests {
         ])
         .unwrap();
         assert!(c.smtp.is_some());
+    }
+
+    #[test]
+    fn smtp_credentials_need_tls() {
+        let smtp = |u: &str| cfg(&[("SOTUN_SMTP_URL", u), ("SOTUN_SMTP_FROM", "a@b.c")]);
+        assert!(smtp("smtp://user:pw@mail.example.com:587").is_err());
+        assert!(smtp("smtp://user@mail.example.com:587?tls=opportunistic").is_err());
+        assert!(smtp("smtp://user:pw@mail.example.com:587?tls=required").is_ok());
+        assert!(smtp("smtps://user:pw@mail.example.com:465").is_ok());
+        assert!(smtp("smtp://mail.example.com:25").is_ok());
+        assert!(smtp("smtp://user:pw@localhost:1025").is_ok());
     }
 
     #[test]
