@@ -6,6 +6,6 @@ export default defineConfig({
   plugins: [react()],
   server: {
     port: 5173,
-    proxy: { '/api': 'http://127.0.0.1:8700', '/healthz': 'http://127.0.0.1:8700' },
+    proxy: { '/api': 'http://127.0.0.1:8700', '/healthz': 'http://127.0.0.1:8700', '/__dev': 'http://127.0.0.1:8700' },
   },
 })

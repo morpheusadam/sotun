@@ -201,18 +201,24 @@ async fn audit_list(pool: &PgPool, p: &Principal, input: &Value) -> Result<Value
 
 /// Load every `apps/<app>/` folder (skips folders without `app.yaml`) and its `policies.yaml`.
 pub fn load_apps(apps_dir: &Path) -> Result<(Vec<sotun_model::AppDef>, PolicySet)> {
-    let mut apps = vec![];
-    let mut policies = PolicySet::platform_defaults();
     let Ok(rd) = std::fs::read_dir(apps_dir) else {
-        return Ok((apps, policies));
+        return Ok((vec![], PolicySet::platform_defaults()));
     };
     let mut dirs: Vec<_> = rd
         .filter_map(|e| e.ok().map(|e| e.path()))
         .filter(|p| p.join("app.yaml").is_file())
         .collect();
     dirs.sort();
+    load_app_dirs(&dirs)
+}
+
+/// Load, validate and cross-check the given app folders, in the order given (`sotun dev` uses this
+/// for a single app folder as well as for a folder of apps).
+pub fn load_app_dirs(dirs: &[std::path::PathBuf]) -> Result<(Vec<sotun_model::AppDef>, PolicySet)> {
+    let mut apps = vec![];
+    let mut policies = PolicySet::platform_defaults();
     for d in dirs {
-        let app = sotun_model::load_app(&d)?;
+        let app = sotun_model::load_app(d)?;
         sotun_model::validate_app(&app, &d.display().to_string())?;
         let pf = d.join("policies.yaml");
         if let Ok(src) = std::fs::read_to_string(&pf) {
@@ -226,6 +232,17 @@ pub fn load_apps(apps_dir: &Path) -> Result<(Vec<sotun_model::AppDef>, PolicySet
 
 pub fn build_kernel(cfg: &Config, pool: &PgPool) -> Result<Kernel> {
     let (apps, policies) = load_apps(&cfg.apps_dir)?;
+    build_kernel_from(cfg, pool, apps, policies)
+}
+
+/// [`build_kernel`] for definitions that are already loaded and validated (`sotun dev` rebuilds
+/// the kernel from them on every reload).
+pub fn build_kernel_from(
+    cfg: &Config,
+    pool: &PgPool,
+    apps: Vec<sotun_model::AppDef>,
+    policies: PolicySet,
+) -> Result<Kernel> {
     let store = PgStore::new(
         pool.clone(),
         Some(cfg.owner_database_url.clone()),
@@ -304,6 +321,11 @@ pub fn router(state: AppState) -> Router {
 }
 
 pub fn router_with(state: AppState, limits: Limits) -> Router {
+    router_with_web(state, limits, Path::new("web/dist"))
+}
+
+/// [`router_with`] serving the built web app from `web` (the fallback when it has an `index.html`).
+pub fn router_with_web(state: AppState, limits: Limits, web: &Path) -> Router {
     let api = Router::new()
         .route("/healthz", get(healthz))
         .route("/api/v1/capabilities", get(capabilities))
@@ -318,7 +340,6 @@ pub fn router_with(state: AppState, limits: Limits) -> Router {
         .merge(sync::router())
         .merge(rest::router())
         .merge(mcp_http::router());
-    let web = Path::new("web/dist");
     let app = if web.join("index.html").is_file() {
         api.fallback_service(
             tower_http::services::ServeDir::new(web)

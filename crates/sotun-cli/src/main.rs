@@ -42,6 +42,24 @@ struct Cli {
 enum Cmd {
     /// Run the HTTP server (reads SOTUN_* env / .env).
     Serve,
+    /// Develop an app: run the server on an app folder, watch its definition files and apply every
+    /// save live (dev workspace, loopback only, refuses SOTUN_ENV=prod).
+    Dev {
+        /// An app folder (has app.yaml) or a folder of app folders.
+        path: PathBuf,
+        /// Listen address (loopback only). Default: SOTUN_BIND.
+        #[arg(long)]
+        bind: Option<std::net::SocketAddr>,
+        /// Built web app to serve.
+        #[arg(long, default_value = "web/dist")]
+        web: PathBuf,
+        /// Message language: en or fa. Default: SOTUN_LANG or en.
+        #[arg(long)]
+        lang: Option<String>,
+        /// Watch by polling (network drives, containers). Also SOTUN_DEV_POLL=1.
+        #[arg(long)]
+        poll: bool,
+    },
     /// Apply platform migrations, then app tables (SOTUN_OWNER_DATABASE_URL).
     Migrate {
         /// Only this workspace (uuid); also creates its schema when missing. Default: every workspace that has one.
@@ -215,6 +233,23 @@ async fn run(cli: Cli, json_out: bool) -> Result<serde_json::Value> {
             }
             let apps = apps_cmd::migrate(tenant.as_deref(), allow_destructive).await?;
             Ok(json!({ "platform": "migrations applied", "apps": apps }))
+        }
+        Cmd::Dev {
+            path,
+            bind,
+            web,
+            lang,
+            poll,
+        } => {
+            let mut opts = sotun_dev::Options::new(path);
+            opts.bind = bind;
+            opts.web = web;
+            if let Some(l) = lang {
+                opts.lang = sotun_dev::msg::Lang::parse(&l);
+            }
+            opts.poll |= poll;
+            sotun_dev::run(opts).await?;
+            Ok(serde_json::Value::Null)
         }
         Cmd::Doctor => {
             let cfg = Config::from_env()?;
