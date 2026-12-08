@@ -1,50 +1,76 @@
 # Sotun (ستون)
 
-Agent-first, model-driven engine for multi-tenant business super-apps (Odoo / ERPNext class).
-You describe an app in YAML (models, policies, workflows, views, reports); Sotun gives you the
-tables, migrations, REST + OpenAPI, permissions, audit, workflow, views, reports, import/export,
-notifications and live events. Every capability is reachable through three doors: **HTTP**,
+An engine for multi-tenant business apps, built for AI agents as much as for people. You describe
+an app in YAML (models, views, workflows, reports, policies) and Sotun gives you the tables and
+migrations, a REST API with OpenAPI, permissions with row-level security, audit, workflows,
+computed fields, reports, import and export, notifications and live events. Anything YAML cannot
+say goes in a Rust plugin.
+
+Every capability is reachable through three doors that share one authorisation check: **HTTP**,
 **MCP** (for AI agents) and **CLI**.
 
-> Status: **M1 done** (workspace, kernel, platform crates, server, CLI skeleton, web shell).
-> M2-M7 follow, see [docs/ROADMAP.md](docs/ROADMAP.md) and [docs/STATUS.md](docs/STATUS.md).
+> Status: milestones M1 to M7 are done: engine, three doors, browser UI kit, reference apps (CRM,
+> accounting, portal), packaging and documentation. See [docs/STATUS.md](docs/STATUS.md) for what is
+> verified and what is not, and [docs/ROADMAP.md](docs/ROADMAP.md) for what comes next.
+> Persian: [README.fa.md](README.fa.md).
 
-## Quick start (Linux, Postgres 16+ on localhost)
+## Quick start (Linux, PostgreSQL 16+ on localhost)
 
 ```bash
-cargo build --workspace -j 4                 # Rust 1.90+ (edition 2024)
-tools/setup_db.sh < /path/to/pg-superuser-password   # roles sotun_owner + sotun_app, db sotun, .env
-./target/debug/sotun migrate                 # platform schema (owner role)
-./target/debug/sotun serve                   # http://127.0.0.1:8700
+cargo build --release -p sotun-cli                    # Rust 1.90+, one 13 MB binary
+tools/setup_db.sh < /path/to/pg-superuser-password    # roles sotun_owner + sotun_app, db, .env
+./target/release/sotun migrate                        # platform schema and app tables
+./target/release/sotun serve                          # http://127.0.0.1:8700
 curl -s localhost:8700/healthz
-curl -s -XPOST localhost:8700/api/v1/cap/sotun.system.ping
-./target/debug/sotun caps --json             # every capability, every door
-cd web && pnpm install && pnpm dev           # web shell on :5173 (proxies /api)
+./target/release/sotun caps --json                    # every capability, every door
+cd web && pnpm install && pnpm build                  # browser app (served from web/dist)
 ```
+
+Full walk-through: [docs/getting-started.md](docs/getting-started.md). To build your own app in
+about ten minutes: [docs/writing-an-app.md](docs/writing-an-app.md).
+
+## What an app looks like
+
+```yaml
+# apps/library/models/book.yaml
+title: { en: Book, fa: کتاب }
+fields:
+  title:  { type: string, required: true, max: 200 }
+  status: { type: enum, values: [available, lent, lost], default: available }
+```
+
+Run `sotun validate` and `sotun migrate`, and the model has the capabilities
+`library.book.list|get|create|update|delete|restore`, REST routes, MCP tools, a list view and a form.
+
+## Run it for real
+
+| Way | Command |
+|---|---|
+| systemd | `sudo packaging/install.sh` |
+| Container with Postgres | `podman compose -f packaging/compose.yaml up -d --build` |
+| Pod from Kubernetes YAML | `podman kube play packaging/kube.yaml` |
+
+Details, TLS and backups: [docs/deployment.md](docs/deployment.md). Read
+[docs/security.md](docs/security.md) before exposing an instance: TLS and a login rate limit are
+the proxy's job.
+
+## Documentation
+
+English: [docs/README.md](docs/README.md). Persian: [docs/fa/README.md](docs/fa/README.md).
 
 ## Layout
 
 | Path | What |
 |---|---|
-| `crates/sotun-types` | layer 0: `Error`, `FieldError`, `Principal`, `Door` |
-| `crates/sotun-kernel` | capabilities, plugins, authorizer hook, event bus, extension points |
-| `crates/sotun-core` | config, HTTP error (problem+json), secrets/cookies helpers |
-| `crates/sotun-db` | pool, migrations, RLS-scoped transactions, audit |
-| `crates/sotun-auth` | users, sessions, API tokens, CSRF |
-| `crates/sotun-tenancy` | tenants (workspaces), members, roles, invites, `TenantCtx` |
-| `crates/sotun-authz` | YAML policy engine (`PolicySet`, implements `Authorizer`) |
-| `crates/sotun-jobs` | Postgres job queue + worker |
-| `crates/sotun-notify` | in-app notifications + `Notifier` channels |
-| `crates/sotun-realtime` | SSE stream of kernel events per tenant |
-| `crates/sotun-model` | definition language (stub, M2) |
-| `crates/sotun-store` | record storage trait (stub, M2) |
-| `crates/sotun-engine` | turns an app definition into capabilities (stub, M2-M4) |
-| `crates/sotun-mcp` | MCP door (stub, M3) |
-| `crates/sotun-server` | HTTP door, assembles everything |
-| `crates/sotun-cli` | `sotun` binary |
-| `migrations/` | platform SQL migrations |
-| `apps/` | app definitions loaded at start |
-| `web/` | React + Vite web app (en / fa RTL) |
-| `docs/` | architecture, rules, decisions, roadmap |
+| `crates/sotun-types`, `-kernel`, `-core` | errors and principals; capabilities, plugins, events; config and HTTP errors |
+| `crates/sotun-db`, `-auth`, `-tenancy`, `-authz` | pool and RLS transactions; users, sessions, tokens; workspaces and roles; policies |
+| `crates/sotun-jobs`, `-notify`, `-realtime` | job queue; notifications; server-sent events |
+| `crates/sotun-model`, `-store`, `-io`, `-engine` | definition language; Postgres storage; CSV/JSON; the app engine |
+| `crates/sotun-server`, `-mcp`, `-cli` | the HTTP, MCP and CLI doors |
+| `apps/` | reference apps: crm, accounting, portal |
+| `web/` | React + Vite app and UI kit (English and Persian RTL) |
+| `packaging/` | systemd units, install script, Containerfile, compose, pod YAML |
+| `migrations/` | platform SQL |
+| `docs/` | documentation, decisions, roadmap |
 
-Read [AGENTS.md](AGENTS.md) before changing code. Licence: see [LICENSE](LICENSE).
+Read [AGENTS.md](AGENTS.md) before changing code. Licence: MIT or Apache-2.0, see [LICENSE](LICENSE).

@@ -1,20 +1,30 @@
 # Sotun
 
-> Agent-first, model-driven engine for multi-tenant business apps. Rust (axum, sqlx, Postgres RLS),
-> YAML app definitions, three doors (HTTP, MCP, CLI). Every action is a kernel capability with id
-> `<owner>.<aggregate>.<verb>`; errors are problem+json with a stable `code`.
+> Sotun (ستون) is a model-driven engine for multi-tenant business apps, built for AI agents. An app is a folder of YAML files (models, views, workflows, reports, notifications, jobs, policies); Rust plugins cover the rest. One kernel call serves three doors: HTTP (REST + OpenAPI), MCP and CLI. PostgreSQL with row-level security isolates tenants.
 
-## Docs
-- [AGENTS.md](AGENTS.md): rules for agents changing this repo
-- [docs/architecture.md](docs/architecture.md): crates, layers, request flow, data model
-- [docs/framework-rules.md](docs/framework-rules.md): layering and coding rules
-- [docs/definition-reference.md](docs/definition-reference.md): YAML app definition language
-- [docs/agent-guide.md](docs/agent-guide.md): using Sotun as an agent (HTTP, CLI, MCP)
-- [docs/DECISIONS.md](docs/DECISIONS.md): decision log
-- [docs/ROADMAP.md](docs/ROADMAP.md): milestones M1-M7
-- [docs/STATUS.md](docs/STATUS.md): current state
+Capabilities are named `<app>.<model>.<verb>` (MCP tool names replace `.` with `__`). Auth: session cookie or `Authorization: Bearer stn_...` API token. Errors are RFC 9457 problem+json with a `code`.
 
-## API
-- `GET /api/v1/capabilities`: descriptors (id, title, input_schema, tier, doors)
-- `POST /api/v1/cap/{id}`: call a global capability
-- `POST /api/v1/t/{slug}/cap/{id}`: call a tenant capability
+## Start
+- [README](README.md): overview and quick start
+- [Getting started](docs/getting-started.md): build, database, first call
+- [Writing an app](docs/writing-an-app.md): tutorial with a library app
+- [Usage](docs/usage.md): REST, MCP and CLI examples
+
+## Reference
+- [Definition reference](docs/definition-reference.md): every YAML key
+- [API](docs/api.md): REST shapes, filters, errors
+- [Doors](docs/doors.md): HTTP, MCP, CLI mapping
+- [Hooks and plugins](docs/hooks.md): extending the kernel
+- [Architecture](docs/architecture.md)
+
+## Operate
+- [Deployment](docs/deployment.md): systemd, container, compose, pod
+- [Security](docs/security.md): RLS, roles, tokens, gaps
+- [Performance](docs/performance.md)
+- [FAQ](docs/faq.md)
+
+## For agents working on the code
+- [AGENTS.md](AGENTS.md), [Agent guide](docs/agent-guide.md), [Framework rules](docs/framework-rules.md)
+
+## Persian
+- [README.fa.md](README.fa.md), [docs/fa/README.md](docs/fa/README.md)

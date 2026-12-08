@@ -31,7 +31,8 @@ HTTP / MCP / CLI  ->  door builds Principal (auth, tenancy)  ->  Ctx::new(&kerne
                   ->  door renders Value or Error (problem+json / JSON-RPC error / CLI JSON)
 ```
 
-Door details (MCP tools, `/api/openapi.json`, remote CLI): `doors.md`.
+Door details (MCP tools, `/api/openapi.json`, remote CLI): `doors.md`. Usage examples: `usage.md`.
+Writing plugins and hooks: `hooks.md`. Security: `security.md`. Deployment: `deployment.md`.
 
 Handlers get resources with `ctx.resource::<PgPool>()` / `ctx.resource::<Config>()` (the server
 registers both) and open a scoped transaction with `sotun_db::begin(&pool, &ctx.principal)`.
@@ -47,17 +48,19 @@ registers both) and open a scoped transaction with `sotun_db::begin(&pool, &ctx.
 - App (model) data: one schema per tenant, table `<app>_<model>`, plus RLS on `tenant_id` as
   defence in depth (D-003). Created lazily by `sotun-store`; see docs/api.md.
 
-## HTTP surface (M1)
+## HTTP surface
 
 | Route | Crate |
 |---|---|
-| `GET /healthz` | server |
+| `GET /healthz`, `GET /api/openapi.json` | server |
 | `POST /api/v1/auth/{signup,login,logout}`, `GET /api/v1/auth/me`, `GET/POST /api/v1/auth/tokens`, `DELETE /api/v1/auth/tokens/{id}` | auth |
 | `GET/POST /api/v1/tenants`, `GET /api/v1/t/{slug}`, `GET /api/v1/t/{slug}/members`, `PATCH/DELETE /api/v1/t/{slug}/members/{user_id}`, `POST /api/v1/t/{slug}/invites`, `POST /api/v1/invites/accept` | tenancy |
 | `GET /api/v1/t/{slug}/notifications?unread=`, `POST /api/v1/t/{slug}/notifications/{id}/read` | notify |
 | `GET /api/v1/t/{slug}/events?kinds=a,b` (SSE) | realtime |
-| `GET/POST/PATCH/DELETE /api/v1/t/{slug}/{app}/{model}[/{id}[/restore]]` (M2 REST CRUD, see docs/api.md) | server |
+| `GET/POST/PATCH/DELETE /api/v1/t/{slug}/{app}/{model}[/{id}[/restore]]` (REST CRUD, see `api.md` and `usage.md`) | server |
+| `GET /api/v1/t/{slug}/meta` (models, fields, views, workflows for the browser app) | server |
 | `GET /api/v1/capabilities`, `POST /api/v1/cap/{id}`, `POST /api/v1/t/{slug}/cap/{id}` | server |
+| `POST /mcp`, `POST /mcp/{slug}` (MCP over Streamable HTTP, stateless) | server |
 | everything else: `web/dist` (SPA fallback) when built | server |
 
 Auth: cookie `sotun_session` (web) or `Authorization: Bearer stn_…` (agents). Cookie-authenticated

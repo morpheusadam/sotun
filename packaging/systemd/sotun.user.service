@@ -1,0 +1,28 @@
+# Sotun, per-user service (no root needed). Installed by `packaging/install.sh --user` to
+# ~/.config/systemd/user/sotun.service.
+# Layout: ~/.local/share/sotun/{bin/sotun,apps,web/dist,data}   config: ~/.config/sotun/sotun.env
+[Unit]
+Description=Sotun application engine (user)
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/.local/share/sotun
+EnvironmentFile=%h/.config/sotun/sotun.env
+Environment=SOTUN_DATA_DIR=%h/.local/share/sotun/data SOTUN_APPS_DIR=%h/.local/share/sotun/apps
+ExecStartPre=%h/.local/share/sotun/bin/sotun migrate
+ExecStart=%h/.local/share/sotun/bin/sotun serve
+Restart=on-failure
+RestartSec=3
+UMask=0077
+
+# Hardening that works for an unprivileged user manager.
+NoNewPrivileges=yes
+PrivateTmp=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=default.target

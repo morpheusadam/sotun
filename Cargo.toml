@@ -73,3 +73,15 @@ opt-level = 3
 
 [profile.dev]
 debug = "line-tables-only"
+
+# Release build tuning (M7, D-M7P-01): thin LTO + 4 codegen units keeps a clean workspace release
+# build around 10 minutes on 4 cores while still inlining across crates; symbols are stripped
+# (a smaller binary and image). Panics unwind, so a panicking request task does not take the
+# whole server down (tokio catches it per task).
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+strip = "symbols"
+debug = false
+incremental = false

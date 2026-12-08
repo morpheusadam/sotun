@@ -151,7 +151,40 @@ pub fn build_kernel(cfg: &Config, pool: &PgPool) -> Result<Kernel> {
     b.build()
 }
 
+/// Runtime limits of the HTTP door, read from the environment (documented in `.env.example` and
+/// `docs/deployment.md`). Invalid or zero values fall back to the default.
+#[derive(Debug, Clone, Copy)]
+pub struct Limits {
+    /// `SOTUN_DB_POOL_MAX`: maximum connections of the runtime pool (default 20).
+    pub db_pool_max: u32,
+    /// `SOTUN_REQUEST_TIMEOUT_SECS`: time to produce a response (default 60); streams (SSE) are not cut.
+    pub request_timeout_secs: u64,
+    /// `SOTUN_BODY_LIMIT_BYTES`: largest accepted request body (default 8 MiB; import accepts 5 MB).
+    pub body_limit_bytes: usize,
+}
+
+impl Limits {
+    pub fn from_env() -> Self {
+        fn num<T: std::str::FromStr + PartialOrd + Default>(key: &str, default: T) -> T {
+            std::env::var(key)
+                .ok()
+                .and_then(|v| v.trim().parse::<T>().ok())
+                .filter(|v| *v > T::default())
+                .unwrap_or(default)
+        }
+        Self {
+            db_pool_max: num("SOTUN_DB_POOL_MAX", 20),
+            request_timeout_secs: num("SOTUN_REQUEST_TIMEOUT_SECS", 60),
+            body_limit_bytes: num("SOTUN_BODY_LIMIT_BYTES", 8 * 1024 * 1024),
+        }
+    }
+}
+
 pub fn router(state: AppState) -> Router {
+    router_with(state, Limits::from_env())
+}
+
+pub fn router_with(state: AppState, limits: Limits) -> Router {
     let api = Router::new()
         .route("/healthz", get(healthz))
         .route("/api/v1/capabilities", get(capabilities))
@@ -175,6 +208,11 @@ pub fn router(state: AppState) -> Router {
         api
     };
     app.layer(tower_http::trace::TraceLayer::new_for_http())
+        .layer(tower_http::timeout::TimeoutLayer::with_status_code(
+            axum::http::StatusCode::REQUEST_TIMEOUT,
+            std::time::Duration::from_secs(limits.request_timeout_secs),
+        ))
+        .layer(axum::extract::DefaultBodyLimit::max(limits.body_limit_bytes))
         .with_state(state)
 }
 
@@ -240,7 +278,8 @@ async fn call_tenant(
 
 /// Connect, build, bind and serve until Ctrl-C / SIGTERM. Does not migrate (see `sotun migrate`).
 pub async fn serve(cfg: Config) -> Result<()> {
-    let pool = sotun_db::connect(&cfg.database_url, 20).await?;
+    let limits = Limits::from_env();
+    let pool = sotun_db::connect(&cfg.database_url, limits.db_pool_max).await?;
     let kernel = build_kernel(&cfg, &pool)?;
     tracing::info!(
         capabilities = kernel.capabilities(Door::Internal).len(),
@@ -266,8 +305,14 @@ pub async fn serve(cfg: Config) -> Result<()> {
     let listener = tokio::net::TcpListener::bind(cfg.bind)
         .await
         .map_err(|e| sotun_types::Error::unavailable().detail(format!("bind {}: {e}", cfg.bind)))?;
-    tracing::info!(bind = %cfg.bind, "sotun listening");
-    axum::serve(listener, router(state))
+    tracing::info!(
+        bind = %cfg.bind,
+        db_pool_max = limits.db_pool_max,
+        request_timeout_secs = limits.request_timeout_secs,
+        body_limit_bytes = limits.body_limit_bytes,
+        "sotun listening"
+    );
+    axum::serve(listener, router_with(state, limits))
         .with_graceful_shutdown(shutdown())
         .await
         .map_err(|e| sotun_types::Error::internal().detail(e.to_string()))

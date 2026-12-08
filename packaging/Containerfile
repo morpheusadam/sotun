@@ -1,0 +1,56 @@
+# Sotun image: web build (node) + Rust build + small non-root runtime.
+#   podman build -f packaging/Containerfile -t sotun:latest .        (run from the repository root)
+# Runtime: debian-slim (glibc; the binary links only libc), user sotun (uid 10001), port 8700.
+# Needs a Postgres 16 reachable through SOTUN_DATABASE_URL / SOTUN_OWNER_DATABASE_URL, or
+# SOTUN_APP_PASSWORD + SOTUN_OWNER_PASSWORD + SOTUN_DB_HOST (see packaging/entrypoint.sh).
+ARG NODE_IMAGE=docker.io/library/node:22-bookworm-slim
+ARG RUST_IMAGE=docker.io/library/rust:1-bookworm
+ARG RUNTIME_IMAGE=docker.io/library/debian:bookworm-slim
+
+# ---- web app (React + Vite) -------------------------------------------------------------
+FROM ${NODE_IMAGE} AS web
+WORKDIR /src/web
+RUN npm install -g pnpm@12 --no-fund --no-audit
+COPY web/package.json web/pnpm-lock.yaml ./
+RUN pnpm install --frozen-lockfile
+COPY web/ ./
+RUN pnpm build
+
+# ---- engine (Rust) ----------------------------------------------------------------------
+FROM ${RUST_IMAGE} AS build
+ARG CARGO_BUILD_JOBS=4
+ENV CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS} CARGO_TERM_COLOR=never
+WORKDIR /src
+COPY Cargo.toml Cargo.lock ./
+COPY crates crates
+COPY migrations migrations
+COPY docs docs
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/src/target \
+    cargo build --release --locked -p sotun-cli \
+ && install -D target/release/sotun /out/sotun
+
+# ---- runtime ----------------------------------------------------------------------------
+FROM ${RUNTIME_IMAGE}
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl \
+ && rm -rf /var/lib/apt/lists/* \
+ && useradd --system --uid 10001 --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin sotun \
+ && install -d -o sotun -g sotun -m 0700 /data
+WORKDIR /app
+COPY --from=build /out/sotun /usr/local/bin/sotun
+COPY --from=web /src/web/dist /app/web/dist
+COPY apps /app/apps
+COPY packaging/entrypoint.sh /usr/local/bin/sotun-entrypoint
+ENV SOTUN_BIND=0.0.0.0:8700 \
+    SOTUN_ENV=prod \
+    SOTUN_DATA_DIR=/data \
+    SOTUN_APPS_DIR=/app/apps \
+    RUST_LOG=info,sqlx=warn,tower_http=info
+USER 10001:10001
+VOLUME ["/data"]
+EXPOSE 8700
+HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
+  CMD ["sh", "-c", "curl -fsS http://127.0.0.1:${SOTUN_BIND##*:}/healthz >/dev/null || exit 1"]
+ENTRYPOINT ["sotun-entrypoint"]
+CMD ["serve"]

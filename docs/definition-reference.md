@@ -9,7 +9,7 @@ apps/crm/
   app.yaml            # header (a model may also be written inline under `models:`)
   models/lead.yaml    # one model per file, file stem = model key
   policies.yaml       # permissions (sotun-authz)
-  views/*.yaml        # M5 (list, form, kanban, calendar)
+  views/*.yaml        # screens: list, form, kanban, calendar
   workflows/*.yaml    # state machines, one per model (M4)
   reports/*.yaml      # group-by reports (M4)
   notifications/*.yaml  # event -> notify rules (M4)
@@ -320,6 +320,65 @@ Every model gets two more capabilities.
   `import.too_large`, `import.bad_json`, `import.bad_csv`, `import.empty`.
 - A summary event `<app>.<model>.imported.v1` `{created, updated, failed, mode}` is emitted once.
 - The crate `sotun-io` holds the CSV/JSON parsing and writing (no database code).
+
+## views/<key>.yaml
+A view describes one screen of one model for UI clients. It does not change tables, capabilities or
+permissions: it only tells a client which fields to show and how. The web app reads the views
+through `GET /api/v1/t/{slug}/meta`; any other client (a mobile app, an agent) can use the same data.
+The file stem is the view key. Without a view file a model still gets a default list and form.
+
+```yaml
+# views/lead_list.yaml
+model: lead                     # required: a model of this app
+type: list                      # required: list | form | kanban | calendar
+title: { en: Leads, fa: سرنخ‌ها }
+columns: [name, company, stage, expected_value]
+sort: [-created_at]             # -field = descending
+filter: { stage: { ne: lost } } # filter language; fixed part of the screen
+search: [name, email]           # text fields the search box looks in
+```
+
+| Key | Used by | Meaning |
+|---|---|---|
+| `model` | all | The model key. Required. |
+| `type` | all | `list`, `form`, `kanban` or `calendar`. Required. |
+| `title` | all | Screen title, a string or a language map. |
+| `columns` | list, kanban, calendar | Fields to show (list columns, kanban card fields, calendar event labels). System columns such as `created_at` are allowed. |
+| `sort` | list | Field keys, `-field` for descending. Fields must be stored (not virtual computed). |
+| `filter` | all | Filter language, applied on top of the filters a user sets. Checked against the model. |
+| `group_by` | kanban (required), list | Field that makes the columns: `enum` or `ref` for kanban, `enum`, `ref` or `bool` elsewhere. |
+| `sections` | form | List of `{title, fields}` blocks; each block is a group of fields on the form. |
+| `search` | list | Text-like, stored fields the search box matches against. |
+| `date` | calendar (required) | A `date` or `datetime` field the events sit on. |
+
+```yaml
+# views/deal_kanban.yaml
+model: deal
+type: kanban
+group_by: stage
+columns: [name, company, amount]
+```
+
+```yaml
+# views/lead_form.yaml
+model: lead
+type: form
+sections:
+  - { title: { en: Lead }, fields: [name, company, source] }
+  - { title: { en: Value }, fields: [expected_value, close_date] }
+```
+
+Rules the validator enforces (`sotun validate`): `model` must exist; every field named in `columns`,
+`sort`, `search`, `sections`, `group_by` and `date` must exist (`definition.unknown_field`, with a
+"did you mean"); `sort` fields must be sortable (`definition.bad_sort`); `search` fields must be
+text (`definition.bad_search`); `group_by` must be an allowed type (`definition.bad_group_by`);
+a kanban without `group_by` or a calendar without `date` is `definition.view_requires`; `date` must be a date or datetime
+(`definition.bad_date_field`); unknown keys are rejected.
+
+In the `meta` answer the first view of each kind for a model replaces the built-in default
+(`<model>.list`, `<model>.form`, `<model>.kanban`); further views of the same kind are keyed
+`<model>.<view key>`. A list view links to the model's form view when there is one. Calendar views are
+validated and stored but are not yet part of the `meta` answer.
 
 ## Where behaviour files may live, and how they are checked
 `workflows/`, `reports/`, `notifications/` and `jobs/` hold one definition per file (the file stem is

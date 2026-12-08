@@ -1,0 +1,60 @@
+# Sotun + Postgres 16 for podman-compose / docker compose.
+#   cp packaging/.env.example packaging/.env     # then set the three passwords
+#   podman compose -f packaging/compose.yaml up -d --build        (or: docker compose ...)
+#   podman compose -f packaging/compose.yaml exec sotun sotun doctor
+# First start creates the roles and the database; the engine then applies its migrations itself.
+name: sotun
+
+services:
+  db:
+    image: docker.io/library/postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in packaging/.env}
+      SOTUN_OWNER_PASSWORD: ${SOTUN_OWNER_PASSWORD:?set SOTUN_OWNER_PASSWORD in packaging/.env}
+      SOTUN_APP_PASSWORD: ${SOTUN_APP_PASSWORD:?set SOTUN_APP_PASSWORD in packaging/.env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./postgres-init:/docker-entrypoint-initdb.d:ro,z
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    # No published port: only the engine talks to the database.
+
+  sotun:
+    image: ${SOTUN_IMAGE:-localhost/sotun:latest}
+    build:
+      context: ..
+      dockerfile: packaging/Containerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      SOTUN_DB_HOST: db
+      SOTUN_OWNER_PASSWORD: ${SOTUN_OWNER_PASSWORD:?set SOTUN_OWNER_PASSWORD in packaging/.env}
+      SOTUN_APP_PASSWORD: ${SOTUN_APP_PASSWORD:?set SOTUN_APP_PASSWORD in packaging/.env}
+      SOTUN_ENV: ${SOTUN_ENV:-prod}
+      SOTUN_PUBLIC_URL: ${SOTUN_PUBLIC_URL:-http://localhost:8700}
+      SOTUN_DB_POOL_MAX: ${SOTUN_DB_POOL_MAX:-20}
+      SOTUN_REQUEST_TIMEOUT_SECS: ${SOTUN_REQUEST_TIMEOUT_SECS:-60}
+      SOTUN_BODY_LIMIT_BYTES: ${SOTUN_BODY_LIMIT_BYTES:-8388608}
+    ports:
+      - "127.0.0.1:${SOTUN_PORT:-8700}:8700"
+    volumes:
+      - sotun-data:/data
+      # Your own app definitions instead of the reference apps baked into the image:
+      # - ../apps:/app/apps:ro,z
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  pgdata:
+  sotun-data:

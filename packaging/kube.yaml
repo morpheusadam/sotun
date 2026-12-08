@@ -1,0 +1,117 @@
+# Sotun + Postgres 16 as one pod for `podman kube play` (also valid for a Kubernetes cluster).
+#   1. Build the image:   podman build -f packaging/Containerfile -t localhost/sotun:latest .
+#   2. Replace the three CHANGE_ME values below (use `openssl rand -hex 24` for each; hex keeps the
+#      passwords URL-safe).
+#   3. podman kube play packaging/kube.yaml            (stop: podman kube down packaging/kube.yaml)
+# The pod publishes 127.0.0.1:8700; put a TLS reverse proxy in front for real use.
+# Both containers share the pod network, so the engine reaches Postgres on 127.0.0.1.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: sotun-secrets
+type: Opaque
+stringData:
+  postgres-password: CHANGE_ME
+  owner-password: CHANGE_ME
+  app-password: CHANGE_ME
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: sotun-pg-init
+data:
+  01-sotun-roles.sh: |
+    #!/bin/bash
+    # Runs once, when the Postgres data directory is first created (docker-entrypoint-initdb.d).
+    # Mirrors tools/setup_db.sh: two login roles (neither can bypass row level security), the database
+    # owned by sotun_owner, and no default rights for PUBLIC.
+    set -euo pipefail
+    : "${SOTUN_OWNER_PASSWORD:?set SOTUN_OWNER_PASSWORD}" "${SOTUN_APP_PASSWORD:?set SOTUN_APP_PASSWORD}"
+    DB=${SOTUN_DB_NAME:-sotun}
+
+    psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname postgres -v owner_pw="$SOTUN_OWNER_PASSWORD" -v app_pw="$SOTUN_APP_PASSWORD" -v db="$DB" <<SQL
+    create role sotun_owner with login nobypassrls password :owner_pw;
+    create role sotun_app   with login nobypassrls password :app_pw;
+    create database :"db" owner sotun_owner;
+    revoke all on database :"db" from public;
+    grant connect on database :"db" to sotun_app;
+    SQL
+    psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$DB" <<SQL
+    revoke create on schema public from public;
+    SQL
+    echo "sotun: roles sotun_owner and sotun_app and database $DB created"
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: sotun-pgdata
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: sotun-data
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: sotun
+  labels:
+    app: sotun
+spec:
+  containers:
+    - name: db
+      image: docker.io/library/postgres:16
+      env:
+        - name: POSTGRES_PASSWORD
+          valueFrom: { secretKeyRef: { name: sotun-secrets, key: postgres-password } }
+        - name: SOTUN_OWNER_PASSWORD
+          valueFrom: { secretKeyRef: { name: sotun-secrets, key: owner-password } }
+        - name: SOTUN_APP_PASSWORD
+          valueFrom: { secretKeyRef: { name: sotun-secrets, key: app-password } }
+      volumeMounts:
+        - { name: pgdata, mountPath: /var/lib/postgresql/data }
+        - { name: pg-init, mountPath: /docker-entrypoint-initdb.d, readOnly: true }
+      readinessProbe:
+        exec: { command: ["pg_isready", "-U", "postgres", "-d", "postgres"] }
+        periodSeconds: 5
+    - name: sotun
+      image: localhost/sotun:latest
+      imagePullPolicy: Never
+      ports:
+        - { containerPort: 8700, hostPort: 8700, hostIP: 127.0.0.1 }
+      env:
+        - { name: SOTUN_DB_HOST, value: 127.0.0.1 }
+        - { name: SOTUN_ENV, value: prod }
+        - { name: SOTUN_PUBLIC_URL, value: "http://localhost:8700" }
+        - name: SOTUN_OWNER_PASSWORD
+          valueFrom: { secretKeyRef: { name: sotun-secrets, key: owner-password } }
+        - name: SOTUN_APP_PASSWORD
+          valueFrom: { secretKeyRef: { name: sotun-secrets, key: app-password } }
+      volumeMounts:
+        - { name: data, mountPath: /data }
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities: { drop: [ALL] }
+      readinessProbe:
+        httpGet: { path: /healthz, port: 8700 }
+        initialDelaySeconds: 5
+        periodSeconds: 10
+  volumes:
+    - name: pgdata
+      persistentVolumeClaim: { claimName: sotun-pgdata }
+    - name: data
+      persistentVolumeClaim: { claimName: sotun-data }
+    - name: pg-init
+      configMap:
+        name: sotun-pg-init
+        defaultMode: 0755
