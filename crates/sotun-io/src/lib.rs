@@ -103,7 +103,8 @@ fn needs_guard(s: &str) -> bool {
     let mut it = s.chars();
     match it.next() {
         Some('=' | '@' | '\t' | '\r') => true,
-        Some('+' | '-') => !matches!(it.next(), Some(c) if c.is_ascii_digit() || c == '.'),
+        // a plain signed number (`-2`, `+1.50`) is data; `+1+cmd|...` is a formula
+        Some('+' | '-') => !is_decimal(s),
         _ => false,
     }
 }

@@ -1,0 +1,72 @@
+# Test fixture (M7): a small shop app that exercises money, computed fields, a workflow, a report,
+# a restrict reference, unique values and a model without soft delete. Used by the model, store
+# and server tests; do not use it as a template (see apps/ for real apps).
+app: shop
+version: 0.1.0
+title: { en: Shop }
+models:
+  customer:
+    title: { en: Customer }
+    display: name
+    fields:
+      name:         { type: string, required: true, max: 100 }
+      email:        { type: email, unique: true }
+      credit_limit: { type: money, scale: 2, min: 0 }
+      vip:          { type: bool, default: false }
+      secret_note:  { type: text }
+  order:
+    title: { en: Order }
+    display: number
+    sort: [number]
+    constraints:
+      - name: subtotal_not_negative
+        check: { subtotal: { gte: 0 } }
+    fields:
+      number:    { type: string, required: true, max: 40, unique: true }
+      customer:  { type: ref, to: customer, on_delete: restrict, required: true }
+      status:    { type: enum, values: [draft, placed, paid, cancelled], default: draft, readonly: true, index: true }
+      subtotal:  { type: money, scale: 2, min: 0 }
+      tax_rate:  { type: decimal, scale: 2, min: 0, max: 100 }
+      total:     { type: money, scale: 2, compute: "round(coalesce(subtotal, 0) * (1 + coalesce(tax_rate, 0) / 100), 2)", stored: true }
+      placed_on: { type: date }
+      due_on:    { type: date, compute: "placed_on + 30", stored: true }
+      label:     { type: string, compute: "concat(number, ' / ', status)" }
+      note:      { type: text }
+  tag:
+    title: { en: Tag }
+    archive: false
+    fields:
+      name: { type: string, required: true, max: 40, unique: true }
+workflows:
+  order:
+    model: order
+    field: status
+    title: { en: Order flow }
+    final: [paid, cancelled]
+    transitions:
+      place:
+        title: { en: Place }
+        from: draft
+        to: placed
+        guard: { subtotal: { gt: 0 } }
+        guard_message: { en: The order needs a subtotal }
+        set: { placed_on: "=today()" }
+      pay:
+        title: { en: Pay }
+        from: placed
+        to: paid
+      cancel:
+        title: { en: Cancel }
+        from: [draft, placed]
+        to: cancelled
+reports:
+  sales_by_status:
+    model: order
+    title: { en: Sales by status }
+    group_by: [status]
+    measures:
+      orders: { op: count }
+      value:  { op: sum, field: total }
+      biggest: { op: max, field: total }
+    sort: [status]
+    totals: true

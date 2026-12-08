@@ -1541,6 +1541,7 @@ dependencies = [
  "serde_yaml",
  "sotun-kernel",
  "sotun-types",
+ "uuid",
 ]
 
 [[package]]

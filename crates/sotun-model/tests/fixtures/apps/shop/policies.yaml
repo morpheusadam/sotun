@@ -1,0 +1,21 @@
+permit:
+  - roles: [member]
+    capabilities:
+      - "shop.customer.list"
+      - "shop.customer.get"
+      - "shop.customer.create"
+      - "shop.customer.update"
+    fields: { deny: [secret_note] }
+  - roles: [member]
+    capabilities:
+      - "shop.order.list"
+      - "shop.order.get"
+      - "shop.order.create"
+      - "shop.order.update"
+      - "shop.order.place"
+      - "shop.report.*"
+  - roles: [shop.manager]
+    capabilities: ["shop.*"]
+forbid:
+  - roles: [shop.intern]
+    capabilities: ["shop.*.delete"]
