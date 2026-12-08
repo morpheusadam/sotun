@@ -111,7 +111,7 @@ tenant_id = sotun.tid()
 
 واحد systemd همراه پروژه (`packaging/systemd/sotun.service`) سرویس را با کاربر بدون امتیاز اجرا می‌کند و `NoNewPrivileges`، `ProtectSystem=strict` (فقط `/var/lib/sotun` نوشتنی است)، `ProtectHome`، `PrivateTmp`، `PrivateDevices`، حفاظت هسته و cgroup، پالایه‌ی فراخوانی سیستمی (`@system-service` بدون `@privileged` و `@resources`)، بدون هیچ capability و `MemoryDenyWriteExecute` دارد. `UMask=0077` فایل‌ها را خصوصی نگه می‌دارد. نتیجه را با `systemd-analyze security sotun` بسنجید.
 
-`MemoryDenyWriteExecute` کامپایل JIT را می‌بندد. اگر بعداً زمان اجرای WASM اضافه کردید که حافظه‌ی نوشتنی-اجرایی می‌خواهد، همین یک خط را خاموش کنید.
+`MemoryDenyWriteExecute` کامپایل JIT را می‌بندد. افزونه‌های WASM به‌طور پیش‌فرض روی مفسر Pulley اجرا می‌شوند و همین خط را نگه می‌دارند؛ فقط اگر `SOTUN_WASM_BACKEND=native` (JIT) بگذارید باید آن را خاموش کنید. مدل امنیتی افزونه‌ها در `plugins.md` آمده.
 
 ایمیج کانتینر با کاربر غیر root اجرا می‌شود؛ فایل compose هم `read_only: true`، `cap_drop: ALL` و `no-new-privileges` را اضافه می‌کند.
 

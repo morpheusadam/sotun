@@ -370,6 +370,10 @@ sections:
 
 در پاسخ `meta` نخستین نمای هر نوع برای یک مدل جای پیش‌فرض داخلی را می‌گیرد (`<model>.list`، `<model>.form`، `<model>.kanban`)؛ نماهای بعدیِ همان نوع با کلید `<model>.<view key>` می‌آیند. نمای فهرست به نمای فرم مدل پیوند می‌خورد، اگر باشد. نماهای تقویم اعتبارسنجی و ذخیره می‌شوند، ولی هنوز در پاسخ `meta` نیستند.
 
+## plugins/&lt;key&gt;.yaml (M8)
+
+افزونه‌ی WASM در جعبه‌شنی که پیش یا پس از نوشتن روی مدل یا گذار گردش‌کار اجرا می‌شود. کلیدها: `title`، `module` (فایل `.wasm` یا `.wat` در همان پوشه‌ی `plugins/`)، `abi` (فقط `1`)، `on_failure` (`abort` یا `skip`)، `limits` (`fuel`، `timeout_ms`، `memory_mb`، `max_reads`)، `reads` (مدل‌های همین برنامه)، `errors` (کد `plugin.*` با ترجمه) و `hooks` (هر کدام `model`، `on`، `phase`، `run`، `writes`). شرح کامل، ABI و نمونه در `plugins.md`.
+
 ## پرونده‌های رفتار: کجا می‌نشینند و چطور بررسی می‌شوند
 
 `workflows/`، `reports/`، `notifications/` و `jobs/` برای هر تعریف یک پرونده دارند (نام پرونده کلید است). همین نقشه‌ها را می‌شود درون‌خطی در `app.yaml` زیر `workflows:`، `reports:`، `notifications:` و `jobs:` هم نوشت؛ کلیدی که در هر دو جا باشد `definition.duplicate_<kind>` است. `sotun validate` همه‌ی مشکل‌ها را یک‌جا با مسیر پرونده و راهنما گزارش می‌کند. کدها بر اساس حوزه:
@@ -381,5 +385,6 @@ sections:
 | گزارش | `report.bad_field`، `bad_group`، `bad_bucket`، `bad_sort`، `bad_limit`، `no_measures`، `missing_field`، `duplicate_column`، `model_named_report` |
 | اعلان | `notification.bad_event`، `bad_recipient`، `no_recipients`، `bad_placeholder` |
 | کار زمان‌بندی‌شده | `job.bad_schedule`، `bad_capability`، `unknown_capability`، `bad_input` |
+| افزونه | `plugin.bad_abi`، `bad_module_path`، `module_invalid`، `bad_limit`، `unknown_model`، `duplicate_read`، `bad_error_code`، `empty_message`، `no_hooks`، `too_many_hooks`، `duplicate_hook`، `bad_export`، `unknown_event`، `unknown_field`، `field_not_writable`، `writes_after`، `writes_unsupported`، `duplicate_write` |
 
 </div>
