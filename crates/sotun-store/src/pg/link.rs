@@ -469,14 +469,19 @@ pub(super) async fn rollup_parents(
     Ok(out)
 }
 
-/// Refresh the roll-ups of the given parents (once each).
+/// A row changed as a side effect of another write (roll-up, inherited field), with the fields
+/// that changed: the caller logs it for sync like any other update (ARC-6).
+pub(super) type Touched = Vec<(ModelRef, Uuid, Vec<String>)>;
+
+/// Refresh the roll-ups of the given parents (once each). Returns the parents whose totals changed.
 pub(super) async fn settle(
     store: &PgStore,
     tx: &mut Tx,
     schema: &str,
     child: &ModelRef,
     parents: Vec<(ModelRef, Uuid)>,
-) -> Result<()> {
+) -> Result<Touched> {
+    let mut touched = vec![];
     let mut seen: HashSet<(ModelRef, Uuid)> = HashSet::new();
     for (pm, pid) in parents {
         if !seen.insert((pm.clone(), pid)) {
@@ -497,13 +502,22 @@ pub(super) async fn settle(
                 .await?;
             let mut binds: Vec<Typed> = vec![];
             let idp = uid(&mut binds, pid);
-            let sql = sql.replace("$ID", &idp);
-            apply(sqlx::query(AssertSqlSafe(sql)), &binds)
-                .execute(tx.conn())
+            // the update only matches when a total really changed
+            let sql = format!("{} returning r.\"id\"", sql.replace("$ID", &idp));
+            let changed = apply(sqlx::query(AssertSqlSafe(sql)), &binds)
+                .fetch_optional(tx.conn())
                 .await?;
+            if changed.is_some() {
+                let names = rollups_from(&store.catalog, child)
+                    .into_iter()
+                    .filter(|(m, _, _)| *m == pm)
+                    .map(|(_, f, _)| f)
+                    .collect();
+                touched.push((pm, pid, names));
+            }
         }
     }
-    Ok(())
+    Ok(touched)
 }
 
 /// After a parent write: copy changed inherited fields into its children.
@@ -514,7 +528,8 @@ pub(super) async fn propagate(
     parent: &ModelRef,
     pid: Uuid,
     changed: &[String],
-) -> Result<()> {
+) -> Result<Touched> {
+    let mut touched = vec![];
     for (cref, pd) in children_of(store, parent) {
         let pairs: Vec<(&String, &String)> = pd
             .inherit
@@ -527,11 +542,16 @@ pub(super) async fn propagate(
         let sql = store.inherit_sql(schema, parent, &cref, pd, &pairs, true, false)?;
         let mut binds: Vec<Typed> = vec![];
         let idp = uid(&mut binds, pid);
-        apply(sqlx::query(AssertSqlSafe(sql.replace("$ID", &idp))), &binds)
-            .execute(tx.conn())
+        let sql = format!("{} returning c.\"id\"", sql.replace("$ID", &idp));
+        let rows = apply(sqlx::query(AssertSqlSafe(sql)), &binds)
+            .fetch_all(tx.conn())
             .await?;
+        let names: Vec<String> = pairs.iter().map(|(c, _)| (*c).clone()).collect();
+        for r in rows {
+            touched.push((cref.clone(), r.try_get::<Uuid, _>(0)?, names.clone()));
+        }
     }
-    Ok(())
+    Ok(touched)
 }
 
 /// The child models (same app) whose `parent:` points at `parent`.
