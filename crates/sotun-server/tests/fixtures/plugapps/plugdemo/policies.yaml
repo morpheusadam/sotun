@@ -1,0 +1,11 @@
+permit:
+  - roles: [member]
+    capabilities:
+      - "plugdemo.item.*"
+      - "plugdemo.crash.*"
+      - "plugdemo.trap.*"
+      - "plugdemo.soft.*"
+  - roles: [plugdemo.staff]
+    capabilities:
+      - "plugdemo.product.*"
+      - "plugdemo.vault.*"
