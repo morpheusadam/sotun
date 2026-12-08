@@ -27,11 +27,13 @@ pub mod ddl;
 pub mod names;
 mod pg;
 pub mod sql;
+mod sqlite;
 
 pub use aggregate::{AggregateResult, AggregateSpec, GroupSpec, MeasureSpec};
 pub use catalog::{Catalog, ModelRef};
 pub use ddl::{Plan, Step, StepKind, plan_fresh};
 pub use pg::PgStore;
+pub use sqlite::SqliteStore;
 
 /// One record as a JSON object.
 pub type Record = serde_json::Map<String, Value>;
