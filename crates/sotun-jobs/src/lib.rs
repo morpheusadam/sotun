@@ -24,7 +24,7 @@ use sqlx::PgPool;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+#[derive(Debug, Clone, Serialize)]
 pub struct Job {
     pub id: Uuid,
     pub tenant_id: Option<Uuid>,
@@ -32,6 +32,20 @@ pub struct Job {
     pub payload: Value,
     pub attempts: i32,
     pub max_attempts: i32,
+}
+
+impl<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow> for Job {
+    fn from_row(row: &'r sqlx::postgres::PgRow) -> Result<Self, sqlx::Error> {
+        use sqlx::Row as _;
+        Ok(Self {
+            id: row.try_get("id")?,
+            tenant_id: row.try_get("tenant_id")?,
+            kind: row.try_get("kind")?,
+            payload: row.try_get("payload")?,
+            attempts: row.try_get("attempts")?,
+            max_attempts: row.try_get("max_attempts")?,
+        })
+    }
 }
 
 pub type JobHandler = Arc<dyn Fn(PgPool, Job) -> BoxFuture<'static, Result<()>> + Send + Sync>;

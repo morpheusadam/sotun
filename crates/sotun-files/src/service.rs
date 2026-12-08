@@ -11,7 +11,7 @@ use crate::config::{Backend, FilesConfig};
 use crate::s3::{S3Store, sha256_hex};
 use crate::store::{FileStore, LocalDiskStore};
 
-#[derive(Debug, Clone, sqlx::FromRow)]
+#[derive(Debug, Clone)]
 struct Row {
     id: Uuid,
     storage_key: String,
@@ -20,6 +20,21 @@ struct Row {
     size: i64,
     sha256: String,
     created_at: OffsetDateTime,
+}
+
+impl<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow> for Row {
+    fn from_row(row: &'r sqlx::postgres::PgRow) -> Result<Self, sqlx::Error> {
+        use sqlx::Row as _;
+        Ok(Self {
+            id: row.try_get("id")?,
+            storage_key: row.try_get("storage_key")?,
+            name: row.try_get("name")?,
+            content_type: row.try_get("content_type")?,
+            size: row.try_get("size")?,
+            sha256: row.try_get("sha256")?,
+            created_at: row.try_get("created_at")?,
+        })
+    }
 }
 
 /// What clients see (and what a model `file` field stores).

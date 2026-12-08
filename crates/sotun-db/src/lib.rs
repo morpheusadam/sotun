@@ -105,7 +105,29 @@ pub async fn connect_with(url: &str, max_connections: u32, t: &DbTimeouts) -> Re
 /// backfill) must not be cut by the runtime limit. The setting is reset afterwards so the
 /// connection goes back to the pool with the normal timeout.
 pub async fn migrate(owner_pool: &PgPool) -> Result<()> {
-    migrate_with(owner_pool, &sqlx::migrate!("../../migrations")).await
+    migrate_with(owner_pool, &migrator()).await
+}
+
+include!(concat!(env!("OUT_DIR"), "/migrations.rs"));
+
+/// The platform migrations, embedded at build time by `build.rs` (D-PERF-3). Same versions,
+/// descriptions and checksums as `sqlx::migrate!` produced, without its proc-macro.
+pub fn migrator() -> sqlx::migrate::Migrator {
+    use sqlx::migrate::{Migration, MigrationType, Migrator};
+    Migrator::with_migrations(
+        MIGRATIONS
+            .iter()
+            .map(|&(version, description, sql)| {
+                Migration::new(
+                    version,
+                    std::borrow::Cow::Borrowed(description),
+                    MigrationType::Simple,
+                    sqlx::SqlStr::from_static(sql),
+                    sql.starts_with("-- no-transaction"),
+                )
+            })
+            .collect(),
+    )
 }
 
 /// [`migrate`] with an explicit migrator (tests).
@@ -176,14 +198,39 @@ pub async fn begin_scoped(
     user_id: Option<Uuid>,
     tenant_id: Option<Uuid>,
 ) -> Result<Tx> {
-    let mut inner = pool.begin().await?;
-    sqlx::query(
-        "select set_config('sotun.user_id', $1, true), set_config('sotun.tenant_id', $2, true)",
-    )
-    .bind(user_id.map(|u| u.to_string()).unwrap_or_default())
-    .bind(tenant_id.map(|t| t.to_string()).unwrap_or_default())
-    .execute(&mut *inner)
-    .await?;
+    begin_inner(pool, user_id, tenant_id, None).await
+}
+
+/// [`begin`] plus a transaction-local `statement_timeout` (milliseconds), set in the same round
+/// trip as the scope.
+pub async fn begin_with_timeout(pool: &PgPool, p: &Principal, timeout_ms: u32) -> Result<Tx> {
+    begin_inner(pool, p.user_id, p.tenant_id, Some(timeout_ms)).await
+}
+
+/// `BEGIN` and the transaction-local scope in one simple-query round trip (D-PERF-1). The values
+/// are inlined: they are only ever a `Uuid`'s canonical text and an integer, so no quoting is
+/// needed and no caller text reaches the SQL. `set_config(.., true)` keeps them local to this
+/// transaction, so a pooled connection never carries one request's scope into the next.
+async fn begin_inner(
+    pool: &PgPool,
+    user_id: Option<Uuid>,
+    tenant_id: Option<Uuid>,
+    timeout_ms: Option<u32>,
+) -> Result<Tx> {
+    let mut sql = String::with_capacity(200);
+    sql.push_str("BEGIN; SELECT set_config('sotun.user_id', '");
+    if let Some(u) = user_id {
+        sql.push_str(&u.hyphenated().to_string());
+    }
+    sql.push_str("', true), set_config('sotun.tenant_id', '");
+    if let Some(t) = tenant_id {
+        sql.push_str(&t.hyphenated().to_string());
+    }
+    sql.push_str("', true)");
+    if let Some(ms) = timeout_ms {
+        sql.push_str(&format!(", set_config('statement_timeout', '{ms}', true)"));
+    }
+    let inner = pool.begin_with(sqlx::AssertSqlSafe(sql)).await?;
     Ok(Tx {
         inner,
         user_id,

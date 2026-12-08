@@ -1,5 +1,25 @@
 # Status
 
+## Performance Phase 0 (2026-12-09, D-PERF-1..6, branch `perf/phase0`)
+
+Measured on the 4-core Fedora host with Sarbast as the load (`sotun-apps/perf/RESULTS.md` has every number):
+
+| Measure | Before | After |
+|---|---|---|
+| CRUD get: SQL statements / release p50 | 12 / 2.2 ms | 4 / 0.7 ms |
+| CRUD list of 50, c=16 | 1,496 rps | 2,486 rps |
+| CRUD get, c=16 | 2,842 rps | 9,153 rps |
+| `auth/me`, `ping`: SQL statements | 2, 7 | 0, 0 |
+| `journal.post`: statements / p50 / c=8 throughput | 164 / 47.3 ms / 31.5 per s | 139 / 42.6 ms / 53.3 per s |
+| Cold dev build, `sotun-cli` (with plugins / without) | 117.2 s | 98.0 s / 55.9 s |
+| Cold dev build, `sarbast-server` | 119.9 s | 58.5 s (26.3 s with a warm sccache) |
+| Sarbast warm gate (`check.sh`) | 27.6 s | 19.0 s |
+
+Sotun gate: 534 tests through nextest, all green. The per-request auth cache keeps every check
+(revocation, membership, token pin, cross-workspace) and has its own tests (`tests/auth_cache.rs`).
+`journal.post` still pays one transaction per store call and the `sync_state` row lock; that is
+Phase 1 (unit of work, sync only for `sync: true` models, counters).
+
 ## Current state (2026-12-08, M8 and the SEC fixes integrated on `main`)
 
 M1-M7 built the PostgreSQL server edition: one definition language, REST, MCP and CLI doors, workflows, computed fields, reports, import/export, the web UI kit and three reference apps. M8 adds most of the pillars of [VISION.md](VISION.md) on top of it. Six M8 branches (`m8/sqlite`, `m8/sync`, `m8/wasm`, `m8/ai-app`, `m8/dev`, `m8/batteries`) were merged into `m8/integrate` on top of parent links and roll-ups (D-M8-13). The SQLite port of parent links was finished there (D-M8-INT-2), and the result was fast-forwarded to `main` (D-M8-INT-1).

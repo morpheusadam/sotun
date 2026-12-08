@@ -6,6 +6,12 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+default = ["plugins"]
+plugins = ["sotun-server/plugins"]
+# SQLite edition of the record store (not used by the server binary yet).
+sqlite = ["sotun-store/sqlite"]
+
 [[bin]]
 name = "sotun"
 path = "src/main.rs"

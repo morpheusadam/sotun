@@ -367,6 +367,8 @@ pub fn router_with(state: AppState, limits: Limits) -> Router {
 
 /// [`router_with`] serving the built web app from `web` (the fallback when it has an `index.html`).
 pub fn router_with_web(state: AppState, limits: Limits, web: &Path) -> Router {
+    // Start the auth cache listener now rather than on the first request (D-PERF-4).
+    let _ = sotun_auth::cache::for_pool(&state.pool);
     let api = Router::new()
         .route("/healthz", get(healthz))
         .route("/api/v1/capabilities", get(capabilities))

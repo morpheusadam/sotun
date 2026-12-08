@@ -6,8 +6,12 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+# The wasmtime runtime (D-PERF-2). Off by default: without it `Runtime::new` returns an error.
+runtime = ["dep:wasmtime"]
+
 [dependencies]
-wasmtime.workspace = true
+wasmtime = { workspace = true, optional = true }
 serde_json.workspace = true
 tokio.workspace = true
 futures-util.workspace = true
@@ -16,3 +20,11 @@ tracing.workspace = true
 
 [dev-dependencies]
 tokio.workspace = true
+
+[[test]]
+name = "adversarial"
+required-features = ["runtime"]
+
+[[test]]
+name = "runtime"
+required-features = ["runtime"]

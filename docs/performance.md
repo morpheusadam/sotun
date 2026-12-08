@@ -37,6 +37,55 @@ Reading the table:
   than reads. Import is slower per row than single creates because each row also commits alone, by
   design (see `definition-reference.md`, Import and export).
 
+## Per-request cost (2026-12-09, D-PERF-1..6)
+
+Measured with Sarbast on the same 4-core host (release build, private PostgreSQL 18 with
+`pg_stat_statements`, `sotun-apps/perf/bench_runtime.py`), before and after the Phase 0 changes:
+
+| Request | SQL statements before → after | p50 before → after | Throughput c=16 before → after |
+|---|---|---|---|
+| CRUD get (one record) | 12 → 4 | 2.2 ms → 0.7 ms | 2,842 → 9,153 rps |
+| CRUD list (50 rows) | 12 → 4 | 3.3 ms → 1.7 ms | 1,496 → 2,486 rps |
+| `auth/me` | 2 → 0 | 0.8 ms → 0.1 ms | |
+| Capability call (`ping`) | 7 → 0 | 1.3 ms → 0.2 ms | |
+
+Where the statements went:
+
+- **Transaction start** is one round trip: `BEGIN; SELECT set_config(...)` with the RLS GUCs and the
+  statement timeout in the same simple query (D-PERF-1).
+- **Credential and workspace checks** are cached per database (D-PERF-4). Only positive answers
+  are cached. The cache is live only while a `LISTEN sotun_auth_cache` connection is up, and
+  triggers (migration `0090`) notify it whenever a session, API token, user, workspace or
+  membership changes, whoever changed it. If that connection drops, the cache switches itself off
+  until it is back. A credential's expiry is checked on every hit, and entries expire after
+  `SOTUN_AUTH_CACHE_TTL_MS`. The one cost: a revocation made by another server instance (or by
+  raw SQL) takes effect when its notification arrives, normally well under a millisecond after the
+  commit, instead of at the commit itself. `last_seen_at` / `last_used_at` are refreshed on a
+  cache miss, so they can lag by up to the TTL.
+
+## Building and testing faster (D-PERF-2, D-PERF-5, D-PERF-6)
+
+- `sotun-server` and `sotun-engine` compile wasmtime only with their `plugins` feature, so an app
+  that ships no WASM plugin skips it. `sotun-cli` turns `plugins` on by default.
+- `tools/check.sh` runs the tests with `cargo-nextest` in parallel (`cargo install cargo-nextest`;
+  it falls back to `cargo test`). `SOTUN_TEST_THREADS` caps the parallelism.
+- On a shared build host, turn on the shared compile cache per shell (opt-in, D-PERF-5):
+
+  ```sh
+  export RUSTC_WRAPPER="$HOME/.local/bin/sccache"   # cache in ~/.cache/sccache
+  ```
+
+  Measured on Sarbast (dev, `-j 4`): cold build 58.5 s; first build with an empty cache 66.1 s;
+  a fresh target dir with a warm cache 26.3 s. It is not set in `~/.cargo/config.toml` because a
+  global change alters the fingerprints of every existing target dir and forces a full rebuild.
+  The `mold` linker saved only about 3 s and, being a `RUSTFLAGS` change, splits the cache key, so
+  it is not recommended together with sccache. Keep one target dir per worktree.
+- Test databases skip the WAL flush (`options=-c synchronous_commit=off` in `tools/test_db.sh`,
+  D-PERF-6), and a new workspace's DDL goes to the server as one batch per app, inside the same
+  transaction. Sarbast's warm gate went from 27.6 s to about 20 s on an idle host (25 s with other
+  builds running); most of what is left is one fresh workspace per test, which is the isolation the
+  tests rely on.
+
 ## Settings that matter
 
 | Setting | Default | What it does |
@@ -44,6 +93,7 @@ Reading the table:
 | `SOTUN_DB_POOL_MAX` | 20 | Maximum connections the server opens to PostgreSQL. |
 | `SOTUN_REQUEST_TIMEOUT_SECS` | 60 | A request that takes longer is answered with `408`. |
 | `SOTUN_BODY_LIMIT_BYTES` | 8388608 (8 MiB) | Largest request body. A bigger one is refused with `400 request.invalid_json` (not 413: the shared JSON extractor reports every body failure the same way). |
+| `SOTUN_AUTH_CACHE_TTL_MS` | 30000 | How long a cached credential or workspace answer may be reused (D-PERF-4). `0` turns the cache off. |
 | DB acquire timeout | 5 s, fixed | Waiting for a free connection longer than this fails the request. |
 | Statement timeout | 15 s, fixed | Applied to every transaction by the store. |
 

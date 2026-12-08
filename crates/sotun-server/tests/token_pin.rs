@@ -313,6 +313,9 @@ async fn last_used_at_is_written_at_most_every_five_minutes() {
         .await
         .unwrap();
     let stale = read().await.unwrap();
+    // The refresh happens on a lookup that reaches the database: a cached credential (D-PERF-4)
+    // is served for at most the cache TTL, so empty the cache as its expiry would.
+    sotun_auth::cache::invalidate(&h.pool);
     sotun_auth::service::resolve_bearer(&h.pool, &token)
         .await
         .expect("third lookup");

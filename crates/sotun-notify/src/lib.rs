@@ -25,7 +25,7 @@ use sqlx::PgPool;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Notification {
     pub id: Uuid,
     pub tenant_id: Uuid,
@@ -38,6 +38,23 @@ pub struct Notification {
     pub read_at: Option<OffsetDateTime>,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
+}
+
+impl<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow> for Notification {
+    fn from_row(row: &'r sqlx::postgres::PgRow) -> Result<Self, sqlx::Error> {
+        use sqlx::Row as _;
+        Ok(Self {
+            id: row.try_get("id")?,
+            tenant_id: row.try_get("tenant_id")?,
+            user_id: row.try_get("user_id")?,
+            channel: row.try_get("channel")?,
+            title: row.try_get("title")?,
+            body: row.try_get("body")?,
+            data: row.try_get("data")?,
+            read_at: row.try_get("read_at")?,
+            created_at: row.try_get("created_at")?,
+        })
+    }
 }
 
 /// An outbound delivery channel.

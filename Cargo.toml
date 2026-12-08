@@ -19,7 +19,7 @@ tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.7", features = ["trace", "fs", "cors", "request-id", "timeout", "limit", "util"] }
 
 # database (runtime queries only: no compile-time DB needed)
-sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "postgres", "sqlite", "uuid", "time", "json", "macros", "migrate"] }
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "postgres", "uuid", "time", "json", "migrate"] }
 
 # data
 serde = { version = "1", features = ["derive"] }

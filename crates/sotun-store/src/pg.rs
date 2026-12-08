@@ -35,7 +35,7 @@ mod aggregate;
 mod link;
 mod provision;
 
-const STATEMENT_TIMEOUT_MS: &str = "15000";
+const STATEMENT_TIMEOUT_MS: u32 = 15_000;
 
 pub struct PgStore {
     pool: PgPool,
@@ -192,6 +192,7 @@ impl PgStore {
         let mut touched: Vec<String> = vec![];
         let mut done: HashMap<String, Vec<String>> = HashMap::new();
         let mut kept: Vec<(String, String)> = vec![];
+        let mut batch: Vec<&ddl::Step> = vec![];
         for s in &plan.steps {
             match s.kind {
                 StepKind::Notice => {
@@ -210,10 +211,7 @@ impl PgStore {
             if dry_run {
                 continue;
             }
-            sqlx::query(AssertSqlSafe(s.sql.clone()))
-                .execute(&mut *tx)
-                .await
-                .map_err(|e| fail(&s.summary, e))?;
+            batch.push(s);
             if !touched.contains(&s.app) {
                 touched.push(s.app.clone());
             }
@@ -224,6 +222,27 @@ impl PgStore {
         if dry_run {
             tx.rollback().await?;
             return Ok(plan);
+        }
+        // The steps of one app go to the server as one simple-protocol batch (D-PERF-6): a new
+        // workspace runs a few hundred DDL statements, and one round trip per app instead of one
+        // prepared statement each makes provisioning several times cheaper. It is the same single
+        // transaction, so a failure still rolls every step back; the error names the app, and the
+        // database message names the object.
+        for chunk in batch.chunk_by(|a, b| a.app == b.app) {
+            let sql = chunk
+                .iter()
+                .map(|s| s.sql.as_str())
+                .collect::<Vec<_>>()
+                .join(";\n");
+            sqlx::raw_sql(AssertSqlSafe(sql))
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| {
+                    fail(
+                        &format!("{} schema ({} steps)", chunk[0].app, chunk.len()),
+                        e,
+                    )
+                })?;
         }
         // Every app of the catalog carries the current fingerprint after an apply, not only the
         // apps whose tables changed: `ensure` without an owner decides "is this tenant current?"
@@ -352,10 +371,7 @@ impl PgStore {
     }
 
     async fn begin(&self, p: &Principal) -> Result<Tx> {
-        let mut tx = sotun_db::begin(&self.pool, p).await?;
-        tx.set_local("statement_timeout", STATEMENT_TIMEOUT_MS)
-            .await?;
-        Ok(tx)
+        sotun_db::begin_with_timeout(&self.pool, p, STATEMENT_TIMEOUT_MS).await
     }
 
     fn shape<'a>(&'a self, m: &'a ModelRef, schema: &'a str) -> Result<Shape<'a>> {

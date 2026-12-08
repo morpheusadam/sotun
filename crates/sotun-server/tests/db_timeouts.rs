@@ -115,6 +115,9 @@ async fn migrate_waits_for_a_lock_longer_than_the_pool_lock_timeout() {
     .unwrap();
     let mut m = sqlx::migrate::Migrator::new(dir.as_path()).await.unwrap();
     m.set_ignore_missing(true);
+    // its own history table: tests run in parallel processes (nextest), and a stray version in
+    // `_sqlx_migrations` would break the real migrator of a test starting meanwhile
+    m.dangerous_set_table_name("_sqlx_migrations_lock_probe");
 
     // another session holds the table for 1.2 s: longer than the 300 ms pool timeout
     let holder = {
@@ -132,9 +135,8 @@ async fn migrate_waits_for_a_lock_longer_than_the_pool_lock_timeout() {
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     let res = sotun_db::migrate_with(&pool, &m).await;
     holder.await.unwrap();
-    // leave the shared test database as found (a stray version would break the real migrator)
-    sqlx::query("delete from _sqlx_migrations where version = $1")
-        .bind(VERSION)
+    // leave the shared test database as found
+    sqlx::query("drop table if exists _sqlx_migrations_lock_probe")
         .execute(&other)
         .await
         .unwrap();

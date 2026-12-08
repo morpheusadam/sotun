@@ -10,19 +10,42 @@ use sqlx::PgPool;
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
-#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+#[derive(Debug, Clone, Serialize)]
 pub struct Tenant {
     pub id: Uuid,
     pub slug: String,
     pub name: String,
 }
 
-#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+impl<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow> for Tenant {
+    fn from_row(row: &'r sqlx::postgres::PgRow) -> Result<Self, sqlx::Error> {
+        use sqlx::Row as _;
+        Ok(Self {
+            id: row.try_get("id")?,
+            slug: row.try_get("slug")?,
+            name: row.try_get("name")?,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct Member {
     pub user_id: Uuid,
     pub email: String,
     pub display_name: String,
     pub roles: Vec<String>,
+}
+
+impl<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow> for Member {
+    fn from_row(row: &'r sqlx::postgres::PgRow) -> Result<Self, sqlx::Error> {
+        use sqlx::Row as _;
+        Ok(Self {
+            user_id: row.try_get("user_id")?,
+            email: row.try_get("email")?,
+            display_name: row.try_get("display_name")?,
+            roles: row.try_get("roles")?,
+        })
+    }
 }
 
 pub const BUILTIN_ROLES: &[&str] = &["owner", "admin", "member"];
@@ -46,7 +69,32 @@ impl TenantCtx {
 }
 
 /// Resolve a tenant by slug for a user; `None` when it does not exist or the user is no member.
+/// Memberships found are cached for a few seconds under the rules of `sotun_auth::cache`
+/// (emptied on every workspace or membership change).
 pub async fn resolve(
+    pool: &PgPool,
+    user_id: Uuid,
+    slug: &str,
+) -> Result<Option<(Tenant, Vec<String>)>> {
+    let cache = sotun_auth::cache::for_pool(pool);
+    if let Some((id, slug, name, roles)) = cache.as_ref().and_then(|c| c.get_tenant(user_id, slug))
+    {
+        return Ok(Some((Tenant { id, slug, name }, roles)));
+    }
+    let generation = cache.as_ref().map(|c| c.generation());
+    let row = resolve_db(pool, user_id, slug).await?;
+    if let (Some(c), Some(g), Some((t, roles))) = (&cache, generation, &row) {
+        c.put_tenant(
+            g,
+            user_id,
+            slug,
+            (t.id, t.slug.clone(), t.name.clone(), roles.clone()),
+        );
+    }
+    Ok(row)
+}
+
+async fn resolve_db(
     pool: &PgPool,
     user_id: Uuid,
     slug: &str,
@@ -262,6 +310,7 @@ pub async fn set_roles(
     .rows_affected();
     ensure_owner_left(&mut tx).await?;
     tx.commit().await?;
+    sotun_auth::cache::invalidate(pool);
     if n == 0 {
         Err(Error::not_found("tenant.member_not_found"))
     } else {
@@ -279,7 +328,9 @@ pub async fn remove_member(pool: &PgPool, p: &Principal, user_id: Uuid) -> Resul
         .execute(tx.conn())
         .await?;
     ensure_owner_left(&mut tx).await?;
-    tx.commit().await
+    tx.commit().await?;
+    sotun_auth::cache::invalidate(pool);
+    Ok(())
 }
 
 async fn ensure_owner_left(tx: &mut sotun_db::Tx) -> Result<()> {

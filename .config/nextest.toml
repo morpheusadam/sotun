@@ -1,0 +1,11 @@
+# cargo-nextest runs every test in its own process, in parallel (tools/check.sh, D-PERF-5).
+# Tests that share database-wide state and serialized themselves with an in-process mutex
+# need a test group instead: the mutex no longer spans them.
+
+[test-groups]
+# the provisioner drains the whole sotun.provision_requests table
+provisioning = { max-threads = 1 }
+
+[[profile.default.overrides]]
+filter = "package(sotun-server) & binary(provisioning)"
+test-group = "provisioning"

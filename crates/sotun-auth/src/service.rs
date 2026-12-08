@@ -14,13 +14,26 @@ pub const SESSION_COOKIE: &str = "sotun_session";
 pub const SESSION_DAYS: i64 = 30;
 pub const API_TOKEN_PREFIX: &str = "stn_";
 
-#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+#[derive(Debug, Clone, Serialize)]
 pub struct User {
     pub id: Uuid,
     pub email: String,
     pub display_name: String,
     pub locale: String,
     pub is_operator: bool,
+}
+
+impl<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow> for User {
+    fn from_row(row: &'r sqlx::postgres::PgRow) -> Result<Self, sqlx::Error> {
+        use sqlx::Row as _;
+        Ok(Self {
+            id: row.try_get("id")?,
+            email: row.try_get("email")?,
+            display_name: row.try_get("display_name")?,
+            locale: row.try_get("locale")?,
+            is_operator: row.try_get("is_operator")?,
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -172,6 +185,7 @@ pub async fn logout(pool: &PgPool, session_value: &str) -> Result<()> {
             .bind(&h[..])
             .execute(pool)
             .await?;
+        crate::cache::invalidate(pool);
     }
     Ok(())
 }
@@ -264,6 +278,7 @@ pub async fn revoke_api_token(pool: &PgPool, user_id: Uuid, id: Uuid) -> Result<
     if done.rows_affected() == 0 {
         return Err(Error::not_found("auth.token_not_found"));
     }
+    crate::cache::invalidate(pool);
     Ok(())
 }
 
@@ -288,6 +303,7 @@ pub async fn set_operator(pool: &PgPool, email: &str, on: bool) -> Result<User> 
         .bind(on)
         .execute(pool)
         .await?;
+    crate::cache::invalidate(pool);
     load_user(pool, u.id).await
 }
 
@@ -300,47 +316,81 @@ pub async fn list_operators(pool: &PgPool) -> Result<Vec<User>> {
     .await?)
 }
 
+type CredRow = (
+    Uuid,
+    String,
+    String,
+    String,
+    bool,
+    Option<Uuid>,
+    Option<OffsetDateTime>,
+);
+
 /// Look up a credential value (already stripped of the `stn_` prefix for API tokens).
+///
+/// One statement finds the credential and its (active) user; answers are cached for a few
+/// seconds under the rules of [`crate::cache`].
 async fn lookup(pool: &PgPool, value: &str, via: AuthVia) -> Result<AuthUser> {
     let hash = hash_secret(value).ok_or_else(Error::unauthorized)?;
-    let (user_id, token_tenant): (Uuid, Option<Uuid>) = if via == AuthVia::ApiToken {
-        // `last_used_at` is refreshed at most every five minutes: a write per request would turn
-        // every authenticated call into a row update (and a hot row for a busy token).
-        sqlx::query_as(
-            "with t as (
-                 select id, user_id, tenant_id from sotun.api_tokens
-                 where token_hash = $1 and revoked_at is null and (expires_at is null or expires_at > now())
-             ), u as (
-                 update sotun.api_tokens set last_used_at = now()
-                 where id in (select id from t)
-                   and (last_used_at is null or last_used_at < now() - interval '5 minutes')
-             )
-             select user_id, tenant_id from t",
-        )
-        .bind(&hash[..])
-        .fetch_optional(pool)
-        .await?
-        .ok_or_else(Error::unauthorized)?
+    let token = via == AuthVia::ApiToken;
+    let cache = crate::cache::for_pool(pool);
+    if let Some(e) = cache.as_ref().and_then(|c| c.get_cred(token, &hash)) {
+        return Ok(AuthUser {
+            user: e.user,
+            via,
+            token_tenant: e.token_tenant,
+        });
+    }
+    let generation = cache.as_ref().map(|c| c.generation());
+    // `last_used_at` / `last_seen_at` are refreshed at most every five minutes: a write per
+    // request would turn every authenticated call into a row update (and a hot row).
+    let sql = if token {
+        "with t as (
+             select id, user_id, tenant_id, expires_at from sotun.api_tokens
+             where token_hash = $1 and revoked_at is null and (expires_at is null or expires_at > now())
+         ), u as (
+             update sotun.api_tokens set last_used_at = now()
+             where id in (select id from t)
+               and (last_used_at is null or last_used_at < now() - interval '5 minutes')
+         )
+         select us.id, us.email, us.display_name, us.locale, us.is_operator, t.tenant_id, t.expires_at
+         from t join sotun.users us on us.id = t.user_id and us.disabled_at is null"
     } else {
-        let (uid,): (Uuid,) = sqlx::query_as(
-            "with s as (
-                 select id_hash, user_id from sotun.sessions where id_hash = $1 and expires_at > now()
-             ), u as (
-                 update sotun.sessions set last_seen_at = now()
-                 where id_hash in (select id_hash from s)
-                   and last_seen_at < now() - interval '5 minutes'
-             )
-             select user_id from s",
-        )
-        .bind(&hash[..])
-        .fetch_optional(pool)
-        .await?
-        .ok_or_else(Error::unauthorized)?;
-        (uid, None)
+        "with s as (
+             select id_hash, user_id, expires_at from sotun.sessions where id_hash = $1 and expires_at > now()
+         ), u as (
+             update sotun.sessions set last_seen_at = now()
+             where id_hash in (select id_hash from s)
+               and last_seen_at < now() - interval '5 minutes'
+         )
+         select us.id, us.email, us.display_name, us.locale, us.is_operator, null::uuid, s.expires_at
+         from s join sotun.users us on us.id = s.user_id and us.disabled_at is null"
     };
-    let user = load_user(pool, user_id)
-        .await
-        .map_err(|_| Error::unauthorized())?;
+    let (id, email, display_name, locale, is_operator, token_tenant, expires_at): CredRow =
+        sqlx::query_as(sql)
+            .bind(&hash[..])
+            .fetch_optional(pool)
+            .await?
+            .ok_or_else(Error::unauthorized)?;
+    let user = User {
+        id,
+        email,
+        display_name,
+        locale,
+        is_operator,
+    };
+    if let (Some(c), Some(g)) = (&cache, generation) {
+        c.put_cred(
+            g,
+            token,
+            hash,
+            crate::cache::CredEntry {
+                user: user.clone(),
+                token_tenant,
+                expires_at,
+            },
+        );
+    }
     Ok(AuthUser {
         user,
         via,

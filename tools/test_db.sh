@@ -19,7 +19,10 @@ q() { psql -X -q -v ON_ERROR_STOP=1 -h 127.0.0.1 -p "$PORT" -U postgres -d "${2:
 [ "$(q "select 1 from pg_database where datname='$DB'")" = 1 ] || q "create database $DB owner sotun_owner" >/dev/null
 q "revoke all on database $DB from public; grant connect on database $DB to sotun_app; revoke create on schema public from public" "$DB" >/dev/null
 unset PGPASSWORD
-export SOTUN_TEST_DATABASE_URL="$APP/$DB" SOTUN_TEST_OWNER_DATABASE_URL="$OWN/$DB" SOTUN_REQUIRE_DB=1
+# Test databases only: commits do not wait for the WAL flush (D-PERF-6). A crash can lose the last
+# few test transactions, never corrupt them; production URLs never carry this.
+SC="?options=-c%20synchronous_commit%3Doff"
+export SOTUN_TEST_DATABASE_URL="$APP/$DB$SC" SOTUN_TEST_OWNER_DATABASE_URL="$OWN/$DB$SC" SOTUN_REQUIRE_DB=1
 if [ $# -eq 0 ]; then
   echo "database '$DB' ready. Run: tools/test_db.sh cargo test --workspace -j 4"
 else
