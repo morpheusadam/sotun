@@ -42,10 +42,10 @@ pub struct Rule {
     pub capabilities: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub doors: Vec<Door>,
-    /// Row condition for the record engine (opaque here).
+    /// Row condition for the record engine; checked at load (`policy.invalid_when`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub when: Option<serde_json::Value>,
-    /// Field allow-list / mask for the record engine (opaque here).
+    /// Field allow-list / mask for the record engine; checked at load (`policy.invalid_fields`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fields: Option<serde_json::Value>,
 }
@@ -110,6 +110,32 @@ impl PolicySet {
                         "at least one capability pattern",
                     ));
                 }
+                if let Some(f) = &r.fields
+                    && let Err(why) = check_fields(f)
+                {
+                    errs.push(
+                        FieldError::new(
+                            format!("{file}/{kind}/{i}/fields"),
+                            "policy.invalid_fields",
+                            why,
+                        )
+                        .hint(
+                            "`fields` is null, a list of field names, or an object with only                              `allow`, `deny`, `read`, `write`, each a list of field names",
+                        ),
+                    );
+                }
+                if let Some(w) = &r.when
+                    && let Err(why) = check_when(w)
+                {
+                    errs.push(
+                        FieldError::new(
+                            format!("{file}/{kind}/{i}/when"),
+                            "policy.invalid_when",
+                            why,
+                        )
+                        .hint("`when` is a filter object such as `{ owner: true }` or `{ status: { eq: open } }`"),
+                    );
+                }
                 for (j, c) in r.capabilities.iter().enumerate() {
                     if !c
                         .split('.')
@@ -173,6 +199,49 @@ impl PolicySet {
             .iter()
             .filter(move |r| matches(r, p, capability, door))
     }
+}
+
+fn is_name_list(v: &serde_json::Value) -> bool {
+    v.as_array()
+        .is_some_and(|a| a.iter().all(|x| x.is_string()))
+}
+
+/// SEC-4: a `fields` value the engine would not understand must fail at load, not open the rule.
+fn check_fields(v: &serde_json::Value) -> std::result::Result<(), String> {
+    use serde_json::Value;
+    match v {
+        Value::Null => Ok(()),
+        Value::Array(_) if is_name_list(v) => Ok(()),
+        Value::Array(_) => Err("every entry of a `fields` list must be a field name".into()),
+        Value::Object(o) => {
+            if o.is_empty() {
+                return Err(
+                    "an empty `fields` object; give `allow`, `deny`, `read` or `write`".into(),
+                );
+            }
+            for (k, x) in o {
+                if !matches!(k.as_str(), "allow" | "deny" | "read" | "write") {
+                    return Err(format!(
+                        "unknown key `{k}` in `fields` (allowed: allow, deny, read, write)"
+                    ));
+                }
+                if !is_name_list(x) {
+                    return Err(format!("`fields.{k}` must be a list of field names"));
+                }
+            }
+            Ok(())
+        }
+        _ => Err("`fields` must be null, a list of field names or an object".into()),
+    }
+}
+
+/// SEC-4: `when` must be a filter object the engine can parse (`{ owner: true }` is the
+/// shorthand for the caller's own rows).
+fn check_when(v: &serde_json::Value) -> std::result::Result<(), String> {
+    if !v.is_object() {
+        return Err("`when` must be a filter object".into());
+    }
+    sotun_model::Filter::from_value(v).map(|_| ())
 }
 
 fn matches(r: &Rule, p: &Principal, capability: &str, door: Door) -> bool {
