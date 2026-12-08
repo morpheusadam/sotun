@@ -1,0 +1,5 @@
+title: { en: Time limit }
+module: guard.wat
+limits: { fuel: 1000000000, timeout_ms: 100 }
+hooks:
+  - { model: crash, on: delete, phase: before, run: spin }

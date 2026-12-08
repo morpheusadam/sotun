@@ -22,6 +22,11 @@ pub fn fixtures() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../sotun-model/tests/fixtures/apps")
 }
 
+/// Apps with WASM plugins (M8), kept apart from the shop so only `plugins.rs` loads them.
+pub fn plugapps() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/plugapps")
+}
+
 /// Print why a database test did not run.
 pub fn skip(test: &str) {
     eprintln!(
@@ -84,6 +89,11 @@ pub struct Actor {
 
 impl Harness {
     pub async fn new() -> Option<Self> {
+        Self::with_apps(fixtures()).await
+    }
+
+    /// The harness over another apps directory.
+    pub async fn with_apps(apps_dir: PathBuf) -> Option<Self> {
         let url = std::env::var("SOTUN_TEST_DATABASE_URL").ok()?;
         let owner_url = std::env::var("SOTUN_TEST_OWNER_DATABASE_URL").ok()?;
         migrate_once(&owner_url);
@@ -92,7 +102,7 @@ impl Harness {
             owner_database_url: owner_url.clone(),
             bind: "127.0.0.1:0".parse().unwrap(),
             data_dir: std::env::temp_dir().join("sotun-test-data"),
-            apps_dir: fixtures(),
+            apps_dir,
             env: RunEnv::Dev,
             public_url: "http://localhost".into(),
             trust_proxy: false,

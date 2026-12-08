@@ -1,0 +1,15 @@
+title: { en: Item guard }
+module: guard.wat
+reads: [product]
+errors:
+  plugin.bad_name:   { en: That name is not allowed, fa: این نام مجاز نیست }
+  plugin.not_found:  { en: The referenced record does not exist, fa: رکورد مورد اشاره وجود ندارد }
+  plugin.denied:     { en: You may not read that record, fa: اجازه خواندن این رکورد را ندارید }
+  plugin.empty_qty:  { en: Set a quantity before finishing, fa: پیش از پایان، تعداد را وارد کنید }
+hooks:
+  - { model: item, on: create,  phase: before, run: on_create, writes: [code] }
+  - { model: item, on: update,  phase: before, run: on_update, writes: [note] }
+  - { model: item, on: delete,  phase: before, run: on_delete }
+  - { model: item, on: restore, phase: before, run: on_restore }
+  - { model: item, on: finish,  phase: before, run: on_finish, writes: [note] }
+  - { model: item, on: finish,  phase: after,  run: boom }

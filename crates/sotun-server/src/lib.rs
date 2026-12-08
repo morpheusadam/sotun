@@ -239,10 +239,35 @@ pub fn build_kernel(cfg: &Config, pool: &PgPool) -> Result<Kernel> {
         .resource(policies.clone())
         .authorizer(policies)
         .resource(sotun_mcp::AppCatalog(apps.clone()));
+    if apps.iter().any(|a| !a.plugins.is_empty()) {
+        b = b.resource(sotun_engine::PluginHost::new(&apps, wasm_backend()?)?);
+    }
     for app in apps {
         b = b.plugin(sotun_engine::AppPlugin::new(app));
     }
     b.build()
+}
+
+/// Compile every plugin module of `apps` (the checks `serve` does at start-up) without a database.
+/// `sotun validate` calls it so a broken module is reported as `plugin.module_invalid` with its path.
+pub fn check_plugins(apps: &[sotun_model::AppDef]) -> Result<()> {
+    if apps.iter().any(|a| !a.plugins.is_empty()) {
+        sotun_engine::PluginHost::new(apps, wasm_backend()?)?;
+    }
+    Ok(())
+}
+
+/// `SOTUN_WASM_BACKEND`: `interpreter` (default, runs under systemd `MemoryDenyWriteExecute`) or
+/// `native` (Cranelift JIT, faster, needs writable+executable memory). Anything else is refused.
+fn wasm_backend() -> Result<sotun_wasm::Backend> {
+    match std::env::var("SOTUN_WASM_BACKEND") {
+        Ok(v) if !v.trim().is_empty() => v.trim().parse().map_err(|_| {
+            sotun_types::Error::new(500, "plugin.bad_backend").detail(format!(
+                "SOTUN_WASM_BACKEND=`{v}` is not `interpreter` or `native`"
+            ))
+        }),
+        _ => Ok(sotun_wasm::Backend::Interpreter),
+    }
 }
 
 /// Runtime limits of the HTTP door, read from the environment (documented in `.env.example` and

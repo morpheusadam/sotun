@@ -11,10 +11,12 @@ pub mod cron;
 pub mod expr;
 pub mod filter;
 pub mod loader;
+pub mod plugin;
 pub mod types;
 pub mod util;
 pub mod validate;
 pub mod validate_behaviour;
+pub mod validate_plugins;
 
 pub use behaviour::{
     Bucket, GroupBy, JobDef, MeasureDef, MeasureOp, NotificationDef, ReportDef, StateList,
@@ -24,6 +26,7 @@ pub use cron::Cron;
 pub use expr::Expr;
 pub use filter::{Filter, Op};
 pub use loader::{load_app, norm};
+pub use plugin::{HookDef, OnFailure, Phase, PluginDef, PluginLimits};
 pub use types::{
     AppDef, CheckDef, FieldDef, FieldType, I18n, IndexDef, ModelDef, OnDelete, ParentDef, RESERVED,
     RefTarget, RollupDef, STANDARD_VERBS, ViewDef, ViewKind, ViewSection, system_column_type,

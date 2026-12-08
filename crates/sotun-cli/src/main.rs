@@ -309,6 +309,7 @@ async fn run(cli: Cli, json_out: bool) -> Result<serde_json::Value> {
             } else {
                 (sotun_server::load_apps(&dir)?.0, ())
             };
+            sotun_server::check_plugins(&apps)?;
             Ok(json!({ "ok": true, "apps": apps.iter().map(|a| &a.app).collect::<Vec<_>>() }))
         }
         Cmd::New { app, dir } => apps_cmd::scaffold(&app, &apps_cmd::apps_dir(dir)),

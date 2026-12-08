@@ -17,6 +17,7 @@ English first; the same set in Persian is in [`fa/`](fa/README.md).
 | [definition-reference.md](definition-reference.md) | Every YAML key: models, fields, views, workflows, reports, notifications, jobs, policies. |
 | [api.md](api.md) | REST shapes, filters, pagination, errors, versions. |
 | [doors.md](doors.md) | The three doors (HTTP, MCP, CLI) and how capabilities map onto them. |
+| [plugins.md](plugins.md) | WASM plugins: sandboxed before/after hooks, the ABI, limits. |
 | [hooks.md](hooks.md) | Extending the engine: plugins, capabilities, event handlers, extension points. |
 | [architecture.md](architecture.md) | Crate layers, request flow, tenancy. |
 

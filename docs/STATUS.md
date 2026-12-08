@@ -58,3 +58,21 @@ Next: M2-M7 in parallel, see ROADMAP.md.
 - 2026-12-08 M7 packaging + docs: release profile, systemd system and user units, `packaging/install.sh`, Containerfile, compose.yaml, kube.yaml, entrypoint, new env vars `SOTUN_DB_POOL_MAX` / `SOTUN_REQUEST_TIMEOUT_SECS` / `SOTUN_BODY_LIMIT_BYTES`, `docs/performance.md` (measured with `ab`), and the full doc set in English and Persian (`docs/*.md`, `docs/fa/*.md`, `README.fa.md`, `llms.txt`). Decisions D-M7P-01..12. NOT verified: the container image was never built and compose/kube never started (the node and rust base images would not download through the proxy); only `--locked` build, `sh -n`, and YAML parse were checked. Known gaps: `sotun doctor` does not check roles or RLS; no login rate limit; no TLS in the binary; POST capability list is slower than the REST list (cause not found); `plan --fresh` needs the repo as cwd. Gotcha: `tools/setup_db.sh` resets the dev role passwords on every run, including from a copy of the repo.
 - 2026-12-08 Review fixes (D-M8-01 to D-M8-11): owner-role guard, operator CLI (`sotun operator grant|revoke|list`), login/signup rate limits and Argon2 cap, workspace quota, job panic and stale-job recovery, loud stored-computed failures, exact decimal JSON numbers, `sotun.audit.list`, web calendar, reports, notifications, members and import/export screens. Not built: the M8 pillars in ROADMAP.md.
 - 2026-12-08 Parent links, roll-ups and `ref_where` (D-M8-13): 180 Rust tests passed, 0 failed (`tools/test_db.sh cargo test --workspace -j 4`; 18 new: 13 validator, 5 database); `cargo clippy --workspace --all-targets -j 4 -- -D warnings` clean.
+
+## M8 wasm
+
+Branch `m8/wasm`: sandboxed WASM plugin hooks (decisions D-M8-wasm-1..10, guide `docs/plugins.md`, Persian `docs/fa/plugins.md`).
+
+| Check | Result | How |
+|---|---|---|
+| Format and lint | pass | `cargo fmt --all --check`; `cargo clippy --workspace --all-targets -j 4 -- -D warnings`: 0 warnings |
+| Rust tests | 199 passed, 0 failed | `tools/test_db.sh cargo test --workspace -j 4` against the dev Postgres. New: 18 in `sotun-wasm`, 5 in `sotun-model` (definitions), 12 end to end in `sotun-server/tests/plugins.rs`, 2 in `sotun-cli/tests/validate_plugins.rs` |
+| Dependency licences | pass | `cargo metadata`: every crate is MIT, Apache-2.0 (also with LLVM-exception), BSD, Zlib, Unlicense or Unicode-3.0; the one LGPL entry is an `OR` choice. `cargo-deny` is not installed, so this is a manual read of the declared licences |
+
+Covered end to end: before hooks that refuse (field error path, catalogue message, `plugin.rejected`), set a field, merge on update, `read_record` limits and access, delete/restore and workflow-transition hooks, trap, fuel and timeout (`plugin.failed` or skipped), after hooks, real import, start-up and `sotun validate` rejecting a bad module, and the model/runtime ceilings staying equal.
+
+Not verified or not built:
+- The native (Cranelift) backend `SOTUN_WASM_BACKEND=native` is covered by one runtime test (`native_backend_agrees`: a hook result and fuel exhaustion match the interpreter), but the server suite and the adversarial tests run on the interpreter only.
+- Plugin-defined new capabilities (REST/MCP/CLI actions) are not built; only workflow transitions carry hooks.
+- The API error message is English only; a dry-run import does not run hooks.
+- `docs/ROADMAP.md` and `docs/VISION.md` still list WASM as an open M8 pillar.

@@ -1,0 +1,54 @@
+# Test fixture (M8): exercises the WASM plugin hooks end to end (before/after hooks on writes and a
+# workflow transition, read_record, limits, failure modes). Not a template; see docs/plugins.md.
+app: plugdemo
+version: 0.1.0
+title: { en: Plugin demo }
+models:
+  product:
+    title: { en: Product }
+    display: name
+    fields:
+      name: { type: string, required: true, max: 60 }
+  vault:
+    title: { en: Vault }
+    display: name
+    fields:
+      name: { type: string, required: true, max: 60 }
+  item:
+    title: { en: Item }
+    display: name
+    fields:
+      name:   { type: string, required: true, max: 40 }
+      qty:    { type: int, min: 0 }
+      code:   { type: string, max: 20, readonly: true }
+      note:   { type: text }
+      status: { type: enum, values: [open, done], default: open, readonly: true }
+      probe:  { type: string, max: 20 }
+      target: { type: string, max: 60 }
+  crash:
+    title: { en: Crash }
+    display: name
+    fields:
+      name: { type: string, required: true, max: 40 }
+  trap:
+    title: { en: Trap }
+    display: name
+    fields:
+      name: { type: string, required: true, max: 40 }
+  soft:
+    title: { en: Soft }
+    display: name
+    fields:
+      name: { type: string, required: true, max: 40 }
+      meta: { type: json }
+workflows:
+  item_flow:
+    model: item
+    field: status
+    title: { en: Item flow }
+    final: [done]
+    transitions:
+      finish:
+        title: { en: Finish }
+        from: open
+        to: done

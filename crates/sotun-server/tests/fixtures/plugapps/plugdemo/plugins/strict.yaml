@@ -1,0 +1,6 @@
+title: { en: Strict failures }
+module: guard.wat
+limits: { fuel: 50000, timeout_ms: 2000 }
+hooks:
+  - { model: trap,  on: create, phase: before, run: boom }
+  - { model: crash, on: update, phase: before, run: spin }

@@ -100,7 +100,7 @@ sudo -u sotun /opt/sotun/bin/sotun doctor  # config, database reachability, load
 
 `DESTDIR=/tmp/stage sudo -E packaging/install.sh` یک نصب سیستمی را داخل یک پوشه آماده می‌کند، برای بسته‌بندی یا اجرای آزمایشی.
 
-جعبه‌شنی را با `systemd-analyze security sotun` بسنجید. اگر افزونه‌ای اضافه کردید که JIT می‌خواهد (مثلاً زمان اجرای WASM)، خط `MemoryDenyWriteExecute=yes` را بردارید.
+جعبه‌شنی را با `systemd-analyze security sotun` بسنجید. افزونه‌های WASM به‌طور پیش‌فرض روی مفسر اجرا می‌شوند و با این جعبه‌شنی سازگارند. فقط اگر `SOTUN_WASM_BACKEND=native` (کامپایلر JIT) گذاشتید، خط `MemoryDenyWriteExecute=yes` را بردارید.
 
 ## ۴. کانتینر
 
@@ -160,6 +160,7 @@ podman kube down packaging/kube.yaml            # stop it; volumes are kept
 | `SOTUN_DB_POOL_MAX` | `20` | بیشترین تعداد اتصال پایگاه داده در استخر. |
 | `SOTUN_REQUEST_TIMEOUT_SECS` | `60` | درخواستی که بیشتر طول بکشد با `408` پاسخ داده می‌شود. |
 | `SOTUN_BODY_LIMIT_BYTES` | `8388608` | بزرگ‌ترین بدنه‌ی درخواست (۸ مگابایت). بدنه‌ی بزرگ‌تر `400 request.invalid_json` می‌شود، نه 413. |
+| `SOTUN_WASM_BACKEND` | `interpreter` | پس‌زمینه‌ی افزونه‌های WASM: `interpreter` (پیش‌فرض، با `MemoryDenyWriteExecute` سازگار) یا `native` (JIT سریع‌تر، آن خط را بردارید). مقدار دیگر جلوی راه‌افتادن را می‌گیرد. |
 | `RUST_LOG` | `info` | پالایه‌ی گزارش، مثلاً `info,sqlx=warn,tower_http=info`. |
 
 فقط برای خط فرمان: `SOTUN_SERVER` (نشانی سرور)، `SOTUN_TOKEN` (توکن API) و `SOTUN_PASSWORD` (برای اسکریپت‌های `login --password-stdin`).
