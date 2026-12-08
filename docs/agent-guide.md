@@ -18,6 +18,12 @@
 - CLI (local operator, full rights): `sotun call <id> '<json>' --tenant <uuid>`.
 - CLI remote: `sotun --server URL --token stn_... call <id> --tenant <slug> --json '<json>'` (see `doors.md`).
 
+## Author apps (app-from-prompt)
+An agent can create and evolve apps with MCP tools; Sotun makes no model call itself. Full guide with a prompt template: `AI-AGENTS.md`.
+1. `sotun__app__list`, `sotun__model__list`, `sotun__model__describe` (any member) to see what exists; `sotun__app__source` (admin) returns the YAML files of an app.
+2. `sotun__app__draft {files}` validates the whole bundle (`{"app.yaml": "...", "models/x.yaml": "..."}`), writes nothing, and returns every error with `path` and `hint`, plus the change against the installed version. Repeat until `ok: true`.
+3. `sotun__app__apply {files}` is a dry run by default: it returns the DDL plan (`safe`, `destructive`, `notice`). `dry_run: false` installs and needs a platform operator (`app.apply_requires_operator`); a destructive plan also needs `allow_destructive: true` (`app.destructive_change`). After an apply `restart_required` is true: restart `sotun serve`.
+
 ## Errors
 problem+json: `{status, code, detail?, errors:[{path,code,message,hint?}], retry_after_secs?}`.
 Branch on `code`, apply `hint`s, retry only `conflict.retry`, `rate_limited`, `server.unavailable`.
