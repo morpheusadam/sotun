@@ -40,6 +40,7 @@ mod notify_rules;
 mod report;
 mod scheduler;
 mod schema;
+mod sync;
 mod workflow;
 
 use std::sync::Arc;
@@ -53,6 +54,7 @@ use sotun_types::Result;
 
 pub use access::access_for;
 pub use scheduler::spawn_background;
+pub use sync::register as register_sync;
 
 /// Standard CRUD verbs of a model.
 pub const VERBS: [&str; 6] = ["list", "get", "create", "update", "delete", "restore"];

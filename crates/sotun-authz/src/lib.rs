@@ -75,6 +75,13 @@ impl PolicySet {
                     capabilities: vec!["sotun.me.*".into()],
                     ..Default::default()
                 },
+                // Sync pull/push/conflicts: what a caller may read or write is still decided by
+                // the model capabilities the sync engine calls on their behalf.
+                Rule {
+                    roles: vec!["*".into()],
+                    capabilities: vec!["sotun.sync.*".into()],
+                    ..Default::default()
+                },
             ],
             forbid: vec![],
         }

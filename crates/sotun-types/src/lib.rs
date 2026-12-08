@@ -187,6 +187,36 @@ impl Door {
     }
 }
 
+/// A field of a client write that lost against a newer one (see `WriteStamp`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LostField {
+    pub field: String,
+    /// `lww_lost`, `record_deleted` or `record_archived`.
+    pub reason: String,
+    /// The clock that won, when there is one.
+    pub winner_hlc: Option<String>,
+    /// The value the client tried to write.
+    pub value: Option<serde_json::Value>,
+}
+
+/// Marks a write as a replay of a client operation (local-first sync push). The store records the
+/// change with the client's clock instead of the server's and remembers the operation id in the
+/// same transaction, so a repeated push never applies twice.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct WriteStamp {
+    /// Client-chosen operation id.
+    pub op_id: String,
+    /// The client's hybrid logical clock for this operation.
+    pub hlc: String,
+    /// The id of the record a `create` must use (the client picked it).
+    pub record_id: Option<Uuid>,
+    /// Fields whose clock must be newer than the stored one; if one is not, the write is refused
+    /// with `sync.stale` so the engine can judge again.
+    pub guard: Vec<String>,
+    /// Fields of the operation that were dropped before the write (they lost), stored as conflicts.
+    pub lost: Vec<LostField>,
+}
+
 /// The verified caller. Built only by the auth layer (session, API token) or by the CLI for a
 /// local operator; adapters never invent one.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

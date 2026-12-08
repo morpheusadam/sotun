@@ -96,6 +96,7 @@ fn rule_scope(rule: &Rule, ctx: &Ctx) -> Result<Option<Filter>> {
 pub fn access_for(ctx: &Ctx, cap: &str, model: &ModelDef) -> Result<Access> {
     let mut a = Access::new(ctx.door);
     a.request_id = Some(ctx.request_id.clone());
+    a.stamp = ctx.stamp.clone();
     let p = &ctx.principal;
     let Ok(policy) = ctx.resource::<PolicySet>() else {
         return Ok(a);

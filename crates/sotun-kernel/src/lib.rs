@@ -134,6 +134,8 @@ pub struct Ctx {
     pub idempotency_key: Option<String>,
     /// Correlation id for logs and audit rows.
     pub request_id: String,
+    /// Set only by the sync push: the write replays a client operation (see `WriteStamp`).
+    pub stamp: Option<sotun_types::WriteStamp>,
     kernel: Kernel,
 }
 
@@ -144,11 +146,17 @@ impl Ctx {
             door,
             idempotency_key: None,
             request_id: uuid::Uuid::now_v7().to_string(),
+            stamp: None,
             kernel: kernel.clone(),
         }
     }
     pub fn with_idempotency_key(mut self, key: Option<String>) -> Self {
         self.idempotency_key = key;
+        self
+    }
+    /// Mark the call as a replay of a client operation (sync push).
+    pub fn with_stamp(mut self, stamp: Option<sotun_types::WriteStamp>) -> Self {
+        self.stamp = stamp;
         self
     }
     pub fn kernel(&self) -> &Kernel {
@@ -159,9 +167,11 @@ impl Ctx {
         self.kernel.resource::<T>()
     }
     /// A derived context for an event handler or nested call (`Internal` door, same principal).
+    /// It never inherits the sync stamp: a handler's own writes are server writes.
     pub fn internal(&self) -> Ctx {
         Ctx {
             door: Door::Internal,
+            stamp: None,
             ..self.clone()
         }
     }
@@ -414,6 +424,19 @@ impl Kernel {
         let span =
             tracing::info_span!("cap", id = %id, door = ctx.door.as_str(), rid = %ctx.request_id);
         tracing::Instrument::instrument(h(ctx, input), span).await
+    }
+
+    /// The door and authorization checks of [`Kernel::execute`] without running the handler:
+    /// may this caller run `id` at all? Row scopes and field masks stay with the handler.
+    pub fn check_access(&self, ctx: &Ctx, id: &str) -> Result<()> {
+        let (desc, _) = self.inner.caps.get(id).ok_or_else(|| {
+            Error::not_found("kernel.unknown_capability").detail(format!("no capability `{id}`"))
+        })?;
+        if !desc.exposed_on(ctx.door) {
+            return Err(Error::forbidden("kernel.door_not_allowed")
+                .detail(format!("`{id}` is not exposed on {}", ctx.door.as_str())));
+        }
+        self.inner.authorizer.authorize(ctx, desc)
     }
 
     pub fn capability(&self, id: &str) -> Option<&CapabilityDescriptor> {
