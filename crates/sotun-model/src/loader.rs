@@ -21,6 +21,23 @@ use crate::util::suggest;
 /// defaults, ...) are the job of [`crate::validate_app`].
 pub fn load_app(dir: &Path) -> Result<AppDef> {
     let base = norm(dir);
+    let (files, errs) = collect_files(dir, &base)?;
+    load_files(&files, &base, errs)
+}
+
+/// The definition files of one app folder as text, keyed by relative path (`app.yaml`,
+/// `models/lead.yaml`, `policies.yaml`, ...): exactly what [`load_app`] reads and what
+/// [`load_app_files`] takes. Fails with `definition.app_missing` without `app.yaml`.
+pub fn read_app_files(dir: &Path) -> Result<BTreeMap<String, String>> {
+    let (files, errs) = collect_files(dir, &norm(dir))?;
+    if errs.is_empty() {
+        Ok(files)
+    } else {
+        Err(Error::validation(errs))
+    }
+}
+
+fn collect_files(dir: &Path, base: &str) -> Result<(BTreeMap<String, String>, Vec<FieldError>)> {
     let app_file = dir.join("app.yaml");
     let src = std::fs::read_to_string(&app_file).map_err(|e| {
         Error::not_found("definition.app_missing").detail(format!("{}: {e}", norm(&app_file)))
@@ -52,7 +69,7 @@ pub fn load_app(dir: &Path) -> Result<AppDef> {
             "cannot read the file",
         ));
     }
-    load_files(&files, &base, errs)
+    Ok((files, errs))
 }
 
 /// The sub-folders of an app definition that hold one YAML file per definition.
@@ -80,7 +97,7 @@ pub fn load_app_files(files: &BTreeMap<String, String>, base: &str) -> Result<Ap
                     format!("`{path}` is not a definition file"),
                 )
                 .hint(
-                    "use app.yaml, policies.yaml, or <models|views|workflows|reports|                     notifications|jobs>/<key>.yaml (relative paths, one level deep)",
+                    "use app.yaml, policies.yaml, or <models|views|workflows|reports|notifications|jobs>/<key>.yaml (relative paths, one level deep)",
                 ),
             );
         }

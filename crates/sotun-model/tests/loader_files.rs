@@ -12,7 +12,15 @@ fn crm_dir() -> PathBuf {
 /// Every definition file of an app folder, keyed by its relative path.
 fn read_bundle(dir: &Path) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
-    for sub in ["", "models", "views", "workflows", "reports", "notifications", "jobs"] {
+    for sub in [
+        "",
+        "models",
+        "views",
+        "workflows",
+        "reports",
+        "notifications",
+        "jobs",
+    ] {
         let Ok(rd) = std::fs::read_dir(dir.join(sub)) else {
             continue;
         };
@@ -68,9 +76,9 @@ fn errors_name_the_file_and_the_key() {
     assert_eq!(e.code, "validation.failed");
     let found = codes(&e);
     assert!(
-        found
-            .iter()
-            .any(|(p, c)| p == &format!("apps/crm/{k}/bogus_key") && c == "definition.unknown_field"),
+        found.iter().any(
+            |(p, c)| p == &format!("apps/crm/{k}/bogus_key") && c == "definition.unknown_field"
+        ),
         "got {found:?}"
     );
 }
@@ -93,4 +101,13 @@ fn missing_app_yaml_and_unknown_files() {
         .filter(|f| f.code == "definition.unknown_file")
         .collect();
     assert_eq!(unknown.len(), 3, "got {:?}", codes(&e));
+}
+
+#[test]
+fn read_app_files_returns_the_same_bundle_the_loader_reads() {
+    let dir = crm_dir();
+    let files = sotun_model::read_app_files(&dir).expect("read");
+    assert_eq!(files, read_bundle(&dir));
+    let a = load_app_files(&files, "apps/crm").expect("load from text");
+    assert_eq!(a.app, load_app(&dir).unwrap().app);
 }
