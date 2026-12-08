@@ -292,3 +292,91 @@ async fn ref_where_rejects_a_record_outside_the_condition() {
     assert_eq!(first_error(&err).0, "validation.ref_rejected", "{err}");
     assert_eq!(totals(&h, &a, &e).await.1, json!(2));
 }
+
+/// The `_sync/changes` entries of one record (pull from the start of the tenant's log).
+async fn logged(h: &Harness, a: &Actor, model: &str, id: &str) -> Vec<Value> {
+    let (s, v) = h
+        .get(a, &Harness::url(a, "_sync/changes?since=0&limit=200"))
+        .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    v["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["model"] == model && c["id"] == id)
+        .cloned()
+        .collect()
+}
+
+#[tokio::test]
+async fn rollup_and_inherited_changes_reach_the_sync_log() {
+    // ARC-6: a sync client must pull the parent's new total and the children's new inherited
+    // value, not only the row it wrote itself.
+    let Some(h) = harness!() else { return };
+    let a = h.actor("link-sync").await;
+    let e = id(&post_ok(&h, &a, "entry", json!({ "memo": "S1", "rate": "1.5000" })).await);
+    let l = id(&post_ok(&h, &a, "line", json!({ "entry": e, "amount": "7.00" })).await);
+
+    let ch = logged(&h, &a, "entry", &e).await;
+    let ops: Vec<&str> = ch.iter().map(|c| c["op"].as_str().unwrap()).collect();
+    assert_eq!(ops, vec!["create", "update"], "{ch:?}");
+    let fields = ch[1]["fields"].as_array().unwrap();
+    assert!(fields.contains(&json!("total")), "{fields:?}");
+    assert_eq!(ch[1]["record"]["total"], json!("7.00"), "{ch:?}");
+
+    let (s, v) = patch(&h, &a, "entry", &e, json!({ "rate": "2.0000" })).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let ch = logged(&h, &a, "line", &l).await;
+    let last = ch.last().unwrap();
+    assert_eq!(last["op"], "update", "{ch:?}");
+    assert_eq!(last["fields"], json!(["rate"]), "{ch:?}");
+}
+
+async fn patch_at(h: &Harness, a: &Actor, id: &str, version: &str, body: Value) -> StatusCode {
+    let (s, _, _) = h
+        .send(
+            Method::PATCH,
+            &path(a, &format!("entry/{id}")),
+            Some(&a.token),
+            &[("if-match", &format!("\"{version}\""))],
+            Some(body),
+        )
+        .await;
+    s
+}
+
+/// TES-5: concurrent writes under one parent keep the roll-up exact, and two updates sent at the
+/// same version let exactly one through.
+#[tokio::test]
+async fn concurrent_lines_sum_exactly_and_one_of_two_same_version_updates_wins() {
+    let Some(h) = harness!() else { return };
+    let a = h.actor("concur").await;
+    let e = id(&post_ok(&h, &a, "entry", json!({ "memo": "C1" })).await);
+    let amounts = ["1.01", "2.02", "3.03", "4.04", "5.05", "6.06", "7.07", "8.08"];
+    let created = futures_util::future::join_all(
+        amounts
+            .iter()
+            .map(|amt| post(&h, &a, "line", json!({ "entry": e, "amount": amt }))),
+    )
+    .await;
+    for (s, v) in &created {
+        assert_eq!(*s, StatusCode::CREATED, "concurrent line: {v}");
+    }
+    assert_eq!(totals(&h, &a, &e).await, (json!("36.36"), json!(8)));
+
+    let v = get(&h, &a, "entry", &e).await["version"].to_string();
+    let (s1, s2) = tokio::join!(
+        patch_at(&h, &a, &e, &v, json!({ "memo": "first" })),
+        patch_at(&h, &a, &e, &v, json!({ "memo": "second" })),
+    );
+    let mut got = [s1, s2];
+    got.sort();
+    assert_eq!(got[0], StatusCode::OK, "{got:?}");
+    assert!(
+        matches!(
+            got[1],
+            StatusCode::CONFLICT | StatusCode::PRECONDITION_FAILED
+        ),
+        "{got:?}"
+    );
+}

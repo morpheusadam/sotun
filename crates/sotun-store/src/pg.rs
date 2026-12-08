@@ -2,7 +2,7 @@
 //! owner role) and the record operations (with the runtime role under RLS).
 
 use std::collections::{HashMap, HashSet};
-use std::sync::RwLock;
+use std::sync::{Arc, RwLock};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -15,7 +15,7 @@ use sotun_sync::ChangeOp;
 use sotun_types::{Error, FieldError, Principal, Result};
 use sqlx::postgres::PgRow;
 use sqlx::{AssertSqlSafe, PgConnection, PgPool, Row};
-use tokio::sync::{Mutex, OnceCell};
+use tokio::sync::{Mutex, OnceCell, Semaphore};
 use uuid::Uuid;
 
 use crate::catalog::{Catalog, ModelRef, column_info};
@@ -43,8 +43,16 @@ pub struct PgStore {
     owner: OnceCell<PgPool>,
     catalog: Catalog,
     ready: RwLock<HashSet<Uuid>>,
-    gate: Mutex<()>,
+    /// One lock per cold tenant, so a slow first migration only holds up requests for that
+    /// tenant (PER-8); removed once the tenant is ready.
+    gates: std::sync::Mutex<HashMap<Uuid, Arc<Mutex<()>>>>,
+    /// Tenant migrations running at once, kept to the owner pool's size (a waiter queues here
+    /// instead of timing out on the pool).
+    migrations: Semaphore,
 }
+
+/// Connections of the lazily opened owner pool (DDL only).
+const OWNER_POOL: u32 = 2;
 
 impl PgStore {
     /// `pool`: runtime role (RLS-bound). `owner_url`: owner role, used lazily and only for DDL.
@@ -56,7 +64,8 @@ impl PgStore {
             owner: OnceCell::new(),
             catalog: Catalog::new(apps),
             ready: RwLock::new(HashSet::new()),
-            gate: Mutex::new(()),
+            gates: std::sync::Mutex::new(HashMap::new()),
+            migrations: Semaphore::new(OWNER_POOL as usize),
         }
     }
 
@@ -72,7 +81,7 @@ impl PgStore {
                         "no owner database url is configured, so tenant tables cannot be created",
                     )
                 })?;
-                sotun_db::connect(url, 2).await
+                sotun_db::connect(url, OWNER_POOL).await
             })
             .await
     }
@@ -295,16 +304,34 @@ impl PgStore {
             return Ok((tenant, schema));
         }
         // Without an owner credential the store only checks (and asks the provisioner); the
-        // wait must not hold the global gate.
+        // wait must not hold a gate.
         if self.owner_url.is_none() {
             return self.ensure_delegated(p, tenant, schema).await;
         }
-        let _g = self.gate.lock().await;
+        let gate = self
+            .gates
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(tenant)
+            .or_default()
+            .clone();
+        let _g = gate.lock().await;
         if is_ready(self) {
             return Ok((tenant, schema));
         }
         self.require_workspace(p, tenant).await?;
-        self.migrate_tenant(tenant, false).await?;
+        {
+            let _slot = self
+                .migrations
+                .acquire()
+                .await
+                .map_err(|_| Error::internal())?;
+            self.migrate_tenant(tenant, false).await?;
+        }
+        self.gates
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&tenant);
         Ok((tenant, schema))
     }
 
@@ -853,6 +880,15 @@ async fn record_change(
         .map(|_| ())
 }
 
+/// Log rows a write changed as a side effect (roll-up totals, inherited fields) as server-side
+/// updates, so a sync client pulls them like any other change (ARC-6).
+async fn record_touched(tx: &mut Tx, touched: link::Touched) -> Result<()> {
+    for (m, id, names) in touched {
+        sotun_sync::pg::record(tx, &m.app, &m.model, id, ChangeOp::Update, &names, None).await?;
+    }
+    Ok(())
+}
+
 fn out_of_scope() -> Error {
     Error::forbidden("forbidden.scope").detail("the record is outside the rows you may access")
 }
@@ -987,12 +1023,13 @@ impl PgStore {
             write_m2m(&mut tx, &shape, id, field, ids).await?;
         }
         let parents = link::rollup_parents(self, &mut tx, &shape, m, id).await?;
-        link::settle(self, &mut tx, &schema, m, parents).await?;
+        let touched = link::settle(self, &mut tx, &schema, m, parents).await?;
         let rec = read_one(&mut tx, &shape, id, a, &fields)
             .await?
             .ok_or_else(out_of_scope)?;
         audit(&mut tx, m, model, a, "create", id, &prep.names).await?;
         record_change(&mut tx, m, id, ChangeOp::Create, &prep.names, a).await?;
+        record_touched(&mut tx, touched).await?;
         tx.commit().await?;
         Ok(rec)
     }
@@ -1056,13 +1093,14 @@ impl PgStore {
             write_m2m(&mut tx, &shape, id, field, ids).await?;
         }
         parents.extend(link::rollup_parents(self, &mut tx, &shape, m, id).await?);
-        link::settle(self, &mut tx, &schema, m, parents).await?;
-        link::propagate(self, &mut tx, &schema, m, id, &prep.names).await?;
+        let mut touched = link::settle(self, &mut tx, &schema, m, parents).await?;
+        touched.extend(link::propagate(self, &mut tx, &schema, m, id, &prep.names).await?);
         let rec = read_one(&mut tx, &shape, id, a, &fields)
             .await?
             .ok_or_else(out_of_scope)?;
         audit(&mut tx, m, model, a, "update", id, &prep.names).await?;
         record_change(&mut tx, m, id, ChangeOp::Update, &prep.names, a).await?;
+        record_touched(&mut tx, touched).await?;
         tx.commit().await?;
         Ok(rec)
     }
@@ -1117,9 +1155,10 @@ impl PgStore {
             )
             .await);
         }
-        link::settle(self, &mut tx, &schema, m, parents).await?;
+        let touched = link::settle(self, &mut tx, &schema, m, parents).await?;
         audit(&mut tx, m, model, a, "delete", id, &[]).await?;
         record_change(&mut tx, m, id, ChangeOp::Delete, &[], a).await?;
+        record_touched(&mut tx, touched).await?;
         tx.commit().await?;
         Ok(before)
     }
@@ -1161,12 +1200,13 @@ impl PgStore {
             return Err(miss(&mut tx, &shape, id, a, None, Some(true)).await);
         }
         let parents = link::rollup_parents(self, &mut tx, &shape, m, id).await?;
-        link::settle(self, &mut tx, &schema, m, parents).await?;
+        let touched = link::settle(self, &mut tx, &schema, m, parents).await?;
         let rec = read_one(&mut tx, &shape, id, a, &fields)
             .await?
             .ok_or_else(out_of_scope)?;
         audit(&mut tx, m, model, a, "restore", id, &[]).await?;
         record_change(&mut tx, m, id, ChangeOp::Restore, &[], a).await?;
+        record_touched(&mut tx, touched).await?;
         tx.commit().await?;
         Ok(rec)
     }
