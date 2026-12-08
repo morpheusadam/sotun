@@ -33,6 +33,9 @@ time = { version = "0.3", features = ["serde", "formatting", "parsing"] }
 rust_decimal = { version = "1", default-features = false, features = ["std"] }
 csv = "1"
 
+# wasm plugin runtime (Apache-2.0 WITH LLVM-exception); Pulley interpreter + Cranelift, no WASI
+wasmtime = { version = "51", default-features = false, features = ["runtime", "cranelift", "async", "wat", "std", "pulley"] }
+
 # crypto
 argon2 = "0.6"
 sha2 = "0.11"
@@ -64,6 +67,7 @@ sotun-io = { path = "crates/sotun-io" }
 sotun-server = { path = "crates/sotun-server" }
 sotun-mcp = { path = "crates/sotun-mcp" }
 sotun-cli = { path = "crates/sotun-cli" }
+sotun-wasm = { path = "crates/sotun-wasm" }
 
 # argon2id is unusably slow unoptimised; dev builds hash in milliseconds with this.
 [profile.dev.package.argon2]
