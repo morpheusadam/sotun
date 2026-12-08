@@ -380,8 +380,28 @@ In the `meta` answer the first view of each kind for a model replaces the built-
 `<model>.<view key>`. A list view links to the model's form view when there is one. Calendar views are
 validated and stored but are not yet part of the `meta` answer.
 
+## plugins/<key>.yaml (M8)
+A WASM plugin: one sandboxed module plus the hooks it serves. Full text, ABI and security model in
+`plugins.md`.
+
+```yaml
+# plugins/guard.yaml  (file stem = plugin key)
+module: guard.wasm              # .wasm or .wat in this folder
+abi: 1
+on_failure: abort               # abort (default) | skip
+limits: { fuel: 5000000, timeout_ms: 100, memory_mb: 8, max_reads: 4 }
+reads: [product]                # models read_record may reach (same app)
+errors:
+  plugin.bad_name: { en: That name is not allowed, fa: این نام مجاز نیست }
+hooks:
+  - { model: item, on: create, phase: before, run: on_create, writes: [code] }
+```
+
+`on` is `create`, `update`, `delete`, `restore` or a workflow transition key. `writes` is only for
+`before` hooks on `create`, `update` or a transition. Keys inline in `app.yaml` under `plugins:` work like the other maps.
+
 ## Where behaviour files may live, and how they are checked
-`workflows/`, `reports/`, `notifications/` and `jobs/` hold one definition per file (the file stem is
+`workflows/`, `reports/`, `notifications/`, `jobs/` and `plugins/` hold one definition per file (the file stem is
 its key). The same maps can be written inline in `app.yaml` under `workflows:`, `reports:`,
 `notifications:` and `jobs:`; a key defined in both places is `definition.duplicate_<kind>`.
 `sotun validate` reports every problem at once with the file path and a hint. Codes, by area:
@@ -393,3 +413,4 @@ its key). The same maps can be written inline in `app.yaml` under `workflows:`, 
 | reports | `report.bad_field`, `bad_group`, `bad_bucket`, `bad_sort`, `bad_limit`, `no_measures`, `missing_field`, `duplicate_column`, `model_named_report` |
 | notifications | `notification.bad_event`, `bad_recipient`, `no_recipients`, `bad_placeholder` |
 | jobs | `job.bad_schedule`, `bad_capability`, `unknown_capability`, `bad_input` |
+| plugins | `plugin.bad_abi`, `bad_module_path`, `module_missing`, `module_too_large`, `module_invalid`, `unknown_model`, `duplicate_read`, `bad_error_code`, `empty_message`, `no_hooks`, `too_many_hooks`, `duplicate_hook`, `bad_limit`, `bad_export`, `unknown_event`, `unknown_field`, `duplicate_write`, `writes_after`, `writes_unsupported`, `field_not_writable` (runtime: `plugin.failed`, `plugin.rejected`) |

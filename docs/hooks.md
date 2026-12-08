@@ -1,7 +1,7 @@
 # Hooks and extending Sotun
 
-YAML covers most of an app. When it does not, you extend Sotun **in Rust**, by writing a plugin that
-is compiled into the binary. This page says what is possible today and what is not.
+YAML covers most of an app. When it does not, you extend Sotun with a sandboxed **WASM plugin**
+(`plugins.md`) or **in Rust**, by writing a plugin that is compiled into the binary. This page says what is possible today and what is not.
 
 ## What exists today
 
@@ -11,18 +11,20 @@ is compiled into the binary. This page says what is possible today and what is n
 | React to a change | A `notifications/*.yaml` rule on an event, or a Rust event handler (below). |
 | Rule before a state change | Workflow `guard`, `require`, `roles`. |
 | Run something on a schedule | `jobs/*.yaml` that calls any capability. |
+| Logic before or after a write or a transition, in any language | A **WASM plugin** (`plugins/*.yaml` + a `.wasm`/`.wat` module). Sandboxed, no rebuild. See `plugins.md`. |
 | A new action (any logic) | A Rust plugin that registers a **capability**. It then appears on REST, MCP and CLI. |
 | Custom permission logic | A Rust `Authorizer` (or policies in YAML). |
 | A new notification channel | A Rust `Notifier` (email, SMS, Telegram, ...). |
 
 ## What does not exist yet
 
-There is **no scripting layer**: no `before_create` / `after_update` hook written in YAML, JavaScript
-or WASM that you can drop into an app folder. Code that runs on the server is Rust and needs a rebuild.
-The vision lists a WASM plugin interface as a future pillar (`VISION.md`); it is not built. Until then the
-supported way to add behaviour without Rust is: workflow guards and `set`, computed fields, notification
-rules, scheduled jobs, and calling Sotun from an outside program through REST, MCP or the CLI (an
-n8n flow or a small script subscribing to `/events` works well).
+There is **no YAML or JavaScript scripting layer**. App code that runs inside the server is either a
+sandboxed **WASM plugin** (`plugins.md`: before/after hooks on writes and workflow transitions, no
+rebuild) or a Rust plugin compiled into the binary (below). WASM plugins cannot register new
+capabilities, notifiers or authorizers; those stay Rust. The other supported ways to add behaviour
+without code are: workflow guards and `set`, computed fields, notification rules, scheduled jobs, and
+calling Sotun from an outside program through REST, MCP or the CLI (an n8n flow or a small script
+subscribing to `/events` works well).
 
 ## Writing a plugin
 

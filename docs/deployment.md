@@ -92,8 +92,8 @@ and `~/.config/sotun`. Run `loginctl enable-linger $USER` if it should start wit
 `DESTDIR=/tmp/stage sudo -E packaging/install.sh` stages a system install into a folder, for
 packaging or a dry run.
 
-Check the sandbox with `systemd-analyze security sotun`. If you add a plugin that needs a JIT
-(for example a WASM runtime), remove the line `MemoryDenyWriteExecute=yes`.
+Check the sandbox with `systemd-analyze security sotun`. WASM plugins run on the interpreter by default and work
+under `MemoryDenyWriteExecute=yes`. Only if you set `SOTUN_WASM_BACKEND=native` (JIT, faster) remove that line.
 
 ## 4. Container
 
@@ -156,6 +156,7 @@ different secrets; do not put the file with real values into version control.
 | `SOTUN_MAX_TENANTS_PER_USER` | `10` | Most workspaces one user can create. |
 | `SOTUN_REQUEST_TIMEOUT_SECS` | `60` | A request that takes longer is answered with `408`. |
 | `SOTUN_BODY_LIMIT_BYTES` | `8388608` | Largest request body (8 MiB). A larger body is a `400 request.invalid_json`, not a 413. |
+| `SOTUN_WASM_BACKEND` | `interpreter` | How WASM plugins run: `interpreter` (works under `MemoryDenyWriteExecute`) or `native` (JIT, faster, needs that line removed). Anything else stops the start. |
 | `RUST_LOG` | `info` | Log filter, for example `info,sqlx=warn,tower_http=info`. |
 
 For the command line only: `SOTUN_SERVER` (server URL), `SOTUN_TOKEN` (API token) and

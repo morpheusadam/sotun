@@ -14,6 +14,7 @@ Capabilities are named `<app>.<model>.<verb>` (MCP tool names replace `.` with `
 - [Definition reference](docs/definition-reference.md): every YAML key
 - [API](docs/api.md): REST shapes, filters, errors
 - [Doors](docs/doors.md): HTTP, MCP, CLI mapping
+- [WASM plugins](docs/plugins.md): sandboxed before/after hooks written in any language
 - [Hooks and plugins](docs/hooks.md): extending the kernel
 - [Architecture](docs/architecture.md)
 
