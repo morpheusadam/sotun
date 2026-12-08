@@ -235,7 +235,10 @@ impl FileStore for S3Store {
                         .map_err(|e| storage_failed("s3 read body", e))?
                     {
                         if out.len() as u64 + chunk.len() as u64 > MAX_OBJECT_BYTES {
-                            return Err(storage_failed("s3 get", "object larger than the read cap"));
+                            return Err(storage_failed(
+                                "s3 get",
+                                "object larger than the read cap",
+                            ));
                         }
                         out.extend_from_slice(&chunk);
                     }

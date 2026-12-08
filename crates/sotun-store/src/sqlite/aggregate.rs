@@ -99,7 +99,7 @@ fn pow10(n: u32) -> Result<i128> {
 }
 
 /// `"-12.50"` as (mantissa, scale).
-fn parse_dec(s: &str) -> Result<(i128, u32)> {
+pub(super) fn parse_dec(s: &str) -> Result<(i128, u32)> {
     let s = s.trim();
     let (neg, body) = match s.strip_prefix('-') {
         Some(r) => (true, r),
@@ -122,7 +122,7 @@ fn round_div(n: i128, d: i128) -> i128 {
 }
 
 /// Mantissa at scale `from` to scale `to`, rounding when digits are dropped.
-fn rescale(m: i128, from: u32, to: u32) -> Result<i128> {
+pub(super) fn rescale(m: i128, from: u32, to: u32) -> Result<i128> {
     match to.cmp(&from) {
         Ordering::Equal => Ok(m),
         Ordering::Greater => m.checked_mul(pow10(to - from)?).ok_or_else(too_large),
@@ -131,7 +131,7 @@ fn rescale(m: i128, from: u32, to: u32) -> Result<i128> {
 }
 
 /// `1250` at scale 2 as `"12.50"`.
-fn fmt_mant(m: i128, scale: u32) -> String {
+pub(super) fn fmt_mant(m: i128, scale: u32) -> String {
     let abs = m.unsigned_abs();
     let sign = if m < 0 { "-" } else { "" };
     if scale == 0 {

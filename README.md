@@ -9,12 +9,14 @@ say goes in a Rust plugin.
 Every capability is reachable through three doors that share one authorisation check: **HTTP**,
 **MCP** (for AI agents) and **CLI**.
 
-> Status: milestones M1 to M7 are done: engine, three doors, browser UI kit, reference apps (CRM,
-> accounting, portal), packaging and documentation. That is the PostgreSQL server edition only. The
-> rest of [docs/VISION.md](docs/VISION.md) is not built yet and is planned as M8: embedded SQLite
-> backend, local-first sync, WASM plugins, app-from-prompt, hot-reload dev loop, full-text search,
-> files and more notification channels. See [docs/STATUS.md](docs/STATUS.md) for what is verified
-> and what is not, and [docs/ROADMAP.md](docs/ROADMAP.md) for what comes next.
+> Status: milestones M1 to M7 are done: the PostgreSQL server edition with engine, three doors,
+> browser UI kit, reference apps (CRM, accounting, portal), packaging and documentation. M8 is
+> mostly built: an embedded SQLite record store (store level; `sotun serve` still needs
+> PostgreSQL), the server half of local-first sync, sandboxed WASM plugins, app-from-prompt over
+> MCP, the `sotun dev` hot-reload loop, files, full-text search, and email and webhook channels.
+> Not built yet: agents defined in YAML, OAuth/OIDC login, Telegram/SMS/push channels, and the
+> sync client. See [docs/STATUS.md](docs/STATUS.md) for what is verified and what is not, and
+> [docs/ROADMAP.md](docs/ROADMAP.md) for what comes next.
 > Persian: [README.fa.md](README.fa.md).
 
 ## Quick start (Linux, PostgreSQL 16+ on localhost)

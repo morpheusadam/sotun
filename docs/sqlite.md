@@ -23,7 +23,7 @@ The record shape, error codes (`record.not_found`, `record.version_conflict`, `c
 | Writers | many | one at a time (in-process gate + `begin immediate`), WAL for readers |
 | Reports | SQL aggregate | grouped in Rust, whole filtered set in memory |
 | Text search `ilike` | Unicode | ASCII only |
-| Parent, roll-up, `inherit`, `editable_when`, `ref_where` | yes | not yet (a warning is logged at open) |
+| Parent, roll-up, `inherit`, `editable_when`, `ref_where` | yes | yes, same answers; totals summed in Rust as exact decimals (D-M8-INT-2) |
 
 ## Single file or file per tenant
 

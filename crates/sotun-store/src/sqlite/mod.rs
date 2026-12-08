@@ -14,11 +14,8 @@
 //! - **Writes are serialised** by an in-process gate and `begin immediate`; reads run in a
 //!   deferred transaction (a snapshot under WAL).
 //! - Reports (`aggregate`) group and sum in Rust over the filtered rows, with exact decimals.
-//!
-//! TODO(m8-sqlite-link): `parent:`, `rollup:`, `inherit:`, `ref_where:` and `editable_when:` (the
-//! `pg/link.rs` and parent/rollup paths of `pg.rs`) are NOT ported. [`SqliteStore::open`] warns
-//! when a loaded app uses them. Port them after `m8/parent_rollup` is merged, on top of the
-//! shared helpers in this module (`read_one`, `write_m2m`, `miss`).
+//! - Parent links, roll-ups and `ref_where` (`link`) follow the Postgres rules inside the same
+//!   write transaction; roll-up totals are added up in Rust with exact decimals (D-M8-INT-2).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, RwLock};
@@ -63,6 +60,7 @@ macro_rules! bound {
 mod aggregate;
 mod ddl;
 mod filter;
+mod link;
 
 use filter::{Compiler, Val, dec_cmp, fmt_dec, keyset, now_instant, to_val};
 
@@ -205,7 +203,6 @@ impl SqliteStore {
             sqlx::query(s).execute(&pool).await.db()?;
         }
         let catalog = Catalog::new(apps);
-        warn_unported(&catalog);
         Ok(Self {
             pool,
             catalog: Arc::new(catalog),
@@ -255,21 +252,27 @@ impl SqliteStore {
             // caller must plan against the file as this one leaves it
             let _gate = gate;
             let mut c = pool.acquire().await.db()?;
-            if !allow_destructive && ddl::up_to_date(&mut c, &catalog).await? {
-                return Ok(0);
-            }
-            let planned = ddl::plan(&mut c, &catalog).await?;
-            if !allow_destructive {
-                for s in planned
-                    .plan
-                    .steps
-                    .iter()
-                    .filter(|s| s.kind == crate::StepKind::Destructive)
-                {
-                    tracing::warn!(step = %s.summary, "destructive step not applied; run the migration with --allow-destructive");
+            let n = if !allow_destructive && ddl::up_to_date(&mut c, &catalog).await? {
+                0
+            } else {
+                let planned = ddl::plan(&mut c, &catalog).await?;
+                if !allow_destructive {
+                    for s in planned
+                        .plan
+                        .steps
+                        .iter()
+                        .filter(|s| s.kind == crate::StepKind::Destructive)
+                    {
+                        tracing::warn!(step = %s.summary, "destructive step not applied; run the migration with --allow-destructive");
+                    }
                 }
-            }
-            ddl::run(&mut c, &catalog, &planned, allow_destructive).await
+                ddl::run(&mut c, &catalog, &planned, allow_destructive).await?
+            };
+            // Inherited fields and roll-ups follow the definitions even when a change needs no
+            // DDL, so they are brought in line on every migration; rows already right are not
+            // written.
+            link::backfill(&mut c, &catalog).await?;
+            Ok(n)
         })
         .await
         .map_err(|_| Error::internal())?
@@ -320,38 +323,6 @@ impl SqliteStore {
                     .and_then(|s| Uuid::parse_str(&s).ok())
             })
             .collect())
-    }
-}
-
-/// Warn about definition features whose runtime lives in the Postgres link code only.
-fn warn_unported(catalog: &Catalog) {
-    for app in catalog.ordered() {
-        for (key, m) in &app.models {
-            let mut used: Vec<&str> = vec![];
-            if let Some(par) = &m.parent {
-                used.push("parent");
-                if !par.inherit.is_empty() {
-                    used.push("inherit");
-                }
-                if par.editable_when.is_some() {
-                    used.push("editable_when");
-                }
-            }
-            if m.fields.values().any(|f| f.rollup.is_some()) {
-                used.push("rollup");
-            }
-            if m.fields.values().any(|f| f.ref_where.is_some()) {
-                used.push("ref_where");
-            }
-            if !used.is_empty() {
-                tracing::warn!(
-                    model = %format!("{}.{key}", app.app),
-                    features = %used.join(", "),
-                    "these definition features are not supported by the SQLite store yet: the \
-                     records are stored, but the rules are not enforced and roll-ups are not kept"
-                );
-            }
-        }
     }
 }
 
@@ -1102,9 +1073,12 @@ impl SqliteStore {
         a: &Access,
     ) -> Result<Record> {
         let (app, model) = self.catalog.model(m)?;
-        let prep = prepare(model, input, true, a.write.as_deref(), &a.engine_fields)?;
-        let fields = out_fields(model, a, None, true)?;
         let tenant_s = tenant.to_string();
+        let mut input = input.clone();
+        let mut engine = a.engine_fields.clone();
+        link::before_create(conn, &self.catalog, &tenant_s, m, &mut input, &mut engine).await?;
+        let prep = prepare(model, &input, true, a.write.as_deref(), &engine)?;
+        let fields = out_fields(model, a, None, true)?;
         self.check_targets(conn, &tenant_s, app, model, &prep)
             .await?;
         let id = Uuid::now_v7();
@@ -1126,7 +1100,7 @@ impl SqliteStore {
             push(&mut binds, Val::Text(now.clone())),
             push(&mut binds, uid.clone()),
             push(&mut binds, Val::Text(now)),
-            push(&mut binds, uid),
+            push(&mut binds, uid.clone()),
             push(&mut binds, Val::Int(1)),
         ];
         for (c, t) in &prep.cols {
@@ -1148,6 +1122,8 @@ impl SqliteStore {
             self.write_m2m(conn, &tenant_s, app, &m.model, id, field, ids)
                 .await?;
         }
+        let parents = link::rollup_parents(conn, &self.catalog, &tenant_s, m, id).await?;
+        link::settle(conn, &self.catalog, &tenant_s, &uid, m, parents).await?;
         let rec = self
             .read_one(conn, tenant, m, id, a, &fields)
             .await?
@@ -1170,13 +1146,16 @@ impl SqliteStore {
         a: &Access,
     ) -> Result<Record> {
         let (app, model) = self.catalog.model(m)?;
-        let prep = prepare(model, patch, false, a.write.as_deref(), &a.engine_fields)?;
+        let tenant_s = tenant.to_string();
+        let extra = link::before_update(conn, &self.catalog, &tenant_s, m, id, patch).await?;
+        let mut engine = a.engine_fields.clone();
+        engine.extend(extra);
+        let prep = prepare(model, patch, false, a.write.as_deref(), &engine)?;
         if prep.cols.is_empty() && prep.m2m.is_empty() {
             return Err(Error::unprocessable("validation.empty")
                 .detail("the patch has no fields to change"));
         }
         let fields = out_fields(model, a, None, true)?;
-        let tenant_s = tenant.to_string();
         self.check_targets(conn, &tenant_s, app, model, &prep)
             .await?;
         let table = self.catalog.table(m);
@@ -1189,10 +1168,8 @@ impl SqliteStore {
         sets.push("\"version\" = \"version\" + 1".into());
         let now = push(&mut binds, Val::Text(now_instant()));
         sets.push(format!("\"updated_at\" = {now}"));
-        let by = push(
-            &mut binds,
-            p.user_id.map_or(Val::Null, |u| Val::Text(u.to_string())),
-        );
+        let who = p.user_id.map_or(Val::Null, |u| Val::Text(u.to_string()));
+        let by = push(&mut binds, who.clone());
         sets.push(format!("\"updated_by\" = {by}"));
         let idp = push(&mut binds, Val::Text(id.to_string()));
         let vp = push(&mut binds, Val::Int(version));
@@ -1207,6 +1184,7 @@ impl SqliteStore {
             q(&table),
             sets.join(", ")
         );
+        let mut parents = link::rollup_parents(conn, &self.catalog, &tenant_s, m, id).await?;
         let done = bound!(sql, binds)
             .execute(&mut *conn)
             .await
@@ -1220,6 +1198,9 @@ impl SqliteStore {
             self.write_m2m(conn, &tenant_s, app, &m.model, id, field, ids)
                 .await?;
         }
+        parents.extend(link::rollup_parents(conn, &self.catalog, &tenant_s, m, id).await?);
+        link::settle(conn, &self.catalog, &tenant_s, &who, m, parents).await?;
+        link::propagate(conn, &self.catalog, &tenant_s, &who, m, id, &prep.names).await?;
         let rec = self
             .read_one(conn, tenant, m, id, a, &fields)
             .await?
@@ -1246,6 +1227,10 @@ impl SqliteStore {
             .read_one(conn, tenant, m, id, a, &fields)
             .await?
             .ok_or_else(|| Error::not_found("record.not_found"))?;
+        let tenant_s = tenant.to_string();
+        link::before_remove(conn, &self.catalog, &tenant_s, m, id).await?;
+        let parents = link::rollup_parents(conn, &self.catalog, &tenant_s, m, id).await?;
+        let who = p.user_id.map_or(Val::Null, |u| Val::Text(u.to_string()));
         let mut binds = vec![
             Val::Text(tenant.to_string()),
             Val::Text(id.to_string()),
@@ -1261,10 +1246,7 @@ impl SqliteStore {
         let table = q(&self.catalog.table(m));
         let sql = if model.archive {
             let now = push(&mut binds, Val::Text(now_instant()));
-            let by = push(
-                &mut binds,
-                p.user_id.map_or(Val::Null, |u| Val::Text(u.to_string())),
-            );
+            let by = push(&mut binds, who.clone());
             format!(
                 "update {table} as r set \"archived_at\" = {now}, \"version\" = \"version\" + 1, \"updated_at\" = {now}, \"updated_by\" = {by} where {wh}"
             )
@@ -1285,6 +1267,7 @@ impl SqliteStore {
                 )
                 .await);
         }
+        link::settle(conn, &self.catalog, &tenant_s, &who, m, parents).await?;
         self.audit(conn, tenant, p, m, model, a, "delete", id, &[])
             .await?;
         Ok(before)
@@ -1307,6 +1290,9 @@ impl SqliteStore {
             )));
         }
         let fields = out_fields(model, a, None, true)?;
+        let tenant_s = tenant.to_string();
+        link::before_remove(conn, &self.catalog, &tenant_s, m, id).await?;
+        let who = p.user_id.map_or(Val::Null, |u| Val::Text(u.to_string()));
         let mut binds = vec![Val::Text(tenant.to_string()), Val::Text(id.to_string())];
         let mut wh =
             "r.\"tenant_id\" = ?1 and r.\"id\" = ?2 and r.\"archived_at\" is not null".to_string();
@@ -1314,10 +1300,7 @@ impl SqliteStore {
             wh.push_str(&format!(" and ({s})"));
         }
         let now = push(&mut binds, Val::Text(now_instant()));
-        let by = push(
-            &mut binds,
-            p.user_id.map_or(Val::Null, |u| Val::Text(u.to_string())),
-        );
+        let by = push(&mut binds, who.clone());
         let sql = format!(
             "update {} as r set \"archived_at\" = null, \"version\" = \"version\" + 1, \"updated_at\" = {now}, \"updated_by\" = {by} where {wh}",
             q(&self.catalog.table(m))
@@ -1329,6 +1312,8 @@ impl SqliteStore {
         if done.rows_affected() == 0 {
             return Err(self.miss(conn, tenant, m, id, a, None, Some(true)).await);
         }
+        let parents = link::rollup_parents(conn, &self.catalog, &tenant_s, m, id).await?;
+        link::settle(conn, &self.catalog, &tenant_s, &who, m, parents).await?;
         let rec = self
             .read_one(conn, tenant, m, id, a, &fields)
             .await?
