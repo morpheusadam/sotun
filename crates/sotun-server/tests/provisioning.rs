@@ -346,3 +346,28 @@ async fn version(h: &Harness, a: &Actor, rest: &str) -> i64 {
     assert_eq!(s, StatusCode::OK, "{v}");
     v["version"].as_i64().expect("version")
 }
+
+/// A blank owner url is the same as none: the store must never try to connect with it.
+#[tokio::test]
+async fn a_blank_owner_url_counts_as_no_owner() {
+    let Some(h) = harness!() else { return };
+    let (apps, _) = sotun_server::load_apps(&h.cfg.apps_dir).expect("apps");
+    for blank in ["", "   "] {
+        let s = PgStore::new(h.pool.clone(), Some(blank.to_string()), apps.clone());
+        let e = s.plan_tenant(Uuid::new_v4()).await.expect_err("no owner");
+        assert_eq!(e.code, "store.owner_unavailable", "{blank:?}: {e:?}");
+    }
+}
+
+/// The server (no owner) lists the tenants that have a schema: it reads pg_namespace on the
+/// runtime pool, so the delegated mode does not break tenant iteration (scheduler, MCP).
+#[tokio::test]
+async fn a_store_without_owner_lists_provisioned_tenants() {
+    let Some(h) = harness!() else { return };
+    let a = h.actor("prov-t").await;
+    h.customer(&a, "first").await;
+    let (apps, _) = sotun_server::load_apps(&h.cfg.apps_dir).expect("apps");
+    let s = PgStore::new(h.pool.clone(), None, apps);
+    let t = s.tenant_schemas().await.expect("tenants");
+    assert!(t.contains(&a.tenant_id), "listed without an owner url");
+}

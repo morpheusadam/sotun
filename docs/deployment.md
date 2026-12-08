@@ -145,7 +145,9 @@ The stack has Postgres 16 (no published port), Sotun on `127.0.0.1:8700` and a `
 service from the same image (no ports, starts once Sotun is healthy). The Sotun container
 runs with a read-only root file system, a tmpfs `/tmp`, all capabilities dropped and
 `no-new-privileges`. To use your own apps instead of the reference ones, uncomment the bind mount
-`../apps:/app/apps:ro,z`.
+`../apps:/app/apps:ro,z` on the `sotun` service and on the `provisioner` service: both must see the
+same apps, or the provisioner builds schemas the server does not accept and requests keep
+answering 503.
 
 ### Pod from Kubernetes YAML
 

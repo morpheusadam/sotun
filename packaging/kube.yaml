@@ -6,6 +6,7 @@
 # The pod publishes 127.0.0.1:8700; put a TLS reverse proxy in front for real use.
 # The containers share the pod network, so the engine reaches Postgres on 127.0.0.1.
 # Containers: db, sotun (web server, no owner credential while serving) and provisioner (prepares new workspaces).
+# The provisioner must load the same apps as sotun (same image, or the same mounted apps folder).
 apiVersion: v1
 kind: Secret
 metadata:

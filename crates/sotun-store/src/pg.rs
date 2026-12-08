@@ -47,7 +47,8 @@ impl PgStore {
     pub fn new(pool: PgPool, owner_url: Option<String>, apps: Vec<AppDef>) -> Self {
         Self {
             pool,
-            owner_url,
+            // A blank url counts as unset, like Config::owner_url (no half-configured owner).
+            owner_url: owner_url.filter(|u| !u.trim().is_empty()),
             owner: OnceCell::new(),
             catalog: Catalog::new(apps),
             ready: RwLock::new(HashSet::new()),

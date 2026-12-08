@@ -82,6 +82,10 @@ services:
     security_opt:
       - no-new-privileges:true
     # No published port, no data volume: it only talks to the database.
+    # It must read the SAME apps as the sotun service. With your own apps, mount them here too,
+    # or the schema fingerprints differ and the server answers 503 store.provisioning forever:
+    # volumes:
+    #   - ../apps:/app/apps:ro,z
 
 volumes:
   pgdata:
