@@ -34,6 +34,7 @@ use sotun_tenancy::TenantCtx;
 use sotun_types::{Door, Principal, Result};
 use sqlx::PgPool;
 
+pub mod authoring;
 pub mod mcp_http;
 pub mod meta;
 pub mod openapi;
@@ -81,6 +82,7 @@ impl Plugin for SystemPlugin {
         }
     }
     fn build(&self, r: &mut Registrar) -> Result<()> {
+        authoring::register(r);
         r.capability(
             CapabilityDescriptor::query("sotun.system.ping", "Health check through the kernel", json!({ "type": "object" }))
                 .describe("Returns `pong`, the server version and who you are. Safe for anyone.")
