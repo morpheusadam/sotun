@@ -91,10 +91,9 @@ where
             return Err(Error::forbidden("auth.token_tenant_mismatch").into());
         }
         let principal = Principal {
-            user_id: Some(auth.user.id),
             tenant_id: Some(tenant.id),
             roles,
-            operator: auth.user.is_operator,
+            ..auth.principal()
         };
         Ok(TenantCtx {
             tenant,
@@ -334,13 +333,23 @@ pub async fn accept_invite(pool: &PgPool, user_id: Uuid, token: &str) -> Result<
         .ok_or_else(|| Error::bad_request("invite.invalid"))?;
     let mut tx = sotun_db::begin_scoped(pool, Some(user_id), None).await?;
     tx.set_local("sotun.invite_hash", &hex(&hash)).await?;
-    let (inv_id, tenant_id, roles): (Uuid, Uuid, Vec<String>) = sqlx::query_as(
-        "select id, tenant_id, roles from sotun.invites where token_hash = $1 and accepted_at is null and expires_at > now()",
+    let (inv_id, tenant_id, roles, invited): (Uuid, Uuid, Vec<String>, String) = sqlx::query_as(
+        "select id, tenant_id, roles, email from sotun.invites where token_hash = $1 and accepted_at is null and expires_at > now()",
     )
     .bind(&hash[..])
     .fetch_optional(tx.conn())
     .await?
     .ok_or_else(|| Error::bad_request("invite.invalid"))?;
+    // An invite is for one email address: whoever holds the token is not enough (it can leak
+    // through a mail forward, a chat or a log). Checked before anything is consumed.
+    let (me,): (String,) = sqlx::query_as("select email from sotun.users where id = $1")
+        .bind(user_id)
+        .fetch_one(tx.conn())
+        .await?;
+    if me.trim().to_lowercase() != invited.trim().to_lowercase() {
+        return Err(Error::forbidden("tenancy.invite_email_mismatch")
+            .detail("this invite was sent to a different email address"));
+    }
     tx.scope_tenant(tenant_id).await?;
     sqlx::query(
         "insert into sotun.memberships (tenant_id, user_id, roles) values (sotun.tid(), sotun.uid(), $1)

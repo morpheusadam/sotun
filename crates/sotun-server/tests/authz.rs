@@ -136,6 +136,7 @@ async fn a_user_who_left_the_workspace_loses_access_at_once() {
         tenant_id: Some(owner.tenant_id),
         roles: vec!["owner".into()],
         operator: false,
+        ..Default::default()
     };
     sotun_tenancy::service::remove_member(&h.pool, &p, m.user_id)
         .await

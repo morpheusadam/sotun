@@ -10,6 +10,7 @@ fn admin_of(a: &common::Actor, user_id: uuid::Uuid) -> Principal {
         tenant_id: Some(a.tenant_id),
         roles: vec!["admin".into()],
         operator: false,
+        ..Default::default()
     }
 }
 

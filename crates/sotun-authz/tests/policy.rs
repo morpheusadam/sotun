@@ -9,6 +9,7 @@ fn user(roles: &[&str]) -> Principal {
         tenant_id: Some(Uuid::new_v4()),
         roles: roles.iter().map(|r| r.to_string()).collect(),
         operator: false,
+        ..Default::default()
     }
 }
 
