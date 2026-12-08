@@ -24,6 +24,25 @@ Known gaps (honest list, not fixed):
 - A hard-delete foreign-key violation is not mapped to `conflict.reference`; `tools/list` is not filtered by authorization (D-M3-05); `https://` remote CLI (curl path) is untested; no TLS in the binary; `sotun doctor` does not check roles or RLS; scheduler and notification delivery have no automated tests; web components have no DOM unit tests (the browser run above is a smoke test, not a suite).
 - The constraint message is returned in English only; a language chosen per request is not wired into the store.
 
+## M8 sqlite (2026-12-08, branch `m8/sqlite`)
+
+The record store now has a second backend, `SqliteStore`, selected by a `sqlite:` URL and living in `crates/sotun-store/src/sqlite/` (`mod.rs` CRUD and migrations, `ddl.rs` planner and rebuild, `filter.rs` filter compiler, `aggregate.rs` reports). Decisions D-M8-sqlite-1..8; guide in `docs/sqlite.md` (`docs/fa/sqlite.md`).
+
+| Check | Result | How |
+|---|---|---|
+| Build, format, lint | pass | `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt -p sotun-store` |
+| SQLite tests | 16 passed, 0 failed | `cargo test -p sotun-store --test sqlite_store` (in memory or a temp file, no external database) |
+| Whole workspace | 199 passed, 0 failed | `cargo test --workspace` on Fedora; the database tests of the other crates need `tools/test_db.sh` and were not run against Postgres in this branch |
+
+Covered: create, get, list, update with versions, archive and restore, hard delete of a model without archive, unique and duplicate answers, tenant isolation (read, write, reference, tenant list), exact decimal order and filters, cursor paging with nulls and ties, filters and row scope, field allow-lists, reports with totals, audit rows, reopen and idempotent plan, add / rename / drop migrations that keep data, concurrent writers and a version race.
+
+NOT done (honest list):
+- `sotun serve` and the CLI still need PostgreSQL (D-M8-sqlite-8); a zero-database `sotun serve` needs auth, tenancy, jobs, notify and realtime behind traits first.
+- Parent links, roll-ups, `inherit`, `editable_when` and `ref_where` are not ported (D-M8-sqlite-7); `open` warns when a definition uses them. Port them after `m8` parent/rollup is merged.
+- Reports hold the filtered rows in memory (D-M8-sqlite-6). `ilike` is ASCII-only (D-M8-sqlite-2).
+- The Postgres suite was not re-run against a live Postgres in this branch (no store code of PG changed).
+- A few helpers are copies of the PG ones and should be unified after the merge.
+
 ## History
 
 **M1 complete** (2026-12-07).
