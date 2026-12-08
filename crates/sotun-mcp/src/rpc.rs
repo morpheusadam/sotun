@@ -44,7 +44,9 @@ const INSTRUCTIONS: &str = "Sotun business engine. Every tool is one capability:
 (`crm__lead__create` = `crm.lead.create`). Call `sotun__me__whoami` first to see your user, workspace and roles. \
 Money and decimals are strings, never floats. `*__update` and `*__delete` need the `version` you last read. \
 A failed call returns isError with a problem JSON: branch on `code`, read `errors[].path` and `hint`. \
-Read the app definitions as resources (`sotun://apps`).";
+Read the app definitions as resources (`sotun://apps`). \
+To build or change an app: `sotun__app__draft` (validate YAML, writes nothing) then `sotun__app__apply` (dry run by default; \
+`dry_run: false` is for platform operators); see `sotun://docs/agent-guide`.";
 
 impl McpServer {
     /// One JSON-RPC message or a batch, as bytes. `None` = nothing to send back (notifications).

@@ -82,6 +82,17 @@ impl PolicySet {
                     capabilities: vec!["sotun.sync.*".into()],
                     ..Default::default()
                 },
+                // Reading what apps and models exist is how an agent learns the instance; the
+                // authoring capabilities (`sotun.app.draft|apply|source`) stay admin-only.
+                Rule {
+                    roles: vec!["*".into()],
+                    capabilities: vec![
+                        "sotun.app.list".into(),
+                        "sotun.app.describe".into(),
+                        "sotun.model.*".into(),
+                    ],
+                    ..Default::default()
+                },
             ],
             forbid: vec![],
         }

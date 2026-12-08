@@ -9,6 +9,7 @@ English first; the same set in Persian is in [`fa/`](fa/README.md).
 | [getting-started.md](getting-started.md) | Build, set up a database, run the server, make a first call. |
 | [writing-an-app.md](writing-an-app.md) | Build a small library app from scratch, step by step. |
 | [usage.md](usage.md) | Call Sotun over REST, MCP and the command line. |
+| [AI-AGENTS.md](AI-AGENTS.md) | Let an AI agent create and evolve apps through MCP: draft, dry-run, apply, with a prompt template. |
 
 ## Reference
 

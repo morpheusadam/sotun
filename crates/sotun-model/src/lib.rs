@@ -25,7 +25,7 @@ pub use behaviour::{
 pub use cron::Cron;
 pub use expr::Expr;
 pub use filter::{Filter, Op};
-pub use loader::{load_app, norm};
+pub use loader::{load_app, load_app_files, load_plugin_modules, norm, read_app_files};
 pub use plugin::{HookDef, OnFailure, Phase, PluginDef, PluginLimits};
 pub use types::{
     AppDef, CheckDef, FieldDef, FieldType, I18n, IndexDef, ModelDef, OnDelete, ParentDef, RESERVED,
