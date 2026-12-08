@@ -10,8 +10,11 @@ Every capability is reachable through three doors that share one authorisation c
 **MCP** (for AI agents) and **CLI**.
 
 > Status: milestones M1 to M7 are done: engine, three doors, browser UI kit, reference apps (CRM,
-> accounting, portal), packaging and documentation. See [docs/STATUS.md](docs/STATUS.md) for what is
-> verified and what is not, and [docs/ROADMAP.md](docs/ROADMAP.md) for what comes next.
+> accounting, portal), packaging and documentation. That is the PostgreSQL server edition only. The
+> rest of [docs/VISION.md](docs/VISION.md) is not built yet and is planned as M8: embedded SQLite
+> backend, local-first sync, WASM plugins, app-from-prompt, hot-reload dev loop, full-text search,
+> files and more notification channels. See [docs/STATUS.md](docs/STATUS.md) for what is verified
+> and what is not, and [docs/ROADMAP.md](docs/ROADMAP.md) for what comes next.
 > Persian: [README.fa.md](README.fa.md).
 
 ## Quick start (Linux, PostgreSQL 16+ on localhost)

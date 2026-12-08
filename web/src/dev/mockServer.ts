@@ -85,6 +85,7 @@ const META: MetaResponse = {
       views: {
         'deal.list': { kind: 'list', columns: ['title', 'company', 'stage', { field: 'amount', align: 'end' }, 'close_date'], filters: ['stage'], sort: [{ field: 'created_at', dir: 'desc' }] },
         'deal.kanban': { kind: 'kanban', title: { en: 'Pipeline', fa: 'خط فروش' }, group_by: 'stage', card: { title: 'title', subtitle: 'company', fields: ['amount'] } },
+        'deal.calendar': { kind: 'calendar', title: { en: 'Calendar', fa: 'تقویم' }, date: 'close_date', title_field: 'title' },
         'deal.form': {
           kind: 'form',
           sections: [
@@ -93,6 +94,20 @@ const META: MetaResponse = {
           ],
         },
       },
+      reports: [
+        {
+          key: 'by_stage',
+          model: 'deal',
+          title: { en: 'Deals by stage', fa: 'معاملات به تفکیک مرحله' },
+          capability: 'crm.report.by_stage',
+          groups: [{ column: 'stage', field: 'stage' }],
+          measures: [
+            { name: 'deals', op: 'count', title: { en: 'Deals', fa: 'تعداد' } },
+            { name: 'total', op: 'sum', field: 'amount', title: { en: 'Total amount', fa: 'مجموع مبلغ' } },
+          ],
+          totals: true,
+        },
+      ],
       nav: [{ model: 'deal' }, { model: 'deal', view: 'deal.kanban', title: { en: 'Pipeline', fa: 'خط فروش' } }, { model: 'company' }, { model: 'contact' }],
     },
   ],
@@ -165,6 +180,14 @@ export function createMockFetch(): typeof fetch {
   let signedIn = true
   const user = { id: uid(), email: 'demo@sotun.example', display_name: 'Demo User', locale: 'en', is_operator: false }
   const idem = new Map<string, Row>()
+  const notifications = [
+    { id: uid(), tenant_id: tenants[0].tenant.id, user_id: user.id, channel: 'inapp', title: 'Deal won', body: 'Deal #3 moved to won.', data: {}, read_at: null as string | null, created_at: iso(0.1) },
+    { id: uid(), tenant_id: tenants[0].tenant.id, user_id: user.id, channel: 'inapp', title: 'Welcome to Sotun', body: 'This is the demo workspace.', data: {}, read_at: iso(1) as string | null, created_at: iso(2) },
+  ]
+  const members = [
+    { user_id: user.id, email: user.email, display_name: user.display_name, roles: ['owner'] },
+    { user_id: uid(), email: 'sara@acme.example', display_name: 'Sara Ahmadi', roles: ['member'] },
+  ]
 
   const handler = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     await new Promise((r) => setTimeout(r, 120))
@@ -193,6 +216,46 @@ export function createMockFetch(): typeof fetch {
     const headers = (init?.headers ?? {}) as Record<string, string>
     const ifMatchRaw = headers['If-Match']
     const ifMatch = ifMatchRaw === undefined ? undefined : Number(ifMatchRaw.replace(/"/g, ''))
+
+    if (seg[0] === 'notifications') {
+      if (method === 'GET') return json({ items: notifications })
+      const n = notifications.find((x) => x.id === seg[1])
+      if (!n) return problem(404, 'Notification not found', 'not_found')
+      n.read_at = new Date().toISOString()
+      return json({ ok: true })
+    }
+    if (seg[0] === 'members') {
+      if (method === 'GET') return json({ items: members })
+      const m = members.find((x) => x.user_id === seg[1])
+      if (!m) return problem(404, 'Member not found', 'not_found')
+      if (method === 'PATCH') {
+        m.roles = (body.roles as string[]) ?? m.roles
+        return json({ ok: true })
+      }
+      members.splice(members.indexOf(m), 1)
+      return json({ ok: true })
+    }
+    if (seg[0] === 'invites' && method === 'POST') return json({ id: uid(), token: `sotun_inv_${uid().slice(0, 8)}`, note: 'Shown once.' }, 201)
+
+    if (seg[0] === 'cap' && seg[1] === 'crm.report.by_stage' && method === 'POST') {
+      const out = ['lead', 'proposal', 'won', 'lost'].map((st) => {
+        const ds = db.deal.filter((d) => d.stage === st)
+        return { stage: st, deals: String(ds.length), total: ds.reduce((a, d) => a + Number(d.amount), 0).toFixed(2) }
+      })
+      return json({ rows: out, totals: { deals: String(db.deal.length), total: db.deal.reduce((a, d) => a + Number(d.amount), 0).toFixed(2) } })
+    }
+    const ioCap = /^crm\.(company|contact|deal)\.(export|import)$/.exec(seg[1] ?? '')
+    if (seg[0] === 'cap' && ioCap && method === 'POST') {
+      const list = db[ioCap[1]]
+      if (ioCap[2] === 'export') {
+        const cols = Object.keys(META.apps[0].models[ioCap[1]].fields)
+        const data = [cols.join(','), ...list.map((r) => cols.map((c) => JSON.stringify(r[c] ?? '')).join(','))].join('\n')
+        return json({ format: 'csv', count: list.length, truncated: false, columns: cols, data })
+      }
+      const lines = String(body.data ?? '').split('\n').filter((l) => l.trim() !== '')
+      const total = Math.max(0, lines.length - 1)
+      return json({ dry_run: body.dry_run === true, total, created: body.mode === 'upsert' ? 0 : total, updated: body.mode === 'upsert' ? total : 0, failed: 0, errors: [] })
+    }
 
     if (seg[0] === 'cap' && method === 'POST') {
       const wf = META.apps[0].workflows?.deal

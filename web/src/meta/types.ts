@@ -127,7 +127,17 @@ export interface KanbanViewDef extends ViewBase {
   open?: string
 }
 
-export type ViewDef = ListViewDef | FormViewDef | KanbanViewDef
+export interface CalendarViewDef extends ViewBase {
+  kind: 'calendar'
+  /** Date or datetime field the events sit on. */
+  date: string
+  title_field?: string
+  columns?: string[]
+  /** Form view opened when an event is clicked. */
+  open?: string
+}
+
+export type ViewDef = ListViewDef | FormViewDef | KanbanViewDef | CalendarViewDef
 export type ViewKind = ViewDef['kind']
 type ViewInput = ViewDef extends infer V ? (V extends unknown ? Omit<V, 'key' | 'model'> & { key?: string; model?: string } : never) : never
 
@@ -142,6 +152,26 @@ export interface AppDef {
   views?: Record<string, ViewInput>
   /** Workflows keyed by model; a state field with a workflow changes only through its transitions. */
   workflows?: Record<string, WorkflowMeta>
+  /** Reports of the app; each is a capability `<app>.report.<key>`. */
+  reports?: ReportMeta[]
+}
+
+export interface ReportMeasure {
+  name: string
+  op: string
+  field?: string | null
+  title?: I18nText
+}
+
+export interface ReportMeta {
+  key: string
+  model: string
+  title?: I18nText
+  capability: string
+  /** Group columns: `column` is the key in each output row. */
+  groups: Array<{ column: string; field: string }>
+  measures: ReportMeasure[]
+  totals?: boolean
 }
 
 /** One transition of a model's workflow; `capability` is what the UI calls (`<app>.<model>.<name>`). */
@@ -174,6 +204,7 @@ export interface AppMeta {
   models: Record<string, ModelDef>
   views: Record<string, ViewDef>
   workflows: Record<string, WorkflowMeta>
+  reports: ReportMeta[]
   nav: Array<{ model?: string; view?: string; page?: string; title?: I18nText }>
 }
 

@@ -8,6 +8,7 @@ import type { ColumnDef, FieldDef, ListViewDef } from '../meta/types'
 import { pickCell, useRegistry, type ViewProps } from '../registry/context'
 import { enumOptions, fieldLabel } from './fields'
 import { buildFilter } from './query'
+import { ExportButton, ImportButton } from './ImportExport'
 import { PageHead, ViewTabs, fieldDefOf, formViewParam, modelName } from './shared'
 
 function toColumnDef(c: string | ColumnDef): ColumnDef {
@@ -116,6 +117,8 @@ export function ListView({ app, model, view: v }: ViewProps) {
         <Button variant="ghost" aria-label={t('common.refresh')} onClick={() => setNonce((n) => n + 1)}>
           <Icon name="refresh" />
         </Button>
+        <ExportButton app={app} model={model} filter={query.filter} sort={query.sort} />
+        <ImportButton app={app} model={model} onDone={() => setNonce((n) => n + 1)} />
         <Button variant="primary" onClick={() => navigate(href.create(app.app, model.key, formViewParam(model, view.open)))}>
           <Icon name="plus" />
           {t('list.newRecord', { name })}

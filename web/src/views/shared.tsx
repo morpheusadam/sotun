@@ -27,7 +27,7 @@ export function formViewParam(model: ModelDef, key: string | undefined): string 
   return key && key !== defaultViewKey(model.key, 'form') ? key : undefined
 }
 
-const KIND_ICON: Record<string, IconName> = { list: 'list', kanban: 'kanban', form: 'form' }
+const KIND_ICON: Record<string, IconName> = { list: 'list', kanban: 'kanban', form: 'form', calendar: 'calendar' }
 
 /** Tabs that switch between the list-like views (list, kanban) of a model. */
 export function ViewTabs({ app, model, current }: { app: AppMeta; model: ModelDef; current: string }) {

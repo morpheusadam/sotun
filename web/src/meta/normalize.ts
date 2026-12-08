@@ -30,7 +30,7 @@ function normalizeApp(a: AppDef): AppMeta {
   for (const [key, v] of Object.entries(a.views ?? {})) views[key] = { ...v, key, model: v.model ?? key.split('.')[0] } as ViewDef
 
   const nav = a.nav ?? Object.keys(models).map((model) => ({ model }))
-  return { app: a.app, version: a.version, title: a.title, models, views, workflows: a.workflows ?? {}, nav }
+  return { app: a.app, version: a.version, title: a.title, models, views, workflows: a.workflows ?? {}, reports: a.reports ?? [], nav }
 }
 
 export const defaultViewKey = (model: string, kind: ViewDef['kind']) => `${model}.${kind}`

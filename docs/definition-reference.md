@@ -62,7 +62,7 @@ fields:
 | `string` `text` | text | string | `max`, `min` (length) |
 | `email` `phone` `url` | text | string, format-checked | `max` |
 | `int` | bigint | number | `min`, `max` |
-| `decimal` `money` | numeric (`scale` digits) | **string** `"1234.50"` (never a float; numbers are rejected) | `scale` (money 2, decimal 6), `min`, `max` |
+| `decimal` `money` | numeric (`scale` digits) | **string** `"1234.50"` (never a float). A JSON number is accepted only when its decimal text is exact and fits `scale` (`0.1` becomes `0.10`); a float that is not exactly representable, or more fraction digits than `scale`, is rejected | `scale` (money 2, decimal 6), `min`, `max` |
 | `bool` | boolean | true / false | |
 | `date` | date | `"2026-12-01"` | |
 | `datetime` | timestamptz | RFC 3339 string | |

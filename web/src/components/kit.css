@@ -217,3 +217,34 @@
 .sk-brand__mark { display: inline-grid; place-items: center; inline-size: 1.75rem; block-size: 1.75rem; color: var(--sk-on-primary, #fff); background: var(--sk-primary); border-radius: var(--sk-radius-md); }
 .sk-tenant { display: flex; flex-direction: column; gap: var(--sk-space-1); }
 button.sk-card { inline-size: 100%; text-align: start; font: inherit; cursor: pointer; }
+
+/* ---- calendar view ---- */
+.sk-calview { display: flex; flex-direction: column; gap: 4px; }
+.sk-calview__bar { display: flex; align-items: center; gap: 8px; margin-block-end: 8px; }
+.sk-calview__title { flex: 1; margin: 0; font-size: 1.05rem; font-weight: 600; text-align: center; }
+.sk-calview__row { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.sk-calview__dow { padding: 4px; text-align: center; font-size: .8rem; color: var(--sk-text-muted); }
+.sk-calview__cell { min-height: 92px; padding: 4px; display: flex; flex-direction: column; gap: 2px; background: var(--sk-surface); border: 1px solid var(--sk-border); border-radius: var(--sk-radius); }
+.sk-calview__cell.is-outside { opacity: .5; }
+.sk-calview__cell.is-today { border-color: var(--sk-primary); }
+.sk-calview__day { align-self: flex-start; padding: 0 6px; font-size: .85rem; background: none; border: 0; border-radius: var(--sk-radius); color: inherit; cursor: pointer; }
+.sk-calview__day:hover { background: var(--sk-surface-2); }
+.sk-calview__events { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.sk-calview__event { display: block; width: 100%; padding: 1px 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: start; font-size: .8rem; color: inherit; background: var(--sk-surface-2); border: 0; border-inline-start: 3px solid var(--sk-primary); border-radius: 3px; cursor: pointer; }
+.sk-calview__event:hover { background: var(--sk-border); }
+.sk-calview__more { font-size: .75rem; color: var(--sk-text-muted); }
+@media (max-width: 640px) { .sk-calview__cell { min-height: 64px; } }
+
+/* ---- import / export, notifications, members, reports ---- */
+.sk-stack { display: flex; flex-direction: column; gap: 12px; }
+.sk-io-result { padding: 8px 12px; background: var(--sk-surface-2); border-radius: var(--sk-radius); }
+.sk-io-errors { margin: 4px 0 0; padding-inline-start: 20px; font-size: .85rem; }
+.sk-notifs { display: flex; flex-direction: column; gap: 8px; }
+.sk-notif { display: flex; align-items: flex-start; gap: 12px; padding: 10px 12px; background: var(--sk-surface); border: 1px solid var(--sk-border); border-radius: var(--sk-radius); }
+.sk-notif.is-unread { border-inline-start: 3px solid var(--sk-primary); }
+.sk-notif__main { flex: 1; min-width: 0; }
+.sk-roles { display: flex; flex-wrap: wrap; gap: 8px; }
+.sk-roles__item { display: inline-flex; align-items: center; gap: 4px; }
+.sk-row-actions { display: flex; gap: 6px; }
+.sk-table-foot { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; padding: 8px 12px; border-top: 1px solid var(--sk-border); }
+.sk-report-totals { display: inline-flex; flex-wrap: wrap; gap: 16px; }

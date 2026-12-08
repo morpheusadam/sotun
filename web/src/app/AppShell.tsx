@@ -5,6 +5,9 @@ import { useI18n } from '../i18n'
 import { humanize } from '../meta/types'
 import { defaultViewKey } from '../meta/normalize'
 import { useRegistry } from '../registry/context'
+import { MembersPage } from '../pages/MembersPage'
+import { NotificationsPage } from '../pages/NotificationsPage'
+import { ReportView } from '../pages/ReportView'
 import { ViewHost } from '../views/ViewHost'
 import { modelName } from '../views/shared'
 import { href, navigate, useRoute, type Route } from './router'
@@ -37,13 +40,34 @@ export function AppShell({ banner }: { banner?: ReactNode }) {
         }
       }),
     }))
-    return [home, ...perApp]
+    const reports = apps.flatMap<NavGroup>((a) =>
+      a.reports.length === 0
+        ? []
+        : [
+            {
+              id: `${a.app}/_reports`,
+              label: `${tr(a.title, humanize(a.app))}: ${t('nav.reports')}`,
+              items: a.reports.map((r) => ({ id: `${a.app}/_reports/${r.key}`, label: tr(r.title, humanize(r.key)), href: href.report(a.app, r.key), icon: 'chart' as const })),
+            },
+          ],
+    )
+    const workspace: NavGroup = {
+      id: '_',
+      label: t('nav.workspace'),
+      items: [
+        { id: '_/notifications', label: t('notif.title'), href: href.workspace('notifications'), icon: 'bell' },
+        { id: '_/members', label: t('members.title'), href: href.workspace('members'), icon: 'users' },
+      ],
+    }
+    return [home, ...perApp, ...reports, workspace]
   }, [apps, i18n, t, tr])
 
   const activeId = useMemo(() => {
     if (route.kind === 'home') return 'home'
     if (route.kind === 'page') return `${route.app}/p/${route.path}`
     if (route.kind === 'app') return undefined
+    if (route.kind === 'workspace') return `_/${route.page}`
+    if (route.kind === 'report') return `${route.app}/_reports/${route.key}`
     const ids = groups.flatMap((g) => g.items.map((x) => x.id))
     const exact = route.view ? `${route.app}/${route.model}?${route.view}` : undefined
     if (exact && ids.includes(exact)) return exact
@@ -107,6 +131,16 @@ function Screen({ route: r }: { route: Route }) {
       const app = meta[r.app]
       if (!Page || !app) return <ErrorState error={new Error(t('error.notFound'))} />
       return <Page app={app} path={r.path} />
+    }
+    case 'workspace':
+      if (r.page === 'notifications') return <NotificationsPage />
+      if (r.page === 'members') return <MembersPage />
+      return <ErrorState error={new Error(t('error.notFound'))} />
+    case 'report': {
+      const app = meta[r.app]
+      const report = app?.reports.find((x) => x.key === r.key)
+      if (!app || !report) return <ErrorState error={new Error(t('error.notFound'))} />
+      return <ReportView key={`${r.app}/${r.key}`} app={app} report={report} />
     }
     default:
       return <ViewHost route={r} />

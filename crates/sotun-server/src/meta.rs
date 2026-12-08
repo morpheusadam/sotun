@@ -5,6 +5,8 @@
 //! Mapping notes (see D-INT-02 in docs/DECISIONS.md):
 //! - `one2many` / `many2many` fields are left out (the UI kit has no widget for them yet).
 //! - A computed field is shown read-only.
+//! - Calendar views are emitted as kind `calendar` with the `date` field; `reports` lists every
+//!   report of the app (capability `<app>.report.<key>`) so the UI can run and show it.
 //! - The first view of each kind of a model replaces the synthesized default (`<model>.list`,
 //!   `<model>.form`, `<model>.kanban`); further views are keyed `<model>.<view key>`.
 //! - `workflows` lists the transitions (capability id = `<app>.<model>.<transition>`), so the UI
@@ -16,7 +18,9 @@ use axum::routing::get;
 use serde_json::{Map, Value, json};
 use sotun_core::{ApiResult, Json};
 use sotun_mcp::AppCatalog;
-use sotun_model::{AppDef, FieldDef, FieldType, ModelDef, ViewDef, ViewKind, WorkflowDef};
+use sotun_model::{
+    AppDef, FieldDef, FieldType, ModelDef, ReportDef, ViewDef, ViewKind, WorkflowDef,
+};
 use sotun_tenancy::TenantCtx;
 
 use crate::AppState;
@@ -63,7 +67,43 @@ fn app_meta(app: &AppDef) -> Value {
     if !wf.is_empty() {
         o.insert("workflows".into(), Value::Object(wf));
     }
+    let reports: Vec<Value> = app
+        .reports
+        .iter()
+        .map(|(k, r)| report_meta(&app.app, k, r))
+        .collect();
+    if !reports.is_empty() {
+        o.insert("reports".into(), Value::Array(reports));
+    }
     Value::Object(o)
+}
+
+fn report_meta(app: &str, key: &str, r: &ReportDef) -> Value {
+    let groups: Vec<Value> = r
+        .group_by
+        .iter()
+        .map(|g| json!({ "column": g.column(), "field": g.field() }))
+        .collect();
+    let measures: Vec<Value> = r
+        .measures
+        .iter()
+        .map(|(name, d)| {
+            let mut m = json!({ "name": name, "op": to_json(&d.op), "field": d.field });
+            if let Some(t) = &d.title {
+                m["title"] = to_json(t);
+            }
+            m
+        })
+        .collect();
+    json!({
+        "key": key,
+        "model": r.model,
+        "title": to_json(&r.title),
+        "capability": format!("{app}.report.{key}"),
+        "groups": groups,
+        "measures": measures,
+        "totals": r.totals,
+    })
 }
 
 fn model_meta(app: &str, key: &str, m: &ModelDef) -> Value {
@@ -136,7 +176,7 @@ fn views_meta(app: &AppDef) -> Map<String, Value> {
             ViewKind::List => "list",
             ViewKind::Form => "form",
             ViewKind::Kanban => "kanban",
-            ViewKind::Calendar => continue,
+            ViewKind::Calendar => "calendar",
         };
         let default_key = format!("{}.{kind}", v.model);
         // First of its kind replaces the synthesized default, later ones get their own key.
@@ -206,6 +246,20 @@ fn view_meta(key: &str, kind: &str, v: &ViewDef, model: &ModelDef, has_form: boo
                     .map(|s| json!({ "title": to_json(&s.title), "fields": s.fields }))
                     .collect();
                 o.insert("sections".into(), json!(sections));
+            }
+        }
+        "calendar" => {
+            o.insert("date".into(), json!(v.date));
+            let title = model.display.clone().or_else(|| {
+                model
+                    .fields
+                    .iter()
+                    .find(|(_, f)| f.ty == FieldType::String)
+                    .map(|(k, _)| k.clone())
+            });
+            o.insert("title_field".into(), json!(title));
+            if !v.columns.is_empty() {
+                o.insert("columns".into(), json!(v.columns));
             }
         }
         _ => {

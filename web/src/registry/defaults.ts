@@ -1,6 +1,7 @@
 import { ListView } from '../views/ListView'
 import { FormView } from '../views/FormView'
 import { KanbanView } from '../views/KanbanView'
+import { CalendarView } from '../views/CalendarView'
 import { defaultCells } from './cells'
 import { mergeRegistry, type Registry, type RegistryOverrides } from './context'
 import { defaultWidgets } from './widgets'
@@ -12,6 +13,7 @@ export const defaultRegistry: Registry = {
     'kind:list': ListView,
     'kind:form': FormView,
     'kind:kanban': KanbanView,
+    'kind:calendar': CalendarView,
   },
   pages: {},
 }

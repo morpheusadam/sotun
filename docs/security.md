@@ -11,7 +11,7 @@ internet.
 - Passwords are hashed with Argon2id. Session and API token values are stored only as SHA-256.
 - All three doors (HTTP, MCP, CLI) end in one `Kernel::execute` call, so one authorisation check
   covers all of them.
-- There is no TLS and no login rate limit inside the binary. Put a reverse proxy in front.
+- There is no TLS inside the binary. Put a reverse proxy in front. Login failures and sign-ups are rate-limited in the process (see Limits), as a second line behind the proxy.
 
 ## Two database roles
 
@@ -37,9 +37,12 @@ sotun.user_id    the authenticated user
 sotun.tenant_id  the workspace of the request
 ```
 
-Platform tables (`sotun.memberships`, `sotun.api_tokens`, `sotun.notifications`, ...) carry
-policies that read these values through the helpers `sotun.uid()`, `sotun.tid()` and
-`sotun.is_member(tenant)`. Tenant tables use `FORCE ROW LEVEL SECURITY`, so even the table owner is
+The platform tables `sotun.tenants`, `sotun.memberships`, `sotun.invites`, `sotun.audit_log` and
+`sotun.notifications` carry policies that read these values through the helpers `sotun.uid()`,
+`sotun.tid()` and `sotun.is_member(tenant)`. The tables that are read before a request has a
+user or workspace (`sotun.users`, `sotun.sessions`, `sotun.api_tokens`) and the job queue
+(`sotun.jobs`) have no RLS: they are reached only through the auth and jobs code, and the runtime
+role has just the grants those paths need. Tenant tables use `FORCE ROW LEVEL SECURITY`, so even the table owner is
 subject to the policy `tenant_isolation`:
 
 ```
@@ -65,6 +68,10 @@ Only `sha256(secret)` is stored. A database leak does not reveal usable tokens o
 Token management (create, list, revoke) requires a session. An API token that tries it gets
 `403 auth.session_required`, so a leaked token cannot mint more tokens.
 
+Nobody is a platform operator by default, not even the first user. Grant it on the server with
+`sotun operator grant <email>` (also `revoke` and `list`). It needs database access, so it cannot be
+done over the network.
+
 A token pinned to a workspace works only in that workspace. Pin tokens whenever you can: an agent
 that works on one workspace should hold a token for that one.
 
@@ -78,6 +85,8 @@ browser never attaches a bearer on its own.
 ### Passwords
 
 - Argon2id with the library defaults (random salt, PHC string).
+- At most a few hashes run at the same time (a semaphore sized to the CPU count, 2 to 8). A burst of
+  logins or sign-ups waits up to 5 s and then gets `429`, so it cannot pin every core.
 - Length 10 to 256 characters, and a list of weak passwords is refused (`422 auth.weak_password`).
 - Login gives the same answer (`401`) for an unknown email, a wrong password and a disabled account, and an unknown email still costs one Argon2 verification, so timing does not reveal which emails exist.
 
@@ -93,6 +102,13 @@ browser never attaches a bearer on its own.
 The authorizer is the YAML `policies.yaml` of each app (see `definition-reference.md`). A `forbid`
 rule beats a `permit`; with no matching rule the answer is deny. Roles are per workspace
 (`PATCH /api/v1/t/{slug}/members/{user_id}` with `{"roles": [...]}`).
+
+### Owners
+
+Only an owner (or a platform operator) can invite someone as owner, give the owner role, change
+the roles of an owner, or remove another owner. An admin manages every other member
+(`403 tenant.owner_required` otherwise). A workspace always keeps at least one owner. Accepting an
+invite adds a member; it never rewrites the roles of someone who is already in.
 
 Policies can also narrow rows (`when`) and hide fields (`fields`). These run inside the engine on
 every read, list, export and report, whichever door the request came through.
@@ -120,7 +136,9 @@ same transaction as the change: workspace, user, door (`http`, `mcp`, `cli`), ac
 (`crm.lead:<id>`), request id and time. For create and update the row lists the names of the
 changed fields, not their values, so the log is not a second place where personal data lives.
 Because the row commits with the change, there is no change without an audit row and no audit row
-without a change. The log is itself under RLS.
+without a change. The log is itself under RLS. Workspace admins read it with the capability
+`sotun.audit.list` (filters `action`, `target`, `user_id`; cursor `before_id`; HTTP
+`POST /api/v1/t/{slug}/cap/sotun.audit.list`, MCP tool of the same name); members cannot.
 
 ## Imports and exports
 
@@ -153,13 +171,18 @@ The container image runs as a non-root user; the compose file adds `read_only: t
 | `SOTUN_REQUEST_TIMEOUT_SECS` | 60 | Slow request returns `408`. |
 | `SOTUN_BODY_LIMIT_BYTES` | 8 MiB | Larger body returns `400 request.invalid_json`. |
 | `SOTUN_DB_POOL_MAX` | 20 | Connections per process. |
+| Login failures | 10 per 10 min per email, 30 per 10 min per client IP | Further attempts get `429` with `Retry-After`. A success clears the email counter. In-memory, per process. |
+| Sign-up | 10 per hour per client IP | `429` after that. |
+| `SOTUN_TRUST_PROXY` | `false` | When `true`, the client IP is the first `X-Forwarded-For` entry; set it only behind a proxy that overwrites that header. Otherwise the TCP peer address is used. |
+| `SOTUN_MAX_TENANTS_PER_USER` | 10 | Workspaces one user may own (`403 tenant.quota_exceeded`); `0` = unlimited. Operators are exempt. |
+| Job handler | 10 min | A handler that panics or runs longer is a failed attempt and goes through the normal retry. Jobs stuck in `running` are recovered every minute. |
 
 ## What Sotun does not do (your side)
 
 | Gap | What to do |
 |---|---|
 | No TLS in the binary. | Terminate TLS in Caddy, nginx or a cloud load balancer. Set `SOTUN_ENV=prod` and `SOTUN_PUBLIC_URL=https://...`. |
-| No login rate limit. Argon2id slows each guess, but nothing counts failures. | Rate-limit `/api/v1/auth/login` and `/api/v1/auth/signup` in the proxy (for example 10 per minute per IP). |
+| Rate limits are per process and in memory (a restart resets them; several instances do not share them). | Also rate-limit `/api/v1/auth/login` and `/api/v1/auth/signup` in the proxy (for example 10 per minute per IP). |
 | No account lockout, no two-factor sign-in. | Use strong passwords; prefer API tokens for automation; put the instance behind a VPN or SSO proxy if it is internal. |
 | Open sign-up. `POST /api/v1/auth/signup` is public. | Block or restrict it in the proxy once your users exist. |
 | No encryption of data at rest. | Use disk or volume encryption; encrypt backups. |

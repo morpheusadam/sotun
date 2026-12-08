@@ -4,7 +4,7 @@ import { href, navigate } from '../app/router'
 import { Button, ConfirmDialog, ErrorState, Field, Form, FormGrid, FormSection, Icon, Loading, errorMessage, useToast } from '../components'
 import { useI18n } from '../i18n'
 import { asFieldRef } from '../meta/normalize'
-import type { FormFieldRef, FormSectionDef, FormViewDef } from '../meta/types'
+import type { FormFieldRef, FormSectionDef, FormViewDef, ModelDef } from '../meta/types'
 import { pickWidget, useRegistry, type ViewProps } from '../registry/context'
 import { defaultValue, fieldLabel, sameValue, toFormValue, toPayloadValue, validateValue, type Values } from './fields'
 import { etag } from './query'
@@ -13,6 +13,18 @@ import { PageHead, formViewParam, modelName } from './shared'
 function sectionsOf(view: FormViewDef, all: string[]): FormSectionDef[] {
   if (view.sections && view.sections.length > 0) return view.sections
   return [{ fields: view.fields ?? all, columns: 2 }]
+}
+
+/** `#/app/model/new?field=value` pre-fills those fields of a new record (the calendar uses it for the clicked day). */
+function prefillFromHash(model: ModelDef, base: Values): Values {
+  const q = location.hash.split('?')[1]
+  if (!q) return base
+  const out = { ...base }
+  for (const [k, val] of new URLSearchParams(q)) {
+    const d = model.fields[k]
+    if (k !== 'view' && d && !d.readonly) out[k] = toFormValue(d, val)
+  }
+  return out
 }
 
 export function FormView({ app, model, view: v, recordId }: ViewProps) {
@@ -30,8 +42,8 @@ export function FormView({ app, model, view: v, recordId }: ViewProps) {
   const blank = useCallback((): Values => {
     const out: Values = {}
     for (const [k, d] of Object.entries(model.fields)) out[k] = toFormValue(d, defaultValue(d))
-    return out
-  }, [model])
+    return creating ? prefillFromHash(model, out) : out
+  }, [model, creating])
 
   const [rec, setRec] = useState<Rec | null>(null)
   const [values, setValues] = useState<Values>(blank)
