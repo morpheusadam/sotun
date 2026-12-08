@@ -185,6 +185,24 @@ automatically; drops and lossy changes are planned but skipped unless you pass
 `sotun migrate --allow-destructive`. Rename with `renamed_from: old_key` on the model or field so
 data is kept.
 
+### Edit with hot reload
+
+```bash
+sotun dev apps/library          # one app folder, or a folder of apps
+```
+
+`sotun dev` starts the server on `127.0.0.1:8700`, creates a dev workspace `dev` (login
+`dev@sotun.local`, the password is printed on start), migrates it and serves the web app. Then it
+watches your definition files. Every save is re-validated and applied without a restart: new
+models and fields appear in the running server and the open browser page reloads by itself.
+
+If a save is wrong, the terminal and the browser show every problem at once (file path, error code,
+hint) and the previous definitions keep serving. Fix the file and save again. Destructive changes
+(dropping a field or model) are not run in dev: you get a warning, and `sotun migrate
+--allow-destructive` is the explicit way. Flags: `--bind` (loopback only), `--web <dir>`,
+`--lang en|fa`, `--poll` (or `SOTUN_DEV_POLL=1`, for network drives and containers). It refuses to
+start with `SOTUN_ENV=prod`. Rust hooks are compiled in and are not reloaded, only YAML.
+
 ## 9. Try it
 
 ```bash
