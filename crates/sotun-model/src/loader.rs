@@ -102,6 +102,25 @@ pub fn load_app_files(files: &BTreeMap<String, String>, base: &str) -> Result<Ap
             );
         }
     }
+    // `lead.yaml` and `lead.yml` are the same definition twice: the loader would keep one of
+    // them and silently ignore the other.
+    let mut seen: std::collections::BTreeMap<String, &str> = std::collections::BTreeMap::new();
+    for path in files.keys() {
+        if let Some(stem) = path
+            .strip_suffix(".yaml")
+            .or_else(|| path.strip_suffix(".yml"))
+            && let Some(first) = seen.insert(stem.to_string(), path)
+        {
+            errs.push(
+                FieldError::new(
+                    format!("{base}/{path}"),
+                    "definition.duplicate_file",
+                    format!("`{path}` and `{first}` define the same thing"),
+                )
+                .hint("keep one file per definition and use the `.yaml` extension"),
+            );
+        }
+    }
     load_files(files, base, errs)
 }
 

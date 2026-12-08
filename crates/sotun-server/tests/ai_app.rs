@@ -10,14 +10,31 @@ use sotun_server::{AppState, build_kernel, router};
 
 use common::{Actor, Harness, uniq};
 
+/// A private apps folder under the system temp dir, removed when the test ends (it is only ever
+/// this test's own copy).
+struct Scratch(PathBuf);
+
+impl std::ops::Deref for Scratch {
+    type Target = PathBuf;
+    fn deref(&self) -> &PathBuf {
+        &self.0
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 /// A harness whose apps folder is a private writable copy of the `shop` fixture.
-async fn harness_in_copy() -> Option<(Harness, PathBuf)> {
+async fn harness_in_copy() -> Option<(Harness, Scratch)> {
     let mut h = Harness::new().await?;
     let dir = std::env::temp_dir().join(format!("sotun-aiapp-{}", uniq()));
     copy_dir(&h.cfg.apps_dir, &dir);
     h.cfg.apps_dir = dir.clone();
     rebuild(&mut h);
-    Some((h, dir))
+    Some((h, Scratch(dir)))
 }
 
 fn rebuild(h: &mut Harness) {
@@ -658,4 +675,146 @@ models:
     .await;
     assert_eq!(p["code"], "validation.failed", "{p}");
     assert!(p["errors"].to_string().contains("ghost"), "{p}");
+}
+
+// ---------------------------------------------------------------- review additions
+
+#[tokio::test]
+async fn draft_checks_policies_the_way_the_server_will_load_them() {
+    let Some((h, _dir)) = harness_in_copy().await else {
+        return;
+    };
+    let a = h.actor("aid6").await;
+    // a rule with no roles passes YAML but would stop the server from booting after an apply
+    let bad = json!({ "app.yaml": NOTES_APP, "policies.yaml": "permit:
+  - roles: []
+    capabilities: [\"notes.note.list\"]
+" });
+    let p = fails(&h, &a, "sotun__app__draft", json!({ "files": bad })).await;
+    assert_eq!(p["code"], "validation.failed", "{p}");
+    assert!(
+        error_paths(&p)
+            .iter()
+            .any(|x| x.contains("policies.yaml") && x.ends_with("/roles")),
+        "{p}"
+    );
+    // an unknown key in a rule is refused as well
+    let bad = json!({ "app.yaml": NOTES_APP, "policies.yaml": "permit:
+  - roles: [member]
+    capabilites: [\"notes.note.list\"]
+" });
+    let p = fails(&h, &a, "sotun__app__draft", json!({ "files": bad })).await;
+    assert_eq!(p["code"], "validation.failed", "{p}");
+}
+
+#[tokio::test]
+async fn policies_that_reach_beyond_the_app_come_back_as_warnings() {
+    let Some((h, _dir)) = harness_in_copy().await else {
+        return;
+    };
+    let a = h.actor("aid7").await;
+    let own = json!({ "app.yaml": NOTES_APP, "policies.yaml": "permit:
+  - roles: [member]
+    capabilities: [\"notes.note.list\"]
+" });
+    let v = ok(&h, &a, "sotun__app__draft", json!({ "files": own })).await;
+    assert_eq!(v["warnings"], json!([]), "{v}");
+    let wide = json!({ "app.yaml": NOTES_APP, "policies.yaml": "permit:
+  - roles: [member]
+    capabilities: [\"*\", \"notes.note.list\"]
+" });
+    let v = ok(
+        &h,
+        &a,
+        "sotun__app__draft",
+        json!({ "files": wide.clone() }),
+    )
+    .await;
+    assert_eq!(v["warnings"].as_array().unwrap().len(), 1, "{v}");
+    assert_eq!(v["warnings"][0]["code"], "policy.outside_app");
+    assert!(
+        v["warnings"][0]["path"]
+            .as_str()
+            .unwrap()
+            .ends_with("permit/0/capabilities/0")
+    );
+    // the dry run shows them too
+    let d = ok(&h, &a, "sotun__app__apply", json!({ "files": wide })).await;
+    assert_eq!(d["warnings"][0]["code"], "policy.outside_app", "{d}");
+}
+
+#[tokio::test]
+async fn the_same_definition_twice_is_refused() {
+    let Some((h, _dir)) = harness_in_copy().await else {
+        return;
+    };
+    let a = h.actor("aid8").await;
+    let two = json!({
+        "app.yaml": "app: notes
+version: 0.1.0
+title: { en: Notes }
+",
+        "models/note.yaml": "title: { en: Note }
+fields:
+  title: { type: string }
+",
+        "models/note.yml": "title: { en: Note }
+fields:
+  body: { type: text }
+",
+    });
+    let p = fails(&h, &a, "sotun__app__draft", json!({ "files": two })).await;
+    assert_eq!(p["code"], "validation.failed", "{p}");
+    assert!(
+        p["errors"]
+            .to_string()
+            .contains("definition.duplicate_file"),
+        "{p}"
+    );
+}
+
+#[tokio::test]
+async fn allow_destructive_does_not_cover_other_apps() {
+    let Some((h, dir)) = harness_in_copy().await else {
+        return;
+    };
+    let a = h.actor("aip6").await;
+    make_operator(&h, &a).await;
+    h.customer(&a, "warm-up").await;
+    ok(
+        &h,
+        &a,
+        "sotun__app__apply",
+        json!({ "files": notes(), "dry_run": false }),
+    )
+    .await;
+    // the notes folder disappears from disk (moved aside, never deleted); a restart no longer serves it
+    let aside = std::env::temp_dir().join(format!("sotun-aiapp-aside-{}", uniq()));
+    std::fs::rename(dir.join("notes"), &aside).unwrap();
+    let mut h2 = Harness::new().await.unwrap();
+    h2.cfg.apps_dir = dir.to_path_buf();
+    rebuild(&mut h2);
+    let memos = json!({ "app.yaml": NOTES_APP.replace("app: notes", "app: memos") });
+    let dry = ok(&h2, &a, "sotun__app__apply", json!({ "files": memos })).await;
+    assert_eq!(dry["plan"]["destructive"], false, "{dry}");
+    assert_eq!(dry["plan"]["destructive_other_apps"], true, "{dry}");
+    let p = fails(
+        &h2,
+        &a,
+        "sotun__app__apply",
+        json!({ "files": memos, "dry_run": false, "allow_destructive": true }),
+    )
+    .await;
+    assert_eq!(p["code"], "app.destructive_other_app", "{p}");
+    assert!(!dir.join("memos").exists(), "nothing was written");
+    // without the flag the other app's drop is skipped and the new app installs
+    let v = ok(
+        &h2,
+        &a,
+        "sotun__app__apply",
+        json!({ "files": memos, "dry_run": false }),
+    )
+    .await;
+    assert_eq!(v["applied"], true, "{v}");
+    let _ = std::fs::remove_dir_all(&aside);
 }

@@ -141,6 +141,10 @@ permit:
 | `app.not_found`، `model.not_found` | 404 | کلید نصب نیست؛ `detail` فهرست نصب‌شده‌ها را می‌دهد |
 | `app.apply_requires_operator` | 403 | اجرای واقعی توسط کسی که اپراتور سکو نیست |
 | `app.destructive_change` | 409 | برنامه داده حذف می‌کند و `allow_destructive` نیامده |
+| `app.destructive_other_app` | 409 | `allow_destructive` فرستاده شده ولی برنامه داده یک اپ دیگر را هم حذف می‌کند؛ این پرچم فقط برای همان اپ است |
+| `definition.duplicate_file` | 422 | `models/a.yaml` و `models/a.yml` با هم (یک تعریف دوبار) |
+| `policy.parse`، `policy.roles_empty`، `policy.capabilities_empty`، `policy.bad_pattern` | 422 | `policies.yaml` معتبر نیست (در draft بررسی می‌شود چون فایل بد جلوی بالا آمدن سرور را می‌گیرد) |
+| `policy.outside_app` | هشدار | خطا نیست: یک الگوی `policies.yaml` از اپ بیرون می‌زند (`*` یا اپ دیگر). در `warnings` می‌آید؛ به انسان نشان دهید |
 | `authz.denied` | 403 | نقش فراخواننده اجازه‌ی این ابزار را ندارد (`draft`، `apply` و `source` فقط برای مدیر) |
 
 ## مدل ایمنی

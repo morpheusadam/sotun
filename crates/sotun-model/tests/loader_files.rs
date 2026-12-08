@@ -111,3 +111,28 @@ fn read_app_files_returns_the_same_bundle_the_loader_reads() {
     let a = load_app_files(&files, "apps/crm").expect("load from text");
     assert_eq!(a.app, load_app(&dir).unwrap().app);
 }
+
+#[test]
+fn the_same_definition_in_yaml_and_yml_is_an_error() {
+    let mut files = BTreeMap::new();
+    files.insert(
+        "app.yaml".to_string(),
+        "app: dup\nversion: 0.1.0\ntitle: { en: D }\n".to_string(),
+    );
+    files.insert(
+        "models/a.yaml".to_string(),
+        "title: { en: A }\nfields: {}\n".to_string(),
+    );
+    files.insert(
+        "models/a.yml".to_string(),
+        "title: { en: A }\nfields: {}\n".to_string(),
+    );
+    let e = load_app_files(&files, "apps/dup").unwrap_err();
+    assert!(
+        codes(&e)
+            .iter()
+            .any(|(p, c)| p == "apps/dup/models/a.yml" && c == "definition.duplicate_file"),
+        "{:?}",
+        codes(&e)
+    );
+}

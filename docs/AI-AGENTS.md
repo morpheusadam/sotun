@@ -187,6 +187,10 @@ a role, write `notes.viewer`.
 | `app.not_found`, `model.not_found` | 404 | The key is not installed; `detail` lists what is. |
 | `app.apply_requires_operator` | 403 | A real apply by a user who is not a platform operator. |
 | `app.destructive_change` | 409 | The plan drops data and `allow_destructive` was not sent. |
+| `app.destructive_other_app` | 409 | `allow_destructive` was sent but the plan also drops data of another app; it covers only the app being applied. |
+| `definition.duplicate_file` | 422 | `models/a.yaml` and `models/a.yml` (same stem twice). |
+| `policy.parse`, `policy.roles_empty`, `policy.capabilities_empty`, `policy.bad_pattern` | 422 | `policies.yaml` is not a valid policy file (checked at draft time, because a bad one would stop the server from starting). |
+| `policy.outside_app` | warning | Not an error: a `policies.yaml` pattern reaches outside the app (`*`, another app). Returned in `warnings` of draft and apply; show it to the human. |
 | `authz.denied` | 403 | The caller's role cannot use the tool (draft, apply and source are admin-only). |
 
 An operator-run agent may be allowed step 6; keep `allow_destructive` a human decision.

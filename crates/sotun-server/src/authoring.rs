@@ -21,6 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
+use sotun_authz::PolicySet;
 use sotun_core::Config;
 use sotun_kernel::{CapabilityDescriptor, Ctx, Registrar, Tier, handler};
 use sotun_mcp::AppCatalog;
@@ -484,22 +485,62 @@ struct Checked {
     previous: Option<AppDef>,
     /// Every app after the change, in key order.
     catalog: Vec<AppDef>,
+    /// Things that are valid but deserve a human look.
+    warnings: Vec<Value>,
 }
 
 fn check(ctx: &Ctx, files: &BTreeMap<String, String>) -> Result<Checked> {
     let app = load_app_files(files, &format!("apps/{}", guess_key(files)))?;
     validate_app(&app, &format!("apps/{}", app.app))?;
+    // `policies.yaml` is merged into the instance's policy set at start-up; a file that the
+    // policy parser rejects would stop the server from booting after the apply.
+    if let Some(src) = files.get("policies.yaml") {
+        PolicySet::from_yaml(src, &format!("apps/{}/policies.yaml", app.app))?;
+    }
     let installed = installed(ctx)?;
     let previous = installed.iter().find(|a| a.app == app.app).cloned();
     let mut catalog: Vec<AppDef> = installed.into_iter().filter(|a| a.app != app.app).collect();
     catalog.push(app.clone());
     catalog.sort_by(|a, b| a.app.cmp(&b.app));
     validate_apps(&catalog)?;
+    let warnings = policy_warnings(&app);
     Ok(Checked {
         app,
         previous,
         catalog,
+        warnings,
     })
+}
+
+/// The rules of an app's `policies.yaml` are merged into the instance-wide policy set, so a
+/// pattern outside the app's own namespace (`*`, `sotun.*`, another app) widens access for the
+/// whole instance. That can be intended, but a reviewer must see it.
+fn policy_warnings(app: &AppDef) -> Vec<Value> {
+    let Some(root) = app.policies.as_ref().and_then(Value::as_object) else {
+        return vec![];
+    };
+    let own = format!("{}.", app.app);
+    let mut out = vec![];
+    for section in ["permit", "forbid"] {
+        let Some(rules) = root.get(section).and_then(Value::as_array) else {
+            continue;
+        };
+        for (i, rule) in rules.iter().enumerate() {
+            let caps = rule.get("capabilities").and_then(Value::as_array);
+            for (j, c) in caps.into_iter().flatten().enumerate() {
+                let Some(p) = c.as_str() else { continue };
+                if !p.starts_with(&own) {
+                    out.push(json!({
+                        "path": format!("apps/{}/policies.yaml/{section}/{i}/capabilities/{j}", app.app),
+                        "code": "policy.outside_app",
+                        "message": format!("`{p}` is not inside this app (`{}*`); policies are merged instance-wide, so this {section} rule reaches other apps", own),
+                        "hint": "scope the pattern to this app's own capabilities unless the wider reach is intended",
+                    }));
+                }
+            }
+        }
+    }
+    out
 }
 
 fn names(v: &Value) -> BTreeSet<String> {
@@ -602,11 +643,20 @@ fn app_draft(ctx: &Ctx, input: &Value) -> Result<Value> {
             "reports": a.reports.len(), "notifications": a.notifications.len(), "jobs": a.jobs.len(),
         },
         "change": change(c.previous.as_ref(), a),
+        "warnings": c.warnings,
         "next": "Call sotun.app.apply with the same files (dry_run is on by default) to see the database changes.",
     }))
 }
 
 // ---------------------------------------------------------------- apply
+
+/// Destructive steps of apps other than `app`.
+fn destructive_elsewhere<'a>(plan: &'a Plan, app: &str) -> Vec<&'a sotun_store::Step> {
+    plan.steps
+        .iter()
+        .filter(|s| s.app != app && s.kind == StepKind::Destructive)
+        .collect()
+}
 
 fn plan_json(plan: &Plan, app: &str) -> Value {
     let destructive = plan
@@ -617,6 +667,7 @@ fn plan_json(plan: &Plan, app: &str) -> Value {
         "schema": plan.schema,
         "up_to_date": plan.is_empty(),
         "destructive": destructive,
+        "destructive_other_apps": !destructive_elsewhere(plan, app).is_empty(),
         "steps": plan.steps,
         "sql": plan.render(),
     })
@@ -647,12 +698,20 @@ fn io_err(what: &str, e: std::io::Error) -> Error {
 fn install(apps_dir: &Path, key: &str, files: &BTreeMap<String, String>) -> Result<Swap> {
     let id = Uuid::now_v7().to_string();
     let staging = apps_dir.join(".staging").join(format!("{key}-{id}"));
-    for (path, text) in files {
-        let p = staging.join(path);
-        if let Some(parent) = p.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| io_err("create folder", e))?;
+    let staged = (|| -> Result<()> {
+        for (path, text) in files {
+            let p = staging.join(path);
+            if let Some(parent) = p.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| io_err("create folder", e))?;
+            }
+            std::fs::write(&p, text).map_err(|e| io_err("write file", e))?;
         }
-        std::fs::write(&p, text).map_err(|e| io_err("write file", e))?;
+        Ok(())
+    })();
+    if let Err(e) = staged {
+        // only our own half-written scratch folder; no installed version is touched
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err(e);
     }
     let dir = apps_dir.join(key);
     let mut history = None;
@@ -706,16 +765,17 @@ async fn app_apply(ctx: &Ctx, input: &Value) -> Result<Value> {
         .tenant_id
         .ok_or_else(|| Error::bad_request("tenant.required"))?;
     let files = bundle(input)?;
-    let c = check(ctx, &files)?;
-    let key = c.app.app.clone();
-    let cfg = ctx.resource::<Config>()?;
-    let pool = ctx.resource::<PgPool>()?;
-
+    // Held from the check to the end: the installed versions `check` compares against must not
+    // change under a second real apply.
     let _guard = if dry_run {
         None
     } else {
         Some(APPLY_LOCK.lock().await)
     };
+    let c = check(ctx, &files)?;
+    let key = c.app.app.clone();
+    let cfg = ctx.resource::<Config>()?;
+    let pool = ctx.resource::<PgPool>()?;
 
     let store = PgStore::new(
         (*pool).clone(),
@@ -727,6 +787,7 @@ async fn app_apply(ctx: &Ctx, input: &Value) -> Result<Value> {
         .steps
         .iter()
         .any(|s| s.app == key && s.kind == StepKind::Destructive);
+    let elsewhere = destructive_elsewhere(&plan, &key);
 
     let mut out = json!({
         "ok": true,
@@ -736,6 +797,7 @@ async fn app_apply(ctx: &Ctx, input: &Value) -> Result<Value> {
         "version": c.app.version,
         "previous_version": c.previous.as_ref().map(|p| p.version.clone()),
         "change": change(c.previous.as_ref(), &c.app),
+        "warnings": c.warnings,
         "plan": plan_json(&plan, &key),
     });
     if dry_run {
@@ -753,6 +815,20 @@ async fn app_apply(ctx: &Ctx, input: &Value) -> Result<Value> {
                 plan.steps
                     .iter()
                     .filter(|s| s.app == key && s.kind == StepKind::Destructive)
+                    .map(|s| FieldError::new(format!("/plan/{}", s.app), "app.destructive_step", s.summary.clone()))
+                    .collect(),
+            ));
+    }
+
+    // `allow_destructive` is the operator's yes for THIS app. The migration runs the whole
+    // catalog, so a destructive step of another app (its folder removed or changed on disk)
+    // would ride along: refuse that instead.
+    if allow_destructive && !elsewhere.is_empty() {
+        return Err(Error::conflict("app.destructive_other_app")
+            .detail("the plan also drops data of other apps; `allow_destructive` covers only the app being applied, so nothing was written. Fix those apps first, or apply them on their own.")
+            .with_errors(
+                elsewhere
+                    .iter()
                     .map(|s| FieldError::new(format!("/plan/{}", s.app), "app.destructive_step", s.summary.clone()))
                     .collect(),
             ));
@@ -827,4 +903,120 @@ async fn app_apply(ctx: &Ctx, input: &Value) -> Result<Value> {
         "Nothing to change: the server already serves this definition."
     });
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Scratch(PathBuf);
+    impl Scratch {
+        fn new() -> Self {
+            let p = std::env::temp_dir().join(format!("sotun-authoring-unit-{}", Uuid::now_v7()));
+            std::fs::create_dir_all(&p).unwrap();
+            Scratch(p)
+        }
+    }
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn files(version: &str) -> BTreeMap<String, String> {
+        BTreeMap::from([
+            (
+                "app.yaml".to_string(),
+                format!("app: x\nversion: {version}\n"),
+            ),
+            ("models/m.yaml".to_string(), "title: m\n".to_string()),
+        ])
+    }
+
+    #[test]
+    fn install_writes_nested_files_and_keeps_the_previous_version() {
+        let s = Scratch::new();
+        let first = install(&s.0, "x", &files("0.1.0")).unwrap();
+        assert!(first.history.is_none());
+        assert_eq!(
+            std::fs::read_to_string(s.0.join("x/models/m.yaml")).unwrap(),
+            "title: m\n"
+        );
+        let second = install(&s.0, "x", &files("0.2.0")).unwrap();
+        let kept = second.history.clone().expect("the old folder is kept");
+        assert!(
+            std::fs::read_to_string(kept.join("app.yaml"))
+                .unwrap()
+                .contains("0.1.0")
+        );
+        assert!(
+            std::fs::read_to_string(s.0.join("x/app.yaml"))
+                .unwrap()
+                .contains("0.2.0")
+        );
+        assert!(
+            !s.0.join(".staging")
+                .join(format!("x-{}", second.id))
+                .exists()
+        );
+    }
+
+    #[test]
+    fn undo_puts_the_previous_version_back_and_keeps_the_failed_one() {
+        let s = Scratch::new();
+        install(&s.0, "x", &files("0.1.0")).unwrap();
+        let swap = install(&s.0, "x", &files("0.2.0")).unwrap();
+        undo(&s.0, "x", &swap);
+        assert!(
+            std::fs::read_to_string(s.0.join("x/app.yaml"))
+                .unwrap()
+                .contains("0.1.0")
+        );
+        let failed = s.0.join(".history/x").join(format!("{}-failed", swap.id));
+        assert!(
+            std::fs::read_to_string(failed.join("app.yaml"))
+                .unwrap()
+                .contains("0.2.0")
+        );
+    }
+
+    #[test]
+    fn a_failed_stage_leaves_no_scratch_folder_and_no_installed_change() {
+        let s = Scratch::new();
+        install(&s.0, "x", &files("0.1.0")).unwrap();
+        // a file that cannot be written: its parent is a regular file
+        let mut bad = files("0.2.0");
+        bad.insert("app.yaml/inner.yaml".to_string(), "x".to_string());
+        assert!(install(&s.0, "x", &bad).is_err());
+        assert!(
+            std::fs::read_to_string(s.0.join("x/app.yaml"))
+                .unwrap()
+                .contains("0.1.0")
+        );
+        let left: Vec<_> = std::fs::read_dir(s.0.join(".staging")).unwrap().collect();
+        assert!(left.is_empty(), "scratch folder removed: {left:?}");
+        assert!(!s.0.join(".history").exists());
+    }
+
+    #[test]
+    fn policy_patterns_outside_the_app_are_flagged() {
+        let mut app: AppDef = serde_json::from_value(
+            json!({ "app": "crm", "version": "0.1.0", "title": { "en": "C" } }),
+        )
+        .unwrap();
+        app.policies = Some(json!({
+            "permit": [{ "roles": ["member"], "capabilities": ["crm.*.list", "*", "sotun.tenant.*"] }],
+            "forbid": [{ "roles": ["x"], "capabilities": ["shop.order.delete"] }],
+        }));
+        let w = policy_warnings(&app);
+        let paths: Vec<&str> = w.iter().map(|x| x["path"].as_str().unwrap()).collect();
+        assert_eq!(
+            paths,
+            [
+                "apps/crm/policies.yaml/permit/0/capabilities/1",
+                "apps/crm/policies.yaml/permit/0/capabilities/2",
+                "apps/crm/policies.yaml/forbid/0/capabilities/0",
+            ]
+        );
+    }
 }

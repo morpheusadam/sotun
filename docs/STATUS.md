@@ -56,7 +56,7 @@ An AI agent can now create and evolve an app through MCP, REST or CLI. Sotun sti
 | Draft | Validates a `files` bundle in memory with the folder loader's code (`sotun_model::load_app_files`, new `read_app_files`), writes nothing, returns every error with `path` and `hint`, and a semantic `change` against the installed version; cross-app references are checked against a candidate catalog |
 | Apply | Dry run by default (DDL plan from `PgStore::plan_tenant`); real apply is operator-only, refuses destructive plans without `allow_destructive`, keeps the old folder in `.history/`, migrates the calling workspace, writes an audit row, answers `restart_required` |
 | Docs | `docs/AI-AGENTS.md` (workflow, tools, errors, prompt template, YAML cheat sheet) and `docs/fa/AI-AGENTS.md`; `agent-guide.md`, `llms.txt`, MCP `instructions`, `api.md` error list and both README indexes updated |
-| Decisions | D-M8-ai-app-1 to 10 in DECISIONS.md |
+| Decisions | D-M8-ai-app-1 to 11 in DECISIONS.md |
 | Rust tests | 179 passed, 0 failed (`tools/test_db.sh cargo test --workspace -j 4`, DB tests ran, none skipped); the new ones are `tests/ai_app.rs` (13, through `tools/call`) and one in `sotun-model/tests/loader_files.rs` |
 | Format and lint | `cargo fmt --all --check` and `cargo clippy --workspace --all-targets -j 4 -- -D warnings` clean |
 
