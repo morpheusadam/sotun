@@ -71,7 +71,7 @@ fields:
 | `many2many` | join table `<app>_<model>__<field>` | array of uuids (full replace on write) | `to`; max 1000 ids per write |
 | `one2many` | none (read only) | array of uuids, listed only when asked for via `fields` | `to`, `inverse` (the `ref` field on the target) |
 | `json` | jsonb | any JSON | |
-| `file` | jsonb | the JSON object returned by the file upload | storage arrives in a later milestone |
+| `file` | jsonb | the JSON object returned by the file upload (`id`, `name`, `size`, ...) | see [Files](#files); the id is not checked at write time |
 
 Common options: `required`, `default`, `label`, `help`, `unique`, `index`, `readonly` (not writable
 through the API), `renamed_from` (rename the column instead of drop + add), `compute` (an expression,
@@ -393,3 +393,43 @@ its key). The same maps can be written inline in `app.yaml` under `workflows:`, 
 | reports | `report.bad_field`, `bad_group`, `bad_bucket`, `bad_sort`, `bad_limit`, `no_measures`, `missing_field`, `duplicate_column`, `model_named_report` |
 | notifications | `notification.bad_event`, `bad_recipient`, `no_recipients`, `bad_placeholder` |
 | jobs | `job.bad_schedule`, `bad_capability`, `unknown_capability`, `bad_input` |
+
+## Full-text search
+
+Opt in per model with `fulltext`, a list of stored `string`, `text`, `email`, `phone`, `url` or `enum` fields
+(each at most once; anything else is `definition.bad_fulltext`):
+
+```yaml
+models:
+  customer:
+    fulltext: [name, notes]
+```
+
+`sotun migrate` adds one GIN index over `to_tsvector('simple', ...)` of those fields. Then `GET .../customer?q=alice wonder`
+and the `q` input of `<app>.<model>.list` and `.export` (also over MCP) search it, ANDed with `filter`.
+
+- Syntax is web-search style: words are ANDed, `"a phrase"`, `a or b`, `-excluded`. Case does not matter.
+- The `simple` configuration does no stemming and no stop words, so English and Persian behave alike. There is no
+  prefix matching (`alic` does not find `Alice`) and no relevance ranking: rows keep the normal list order.
+- A blank `q` is ignored. Over 200 characters is `400 query.bad_search`. A model without `fulltext` is
+  `400 query.no_fulltext`.
+- A caller who may not read some of the fields is searched over only the readable ones (none readable: no rows),
+  so a masked field cannot be probed. That path scans instead of using the index.
+
+## Files
+
+Files are stored outside the database, behind a store chosen by the server (`SOTUN_FILES_BACKEND`: `local` disk or an
+S3-compatible `s3`; see [deployment.md](deployment.md)). Each file belongs to one workspace, is read through the same
+row-level security as records, and is audited (`files.file.upload` and `.delete`).
+
+| Capability | REST | Notes |
+|---|---|---|
+| `files.file.upload` | `POST /api/v1/t/{slug}/files?name=report.pdf` with the raw bytes and `Content-Type` | `201` and `{id, name, content_type, size, sha256, created_at}` |
+| `files.file.list` | `GET .../files?limit=&before_id=` | `{items, next_before_id}` |
+| `files.file.get` | capability call (MCP, CLI, `POST .../cap/files.file.get`) | metadata only; `GET .../files/{id}` is the download |
+| `files.file.download` | `GET .../files/{id}` | attachment; `?inline` only for png, jpeg, gif, webp; not an MCP tool |
+| `files.file.delete` | `DELETE .../files/{id}` | |
+
+Errors: `file.too_large` 413, `file.type_not_allowed` and `file.type_mismatch` 415, `file.empty` 400, `file.not_found` 404.
+Put the returned object in a `file` field to attach it to a record. The id is not validated when the record is saved and
+deleting a file does not edit records that mention it.

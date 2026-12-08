@@ -24,6 +24,28 @@ Known gaps (honest list, not fixed):
 - A hard-delete foreign-key violation is not mapped to `conflict.reference`; `tools/list` is not filtered by authorization (D-M3-05); `https://` remote CLI (curl path) is untested; no TLS in the binary; `sotun doctor` does not check roles or RLS; scheduler and notification delivery have no automated tests; web components have no DOM unit tests (the browser run above is a smoke test, not a suite).
 - The constraint message is returned in English only; a language chosen per request is not wired into the store.
 
+## M8 batteries (2026-12-08, branch `m8/batteries`)
+
+Files, full-text search and two more notification channels. `cargo test --workspace` against a real
+Postgres: 198 passed, 0 failed (new: 6 files, 5 notify channels, 8 search, 2 store unit tests, 1 model
+validator test, plus the files and notify crate unit tests). `cargo clippy --workspace --all-targets -D warnings` is clean.
+
+| Battery | What works | Where |
+|---|---|---|
+| Files | `file` field type; local disk or S3-compatible store (own SigV4 client) behind the `FileStore` trait; size and type limits; per-workspace isolation (row level security plus tenant-prefixed keys); upload, get, list, download, delete; audit rows | `crates/sotun-files`, `migrations/0030_files.sql`, `docs/DECISIONS.md` D-M8-batteries-1..4 |
+| Full-text search | model key `fulltext: [fields]`, one GIN index per model, `?q=` on REST list and `q` on MCP list and export; `websearch_to_tsquery('simple')` syntax; masked fields are never searchable by a caller who cannot read them | `sotun-store` (`sql.rs`, `pg.rs`, `ddl.rs`), `sotun-engine`, D-M8-batteries-5..7 |
+| Notifications | optional `email` (SMTP via lettre, rustls) and `webhook` (HMAC-SHA256 signed JSON) channels, both off unless configured by env | `crates/sotun-notify`, D-M8-batteries-8..10 |
+
+Limits, stated plainly:
+
+- Search has no ranking and no prefix matching. A caller whose field-read masking narrows the vector gets a scan, not the index.
+- A `file` field stores the upload's JSON; its id is not checked at write time, and deleting a file does not touch records that point at it.
+- The web UI has no upload widget, and its list search still uses `ilike`, not `q`. `web/openapi.json` and `generated.ts` were not regenerated for `q`.
+- S3 was exercised only by unit tests (signing, config), never against a real S3 or MinIO. SMTP was exercised only with a fake transport, never against a mail server.
+- `email` and `webhook` pass definition validation even when the server has them off; the delivery job then fails visibly with a clear message.
+- No Telegram, SMS or push channel. No server-side error-code message catalog exists, so there is no en/fa catalog entry to add; the docs carry the codes in both languages.
+- README and ROADMAP lines for M8 were left alone on purpose, to avoid merge conflicts with the other M8 branches.
+
 ## History
 
 **M1 complete** (2026-12-07).

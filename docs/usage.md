@@ -52,7 +52,7 @@ Base: `/api/v1`. Errors are `application/problem+json` with a stable `code`; val
 
 | Request | Does | Notes |
 |---|---|---|
-| `GET /` | list | query: `filter` (JSON), `sort` (`name`, `-created_at`), `limit` (default 50, max 200), `cursor`, `include_archived`, `fields` |
+| `GET /` | list | query: `filter` (JSON), `q` (full-text search, needs `fulltext` on the model), `sort` (`name`, `-created_at`), `limit` (default 50, max 200), `cursor`, `include_archived`, `fields` |
 | `POST /` | create | body is the field object; `201` + `ETag` |
 | `GET /{id}` | read | `ETag` is the record version |
 | `PATCH /{id}` | update | send the version you read: `If-Match: "3"` or `?version=3`; stale is `412 record.version_conflict` |

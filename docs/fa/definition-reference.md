@@ -83,7 +83,7 @@ fields:
 | `many2many` | جدول اتصال `<app>_<model>__<field>` | آرایه‌ی uuid (در نوشتن کامل جایگزین می‌شود) | `to`؛ حداکثر ۱۰۰۰ شناسه در هر نوشتن |
 | `one2many` | ندارد (فقط خواندنی) | آرایه‌ی uuid، فقط وقتی از راه `fields` خواسته شود | `to`، `inverse` (فیلد `ref` در مقصد) |
 | `json` | jsonb | هر JSON | |
-| `file` | jsonb | شیء JSON که بارگذاری فایل برمی‌گرداند | ذخیره‌سازی در یک مایل‌استون بعدی می‌آید |
+| `file` | jsonb | شیء JSON که بارگذاری فایل برمی‌گرداند (`id`، `name`، `size`، ...) | بخش «فایل‌ها» را ببینید؛ شناسه هنگام نوشتن بررسی نمی‌شود |
 
 گزینه‌های مشترک: `required`، `default`، `label`، `help`، `unique`، `index`، `readonly` (از راه API نوشتنی نیست)، `renamed_from` (به‌جای حذف و افزودن، ستون را تغییر نام می‌دهد)، `compute` (یک عبارت، فقط خواندنی؛ بخش «فیلدهای محاسبه‌شده» را ببینید) با `stored: true` برای نگه‌داشتن آن در یک ستون.
 
@@ -383,3 +383,34 @@ sections:
 | کار زمان‌بندی‌شده | `job.bad_schedule`، `bad_capability`، `unknown_capability`، `bad_input` |
 
 </div>
+
+## جست‌وجوی متن کامل
+
+برای هر مدل با کلید `fulltext` روشنش می‌کنید: فهرستی از فیلدهای ذخیره‌شده‌ی `string`، `text`، `email`، `phone`، `url` یا `enum` (هر فیلد حداکثر یک بار؛ غیر از این `definition.bad_fulltext` می‌شود):
+
+```yaml
+models:
+  customer:
+    fulltext: [name, notes]
+```
+
+‏`sotun migrate` یک شاخص GIN روی `to_tsvector('simple', ...)` همین فیلدها می‌سازد. بعد `GET .../customer?q=alice wonder` و ورودی `q` در `<app>.<model>.list` و `.export` (روی MCP هم) در آن جست‌وجو می‌کنند و با `filter` AND می‌شوند.
+
+- نحو مثل جست‌وجوی وب است: واژه‌ها AND می‌شوند، `"یک عبارت"`، `a or b`، و `-حذف`. حروف بزرگ و کوچک فرقی ندارند.
+- پیکربندی `simple` ریشه‌یابی و واژه‌ی توقف ندارد، پس فارسی و انگلیسی یکسان رفتار می‌کنند. جست‌وجوی پیشوندی نیست (`alic` متن `Alice` را پیدا نمی‌کند) و رتبه‌بندی ارتباط هم نیست: ردیف‌ها به ترتیب عادی فهرست می‌آیند.
+- ‏`q` خالی نادیده گرفته می‌شود. بیش از ۲۰۰ نویسه `400 query.bad_search` است. مدلی که `fulltext` ندارد `400 query.no_fulltext` می‌دهد.
+- اگر فراخواننده اجازه‌ی خواندن بعضی از این فیلدها را نداشته باشد، فقط روی فیلدهای قابل‌خواندنش جست‌وجو می‌شود (هیچ‌کدام قابل‌خواندن نباشد: هیچ ردیفی)، تا فیلد پوشانده‌شده را نشود حدس زد. این مسیر به‌جای شاخص، اسکن می‌کند.
+
+## فایل‌ها
+
+فایل‌ها بیرون از پایگاه داده نگه داشته می‌شوند، پشت یک انبار که سرور انتخاب می‌کند (`SOTUN_FILES_BACKEND`: دیسک `local` یا یک انبار سازگار با S3 به نام `s3`؛ [deployment.md](deployment.md) را ببینید). هر فایل مال یک فضای کار است، با همان امنیت سطح ردیف رکوردها خوانده می‌شود و در لاگ ممیزی ثبت می‌شود (`files.file.upload` و `.delete`).
+
+| قابلیت | REST | توضیح |
+|---|---|---|
+| `files.file.upload` | ‏`POST /api/v1/t/{slug}/files?name=report.pdf` با بایت‌های خام و `Content-Type` | ‏`201` و `{id, name, content_type, size, sha256, created_at}` |
+| `files.file.list` | ‏`GET .../files?limit=&before_id=` | ‏`{items, next_before_id}` |
+| `files.file.get` | فراخوانی قابلیت (MCP، CLI) | فقط فراداده؛ ‏`GET .../files/{id}` همان دانلود است |
+| `files.file.download` | ‏`GET .../files/{id}` | پیوست؛ ‏`?inline` فقط برای png و jpeg و gif و webp؛ ابزار MCP نیست |
+| `files.file.delete` | ‏`DELETE .../files/{id}` | |
+
+خطاها: ‏`file.too_large` ‏413، ‏`file.type_not_allowed` و `file.type_mismatch` ‏415، ‏`file.empty` ‏400، ‏`file.not_found` ‏404. شیء برگشتی را در یک فیلد `file` بگذارید تا به رکورد وصل شود. شناسه هنگام ذخیره‌ی رکورد بررسی نمی‌شود و حذف فایل رکوردهایی که به آن اشاره دارند را ویرایش نمی‌کند.
