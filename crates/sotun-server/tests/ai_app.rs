@@ -87,12 +87,18 @@ async fn fails(h: &Harness, a: &Actor, name: &str, args: Value) -> Value {
     v
 }
 
-fn make_operator(h: &Harness, a: &Actor) -> impl std::future::Future<Output = ()> {
-    let (pool, email) = (h.pool.clone(), a.email.clone());
-    async move {
-        sotun_auth::service::set_operator(&pool, &email, true)
-            .await
-            .unwrap();
+/// Grant the operator flag and return the same user on a session: an API token never carries
+/// operator power (SEC-2), so a real apply needs a session.
+async fn make_operator(h: &Harness, a: &Actor) -> Actor {
+    sotun_auth::service::set_operator(&h.pool, &a.email, true)
+        .await
+        .unwrap();
+    let token = sotun_auth::service::open_session(&h.pool, a.user_id, None, None)
+        .await
+        .expect("session");
+    Actor {
+        token,
+        ..a.clone()
     }
 }
 
@@ -318,7 +324,14 @@ async fn authoring_is_for_workspace_admins_only() {
         ("sotun__app__source", json!({ "app": "shop" })),
     ] {
         let p = fails(&h, &member, tool_name, args).await;
-        assert_eq!(p["code"], "authz.denied", "{tool_name}: {p}");
+        assert_eq!(p["status"], 403, "{tool_name}: {p}");
+        // apply and source are admin tier: the kernel refuses them before policy is asked
+        let want = if tool_name == "sotun__app__draft" {
+            "authz.denied"
+        } else {
+            "authz.admin_required"
+        };
+        assert_eq!(p["code"], want, "{tool_name}: {p}");
     }
 }
 
@@ -499,7 +512,7 @@ async fn an_operator_installs_evolves_and_is_refused_a_destructive_change() {
         return;
     };
     let a = h.actor("aip3").await;
-    make_operator(&h, &a).await;
+    let a = make_operator(&h, &a).await;
     h.customer(&a, "warm-up").await;
 
     // install
@@ -626,7 +639,7 @@ async fn an_invalid_bundle_never_reaches_the_disk_even_for_an_operator() {
         return;
     };
     let a = h.actor("aip4").await;
-    make_operator(&h, &a).await;
+    let a = make_operator(&h, &a).await;
     let bad = json!({ "app.yaml": "app: notes\nversion: 0.1.0\nmodels:\n  note:\n    fields:\n      title: { type: strng }\n" });
     let p = fails(
         &h,
@@ -708,8 +721,10 @@ async fn draft_checks_policies_the_way_the_server_will_load_them() {
 }
 
 #[tokio::test]
-async fn policies_that_reach_beyond_the_app_come_back_as_warnings() {
-    let Some((h, _dir)) = harness_in_copy().await else {
+async fn policies_that_reach_beyond_the_app_are_refused() {
+    // D-SEC-20: the boot loader refuses these (policy.foreign_capability); authoring must too,
+    // or an apply would grant `*` instance-wide and stop the next start.
+    let Some((h, dir)) = harness_in_copy().await else {
         return;
     };
     let a = h.actor("aid7").await;
@@ -719,28 +734,95 @@ async fn policies_that_reach_beyond_the_app_come_back_as_warnings() {
 " });
     let v = ok(&h, &a, "sotun__app__draft", json!({ "files": own })).await;
     assert_eq!(v["warnings"], json!([]), "{v}");
-    let wide = json!({ "app.yaml": NOTES_APP, "policies.yaml": "permit:
+    let op = make_operator(&h, &a).await;
+    for caps in ["\"*\", \"notes.note.list\"", "\"sotun.tenant.*\"", "\"shop.*\""] {
+        let wide = json!({ "app.yaml": NOTES_APP, "policies.yaml": format!("permit:
   - roles: [member]
-    capabilities: [\"*\", \"notes.note.list\"]
-" });
-    let v = ok(
+    capabilities: [{caps}]
+") });
+        let p = fails(&h, &a, "sotun__app__draft", json!({ "files": wide.clone() })).await;
+        assert_eq!(p["code"], "validation.failed", "{p}");
+        assert!(
+            p["errors"].to_string().contains("policy.foreign_capability"),
+            "{p}"
+        );
+        assert!(
+            error_paths(&p)
+                .iter()
+                .any(|x| x.ends_with("policies.yaml/permit/0/capabilities")),
+            "{p}"
+        );
+        // the dry run and a real apply by an operator are refused the same way
+        let d = fails(&h, &a, "sotun__app__apply", json!({ "files": wide.clone() })).await;
+        assert_eq!(d["code"], "validation.failed", "{d}");
+        let r = fails(
+            &h,
+            &op,
+            "sotun__app__apply",
+            json!({ "files": wide, "dry_run": false }),
+        )
+        .await;
+        assert_eq!(r["code"], "validation.failed", "{r}");
+        assert!(!dir.join("notes").exists(), "nothing was written");
+    }
+    // what was installed still boots
+    build_kernel(&h.cfg, &h.pool).expect("the apps folder still loads");
+}
+
+#[tokio::test]
+async fn an_operators_api_token_cannot_install_an_app() {
+    // SEC-2 on the authoring path: operator power comes only with a session, so a leaked API
+    // token of an operator cannot change the whole instance.
+    let Some((h, dir)) = harness_in_copy().await else {
+        return;
+    };
+    let a = h.actor("aio2").await;
+    let session = make_operator(&h, &a).await;
+    let p = fails(
         &h,
         &a,
-        "sotun__app__draft",
-        json!({ "files": wide.clone() }),
+        "sotun__app__apply",
+        json!({ "files": notes(), "dry_run": false }),
     )
     .await;
-    assert_eq!(v["warnings"].as_array().unwrap().len(), 1, "{v}");
-    assert_eq!(v["warnings"][0]["code"], "policy.outside_app");
-    assert!(
-        v["warnings"][0]["path"]
-            .as_str()
-            .unwrap()
-            .ends_with("permit/0/capabilities/0")
-    );
-    // the dry run shows them too
-    let d = ok(&h, &a, "sotun__app__apply", json!({ "files": wide })).await;
-    assert_eq!(d["warnings"][0]["code"], "policy.outside_app", "{d}");
+    assert_eq!(p["code"], "app.apply_requires_operator", "{p}");
+    assert!(!dir.join("notes").exists(), "nothing was written");
+    let v = ok(
+        &h,
+        &session,
+        "sotun__app__apply",
+        json!({ "files": notes(), "dry_run": false }),
+    )
+    .await;
+    assert_eq!(v["applied"], true, "{v}");
+}
+
+#[tokio::test]
+async fn a_real_apply_without_an_owner_credential_writes_nothing() {
+    // D-SEC-21: `sotun serve` holds no owner credential; the apply (dry run included, the plan
+    // runs as the owner role) must say so before the folder is touched, not fail with a 500.
+    let Some((mut h, dir)) = harness_in_copy().await else {
+        return;
+    };
+    h.cfg.owner_database_url = String::new();
+    rebuild(&mut h);
+    let a = h.actor("aio1").await;
+    let a = make_operator(&h, &a).await;
+    let d = fails(&h, &a, "sotun__app__apply", json!({ "files": notes() })).await;
+    assert_eq!(d["code"], "app.apply_needs_owner", "{d}");
+    assert_eq!(d["status"], 503, "{d}");
+    // a draft needs no database and still works
+    ok(&h, &a, "sotun__app__draft", json!({ "files": notes() })).await;
+    let p = fails(
+        &h,
+        &a,
+        "sotun__app__apply",
+        json!({ "files": notes(), "dry_run": false }),
+    )
+    .await;
+    assert_eq!(p["code"], "app.apply_needs_owner", "{p}");
+    assert!(!dir.join("notes").exists(), "nothing was written");
+    assert!(!dir.join(".history").exists(), "no swap happened");
 }
 
 #[tokio::test]
@@ -779,7 +861,7 @@ async fn allow_destructive_does_not_cover_other_apps() {
         return;
     };
     let a = h.actor("aip6").await;
-    make_operator(&h, &a).await;
+    let a = make_operator(&h, &a).await;
     h.customer(&a, "warm-up").await;
     ok(
         &h,

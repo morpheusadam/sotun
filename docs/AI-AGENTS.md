@@ -90,7 +90,7 @@ Step kinds: `safe` (additive), `destructive` (drops a column or table), `notice`
 
 A real apply (`dry_run: false`) changes the whole instance (apps are shared by every workspace),
 so it needs a **platform operator**: `sotun operator grant <email>` on the server. Anyone else gets
-`403 app.apply_requires_operator`. A real apply:
+`403 app.apply_requires_operator`. Operator power comes only with a session: an operator's API token is refused too. A real apply:
 1. refuses a plan that drops data unless you send `allow_destructive: true` (`409 app.destructive_change`, nothing written);
 2. writes the files to `SOTUN_APPS_DIR/<app>/`, moving the previous version to
    `SOTUN_APPS_DIR/.history/<app>/<id>/` (nothing is ever deleted);
@@ -190,7 +190,8 @@ a role, write `notes.viewer`.
 | `app.destructive_other_app` | 409 | `allow_destructive` was sent but the plan also drops data of another app; it covers only the app being applied. |
 | `definition.duplicate_file` | 422 | `models/a.yaml` and `models/a.yml` (same stem twice). |
 | `policy.parse`, `policy.roles_empty`, `policy.capabilities_empty`, `policy.bad_pattern` | 422 | `policies.yaml` is not a valid policy file (checked at draft time, because a bad one would stop the server from starting). |
-| `policy.outside_app` | warning | Not an error: a `policies.yaml` pattern reaches outside the app (`*`, another app). Returned in `warnings` of draft and apply; show it to the human. |
+| `policy.foreign_capability` | 422 | A `policies.yaml` pattern names a capability outside the app (`*`, `sotun.*`, another app). Refused by draft and apply, exactly as the server refuses it at start-up; scope it to `<app>.*`. |
+| `app.apply_needs_owner` | 503 | The server runs without the owner database credential (the default for `sotun serve`), so it cannot plan or migrate. Draft still works; install the folder and run `sotun plan` / `sotun migrate` with the owner role. |
 | `authz.denied` | 403 | The caller's role cannot use the tool (draft, apply and source are admin-only). |
 
 An operator-run agent may be allowed step 6; keep `allow_destructive` a human decision.
