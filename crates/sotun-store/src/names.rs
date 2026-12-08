@@ -54,6 +54,14 @@ fn clip(s: &str, max: usize) -> &str {
     &s[..end]
 }
 
+/// True when `name` was made by [`obj_name`] for this kind, table and label (whatever the
+/// definition hash). Lets a database error name the YAML constraint or unique key it came from.
+pub fn obj_name_is(name: &str, kind: &str, table: &str, label: &str) -> bool {
+    let room = 63 - (3 + kind.len() + 1 + 1 + 8);
+    let prefix = format!("sx_{kind}_{}_", clip(&format!("{table}_{label}"), room));
+    name.strip_prefix(&prefix)
+        .is_some_and(|h| h.len() == 8 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+}
 /// Many-to-many join table of `field` on `<app>.<model>`.
 pub fn join_table(app: &str, model: &str, field: &str) -> String {
     let full = format!("{app}_{model}__{field}");

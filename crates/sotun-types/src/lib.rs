@@ -138,12 +138,15 @@ impl From<sqlx::Error> for Error {
             let state = db.code().map(|c| c.to_string()).unwrap_or_default();
             match state.as_str() {
                 "23505" => {
-                    return Error::conflict("conflict.duplicate").detail(db.message().to_string());
+                    tracing::warn!(%state, message = %db.message(), "unique violation");
+                    return Error::conflict("conflict.duplicate")
+                        .detail("a record with the same unique value already exists");
                 }
                 "23503" => return Error::conflict("conflict.reference"),
                 "23514" | "23502" | "22P02" | "22001" | "22003" | "22007" | "22023" => {
+                    tracing::warn!(%state, message = %db.message(), "database rejected a value");
                     return Error::unprocessable("validation.db_constraint")
-                        .detail(db.message().to_string());
+                        .detail("the database rejected a value (a rule or a limit of its type)");
                 }
                 "42501" => return Error::forbidden("authz.denied_by_database"),
                 "40001" | "40P01" => return Error::conflict("conflict.retry"),

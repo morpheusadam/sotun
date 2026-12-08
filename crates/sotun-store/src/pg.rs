@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use sotun_db::Tx;
 use sotun_model::util::suggest;
 use sotun_model::{AppDef, FieldType, ModelDef};
-use sotun_types::{Error, Principal, Result};
+use sotun_types::{Error, FieldError, Principal, Result};
 use sqlx::postgres::PgRow;
 use sqlx::{AssertSqlSafe, PgConnection, PgPool, Row};
 use tokio::sync::{Mutex, OnceCell};
@@ -20,7 +20,7 @@ use uuid::Uuid;
 use crate::catalog::{Catalog, ModelRef, column_info};
 use crate::coerce::prepare;
 use crate::ddl::{self, Live, LiveCol, LiveTable, Plan, StepKind};
-use crate::names::{hash8, join_table, q, qt, schema_name, tenant_of_schema};
+use crate::names::{hash8, join_table, obj_name_is, q, qt, schema_name, tenant_of_schema};
 use crate::sql::{Compiler, Shape, SortKey, Typed, apply, keyset, push};
 use crate::{
     Access, AggregateResult, AggregateSpec, DEFAULT_LIMIT, MAX_LIMIT, Page, Query, Record,
@@ -788,7 +788,8 @@ impl PgStore {
         let mut tx = self.begin(p).await?;
         apply(sqlx::query(AssertSqlSafe(sql)), &binds)
             .execute(tx.conn())
-            .await?;
+            .await
+            .map_err(|e| write_error(&shape, e))?;
         for (field, ids) in &prep.m2m {
             write_m2m(&mut tx, &shape, id, field, ids).await?;
         }
@@ -842,7 +843,8 @@ impl PgStore {
         let mut tx = self.begin(p).await?;
         let done = apply(sqlx::query(AssertSqlSafe(sql)), &binds)
             .execute(tx.conn())
-            .await?;
+            .await
+            .map_err(|e| write_error(&shape, e))?;
         if done.rows_affected() == 0 {
             return Err(miss(&mut tx, &shape, id, a, Some(version), Some(false)).await);
         }
@@ -1023,4 +1025,87 @@ impl RecordStore for PgStore {
     fn tenants(&self) -> BoxFuture<'_, Result<Vec<Uuid>>> {
         Box::pin(self.tenant_schemas())
     }
+}
+
+/// A failed insert or update, told in the definition's own words. A violated `constraints:` check
+/// answers 422 `validation.failed` with the YAML `message` (English); a duplicate unique value
+/// answers 409 `conflict.duplicate` naming the field(s). Anything else goes through the generic
+/// mapping, which never returns raw Postgres text (it names internal relations).
+fn write_error(shape: &Shape<'_>, e: sqlx::Error) -> Error {
+    let Some(db) = e.as_database_error() else {
+        return e.into();
+    };
+    let (Some(code), Some(name)) = (db.code(), db.constraint()) else {
+        return e.into();
+    };
+    let table = shape.app.table_name(shape.model_key);
+    let m = shape.model;
+    match &*code {
+        "23514" => {
+            if let Some(c) = m
+                .constraints
+                .iter()
+                .find(|c| obj_name_is(name, "c", &table, &c.name))
+            {
+                let msg = c
+                    .message
+                    .as_ref()
+                    .map(|i| i.get("en"))
+                    .filter(|s| !s.is_empty())
+                    .map_or_else(
+                        || format!("constraint `{}` is not satisfied", c.name),
+                        String::from,
+                    );
+                return Error::validation(vec![
+                    FieldError::new(
+                        format!("/constraints/{}", c.name),
+                        "validation.constraint",
+                        msg,
+                    )
+                    .hint("change the values so the rule holds, then send the record again"),
+                ]);
+            }
+        }
+        "23505" => {
+            let mut keys: Vec<Vec<String>> = m
+                .fields
+                .iter()
+                .filter(|(_, f)| f.unique)
+                .map(|(k, _)| vec![k.clone()])
+                .collect();
+            keys.extend(m.unique.iter().cloned());
+            keys.extend(
+                m.indexes
+                    .iter()
+                    .filter(|i| i.unique)
+                    .map(|i| i.fields.clone()),
+            );
+            if let Some(cols) = keys
+                .iter()
+                .find(|cols| obj_name_is(name, "u", &table, &cols.join(",")))
+            {
+                return Error::conflict("conflict.duplicate")
+                    .detail(format!(
+                        "a record with the same value of {} already exists",
+                        cols.iter()
+                            .map(|c| format!("`{c}`"))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ))
+                    .with_errors(
+                        cols.iter()
+                            .map(|c| {
+                                FieldError::new(
+                                    format!("/fields/{c}"),
+                                    "validation.unique",
+                                    "this value is already used by another record",
+                                )
+                            })
+                            .collect(),
+                    );
+            }
+        }
+        _ => {}
+    }
+    e.into()
 }

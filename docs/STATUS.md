@@ -1,5 +1,31 @@
 # Status
 
+## Final verified state (2026-12-08, final verify step)
+
+M1-M7 are built and verified on one machine (Fedora, 4 cores, 15 GB). That is the PostgreSQL server edition of the engine: one definition language, REST, MCP and CLI doors, workflows, computed fields, reports, import/export, UI kit and three reference apps. The pillars of VISION.md that go beyond it (SQLite backend, local-first sync, WASM plugins, app-from-prompt, `sotun dev` hot reload, full-text search, files, more notification channels, OIDC, agents in YAML) are milestone M8 and are NOT built.
+
+| Check | Result | How |
+|---|---|---|
+| Clean build, no warnings | pass | `cargo clean`, then `cargo build --workspace --release -j 4` and the debug build: 0 warnings |
+| Format and lint | pass | `cargo fmt --all --check`; `cargo clippy --workspace --all-targets -j 4 -- -D warnings`: 0 warnings |
+| Rust tests | 162 passed, 0 failed | `tools/test_db.sh cargo test --workspace -j 4` against the dev Postgres (no test was skipped) |
+| Web | pass | `pnpm install --frozen-lockfile`, `pnpm build`, `pnpm test`: 25 vitest tests green |
+| Database and migrate | pass | dev Postgres 55432 (private `initdb` cluster, the podman image would not download); `sotun migrate` is idempotent; old dev tenants still list `skipped_destructive` steps, which is the engine refusing to drop columns without `--allow-destructive` |
+| REST, MCP, OpenAPI end to end | 31 of 31 | `sotun serve`, then a script (signup, workspace, `/healthz`, meta, crm create/list/get/duplicate/invalid, accounting: a balanced journal entry accepted, an unbalanced one and a line with both sides rejected with 422, workflow post, MCP initialize, tools/list, tools/call create and list, MCP 401 and 405, REST 401, a non-member gets 404) |
+| `sotun gen openapi` | pass | OpenAPI 3.1.0, 265 paths, parses as JSON |
+| Web served and rendering data | 9 of 9 | headless Chromium driven over CDP against `sotun serve` serving `web/dist`: login form, login, home, CRM company list and form show the API record, journal entry list and form show the posted record, trial balance report renders, the New Company form posts and the API answers 201; no page error, only the expected 401 of `/auth/me` before login |
+
+Defect found and fixed in this step (D-M8-12): a violated YAML `constraints:` check, and a duplicate unique key, returned the raw Postgres sentence (internal table and hashed constraint names) as `detail`, and the definition's own `message` was never shown. Now the unbalanced entry answers `422 validation.failed` with the error `/constraints/balanced` and the message "Total debit must equal total credit"; a duplicate answers `409 conflict.duplicate` naming the field. Checked live (REST and MCP) and no raw database text is left in the body.
+
+Known gaps (honest list, not fixed):
+- Posting a journal entry does not post its lines; lines are posted separately and the trial balance counts posted lines only.
+- The production web bundle still contains the mock server chunk.
+- The container image was never built and compose/kube never started (base images would not download through the proxy); only `--locked` build, `sh -n` and YAML parse were checked.
+- A hard-delete foreign-key violation is not mapped to `conflict.reference`; `tools/list` is not filtered by authorization (D-M3-05); `https://` remote CLI (curl path) is untested; no TLS in the binary; `sotun doctor` does not check roles or RLS; scheduler and notification delivery have no automated tests; web components have no DOM unit tests (the browser run above is a smoke test, not a suite).
+- The constraint message is returned in English only; a language chosen per request is not wired into the store.
+
+## History
+
 **M1 complete** (2026-12-07).
 
 - `cargo build --workspace -j 4` succeeds on Fedora (4 cores, 15 GB), no warnings.
