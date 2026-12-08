@@ -95,6 +95,8 @@ spec:
         - { name: SOTUN_DB_HOST, value: 127.0.0.1 }
         - { name: SOTUN_ENV, value: prod }
         - { name: SOTUN_PUBLIC_URL, value: "http://localhost:8700" }
+        # Optional: SOTUN_WASM_BACKEND and SOTUN_FILES_* (backend, dir, max bytes, S3) go here too;
+        # unset = interpreter plugins and local files under /data (docs/deployment.md).
         - name: SOTUN_OWNER_PASSWORD
           valueFrom: { secretKeyRef: { name: sotun-secrets, key: owner-password } }
         - name: SOTUN_APP_PASSWORD
