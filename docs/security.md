@@ -156,8 +156,8 @@ user with `NoNewPrivileges`, `ProtectSystem=strict` (only `/var/lib/sotun` is wr
 (`@system-service`, no `@privileged`, no `@resources`), no capabilities, and `MemoryDenyWriteExecute`.
 `UMask=0077` keeps files private. Check the result with `systemd-analyze security sotun`.
 
-`MemoryDenyWriteExecute` blocks JIT. If you later add a WASM runtime that needs writable-executable
-memory, turn that one line off.
+`MemoryDenyWriteExecute` blocks JIT. WASM plugins (`plugins.md`) run on an interpreter by default, so
+the line stays on; only `SOTUN_WASM_BACKEND=native` needs it off.
 
 The container image runs as a non-root user; the compose file adds `read_only: true`,
 `cap_drop: ALL` and `no-new-privileges`.

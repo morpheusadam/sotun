@@ -9,11 +9,14 @@ use serde_json::Value;
 use sotun_types::{Error, FieldError, Result};
 
 use crate::behaviour::{JobDef, NotificationDef, ReportDef, WorkflowDef};
+use crate::plugin::{MAX_MODULE_BYTES, PluginDef};
 use crate::types::{AppDef, ModelDef, ViewDef};
 use crate::util::suggest;
+use crate::validate_plugins::is_module_path;
 
 /// Load `app.yaml`, `models/*.yaml`, `views/*.yaml`, `workflows/*.yaml`, `reports/*.yaml`,
-/// `notifications/*.yaml`, `jobs/*.yaml` and `policies.yaml` of one app folder.
+/// `notifications/*.yaml`, `jobs/*.yaml`, `plugins/*.yaml` (and the WASM modules they name) and
+/// `policies.yaml` of one app folder.
 ///
 /// All syntax and shape errors (unknown keys and types, wrong value kinds, missing fields) are
 /// collected and returned together as one `422 validation.failed`. Semantic checks (references,
@@ -42,6 +45,8 @@ pub fn load_app(dir: &Path) -> Result<AppDef> {
         &mut errs,
     );
     let jobs = load_dir::<JobDef>(&dir.join("jobs"), &format!("{base}/jobs"), &mut errs);
+    let plugins =
+        load_dir::<PluginDef>(&dir.join("plugins"), &format!("{base}/plugins"), &mut errs);
     let policies = load_policies(
         &dir.join("policies.yaml"),
         &format!("{base}/policies.yaml"),
@@ -101,6 +106,15 @@ pub fn load_app(dir: &Path) -> Result<AppDef> {
         &mut errs,
     );
     merge(&mut app.jobs, jobs, &base, "jobs", "job", &mut errs);
+    merge(
+        &mut app.plugins,
+        plugins,
+        &base,
+        "plugins",
+        "plugin",
+        &mut errs,
+    );
+    load_modules(&mut app, dir, &base, &mut errs);
     app.policies = policies;
     if errs.is_empty() {
         Ok(app)
@@ -109,6 +123,72 @@ pub fn load_app(dir: &Path) -> Result<AppDef> {
     }
 }
 
+/// Read the module of every plugin (`module:` is relative to the app's `plugins/` folder).
+/// A bad path is left for the validator; a missing or oversized file is reported here.
+fn load_modules(app: &mut AppDef, dir: &Path, base: &str, errs: &mut Vec<FieldError>) {
+    for (k, p) in app.plugins.iter_mut() {
+        if !is_module_path(&p.module) {
+            continue;
+        }
+        let at = format!("{base}/plugins/{k}.yaml/module");
+        let file = dir.join("plugins").join(&p.module);
+        match read_module(dir, &file) {
+            Ok(bytes) => p.wasm = Some(std::sync::Arc::new(bytes)),
+            Err(ModuleError::TooLarge) => errs.push(FieldError::new(
+                at,
+                "plugin.module_too_large",
+                format!(
+                    "`{}` is over the limit of {MAX_MODULE_BYTES} bytes",
+                    p.module
+                ),
+            )),
+            Err(ModuleError::Outside) => errs.push(
+                FieldError::new(
+                    at,
+                    "plugin.module_invalid_path",
+                    format!("`{}` resolves outside the app's plugins/ folder", p.module),
+                )
+                .hint("a symlink may not point out of plugins/"),
+            ),
+            Err(ModuleError::Missing(e)) => errs.push(
+                FieldError::new(
+                    at,
+                    "plugin.module_missing",
+                    format!("cannot read `{}`: {e}", norm(&file)),
+                )
+                .hint("put the .wasm or .wat file in the app's plugins/ folder"),
+            ),
+        }
+    }
+}
+enum ModuleError {
+    TooLarge,
+    Outside,
+    Missing(std::io::Error),
+}
+/// Read one module file. It must resolve (symlinks followed) to a place inside the app's
+/// `plugins/` folder, and at most `MAX_MODULE_BYTES + 1` bytes are ever read from the opened file,
+/// so a file that grows between a size check and the read cannot exhaust memory.
+fn read_module(dir: &Path, file: &Path) -> std::result::Result<Vec<u8>, ModuleError> {
+    use std::io::Read;
+    let root = dir
+        .join("plugins")
+        .canonicalize()
+        .map_err(ModuleError::Missing)?;
+    let real = file.canonicalize().map_err(ModuleError::Missing)?;
+    if !real.starts_with(&root) || !real.is_file() {
+        return Err(ModuleError::Outside);
+    }
+    let f = std::fs::File::open(&real).map_err(ModuleError::Missing)?;
+    let mut bytes = Vec::new();
+    f.take(MAX_MODULE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(ModuleError::Missing)?;
+    if bytes.len() as u64 > MAX_MODULE_BYTES {
+        return Err(ModuleError::TooLarge);
+    }
+    Ok(bytes)
+}
 /// Move file-based definitions into the app; a key that is also defined inline is an error.
 fn merge<T>(
     into: &mut IndexMap<String, T>,

@@ -1,0 +1,9 @@
+title: { en: Lenient failures }
+module: guard.wat
+on_failure: skip
+limits: { fuel: 1000000000, timeout_ms: 150 }
+hooks:
+  - { model: soft, on: create, phase: before, run: boom }
+  - { model: soft, on: create, phase: before, run: stamp, writes: [meta] }
+  - { model: soft, on: create, phase: after,  run: spin }
+  - { model: soft, on: update, phase: after,  run: boom }

@@ -35,6 +35,7 @@ mod access;
 mod common;
 mod computed;
 mod crud;
+mod hooks;
 mod io;
 mod notify_rules;
 mod report;
@@ -53,6 +54,7 @@ use sotun_store::ModelRef;
 use sotun_types::Result;
 
 pub use access::access_for;
+pub use hooks::PluginHost;
 pub use scheduler::spawn_background;
 pub use sync::register as register_sync;
 
