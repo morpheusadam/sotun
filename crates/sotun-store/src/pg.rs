@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use sotun_db::Tx;
 use sotun_model::util::suggest;
 use sotun_model::{AppDef, FieldType, ModelDef};
+use sotun_sync::ChangeOp;
 use sotun_types::{Error, FieldError, Principal, Result};
 use sqlx::postgres::PgRow;
 use sqlx::{AssertSqlSafe, PgConnection, PgPool, Row};
@@ -687,6 +688,20 @@ async fn audit(
     .await
 }
 
+/// Append the change-log entry of a write (same transaction as the write).
+async fn record_change(
+    tx: &mut Tx,
+    m: &ModelRef,
+    id: Uuid,
+    op: ChangeOp,
+    names: &[String],
+    a: &Access,
+) -> Result<()> {
+    sotun_sync::pg::record(tx, &m.app, &m.model, id, op, names, a.stamp.as_ref())
+        .await
+        .map(|_| ())
+}
+
 fn out_of_scope() -> Error {
     Error::forbidden("forbidden.scope").detail("the record is outside the rows you may access")
 }
@@ -791,7 +806,11 @@ impl PgStore {
         link::before_create(self, &mut tx, &schema, &shape, &mut input, &mut engine).await?;
         let prep = prepare(model, &input, true, a.write.as_deref(), &engine)?;
         let fields = out_fields(model, a, None, true)?;
-        let id = Uuid::now_v7();
+        let id = a
+            .stamp
+            .as_ref()
+            .and_then(|s| s.record_id)
+            .unwrap_or_else(Uuid::now_v7);
         let mut binds: Vec<Typed> = vec![];
         let mut cols = vec![q("id")];
         let mut vals = vec![uid(&mut binds, id)];
@@ -818,6 +837,7 @@ impl PgStore {
             .await?
             .ok_or_else(out_of_scope)?;
         audit(&mut tx, m, model, a, "create", id, &prep.names).await?;
+        record_change(&mut tx, m, id, ChangeOp::Create, &prep.names, a).await?;
         tx.commit().await?;
         Ok(rec)
     }
@@ -883,6 +903,7 @@ impl PgStore {
             .await?
             .ok_or_else(out_of_scope)?;
         audit(&mut tx, m, model, a, "update", id, &prep.names).await?;
+        record_change(&mut tx, m, id, ChangeOp::Update, &prep.names, a).await?;
         tx.commit().await?;
         Ok(rec)
     }
@@ -939,6 +960,7 @@ impl PgStore {
         }
         link::settle(self, &mut tx, &schema, m, parents).await?;
         audit(&mut tx, m, model, a, "delete", id, &[]).await?;
+        record_change(&mut tx, m, id, ChangeOp::Delete, &[], a).await?;
         tx.commit().await?;
         Ok(before)
     }
@@ -984,6 +1006,7 @@ impl PgStore {
             .await?
             .ok_or_else(out_of_scope)?;
         audit(&mut tx, m, model, a, "restore", id, &[]).await?;
+        record_change(&mut tx, m, id, ChangeOp::Restore, &[], a).await?;
         tx.commit().await?;
         Ok(rec)
     }

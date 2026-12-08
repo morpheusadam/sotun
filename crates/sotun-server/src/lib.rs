@@ -38,6 +38,7 @@ pub mod mcp_http;
 pub mod meta;
 pub mod openapi;
 pub mod rest;
+pub mod sync;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -127,6 +128,7 @@ impl Plugin for SystemPlugin {
                 audit_list(&pool, &ctx.principal, &input).await
             }),
         );
+        sotun_engine::register_sync(r);
         Ok(())
     }
 }
@@ -288,6 +290,7 @@ pub fn router_with(state: AppState, limits: Limits) -> Router {
         .merge(sotun_notify::router())
         .merge(sotun_realtime::router())
         .merge(meta::router())
+        .merge(sync::router())
         .merge(rest::router())
         .merge(mcp_http::router());
     let web = Path::new("web/dist");

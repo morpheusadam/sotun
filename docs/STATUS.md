@@ -42,6 +42,17 @@ NOT done (honest list):
 - Reports hold the filtered rows in memory (D-M8-sqlite-6). `ilike` is ASCII-only (D-M8-sqlite-2).
 - The Postgres suite was not re-run against a live Postgres in this branch (no store code of PG changed).
 - A few helpers are copies of the PG ones and should be unified after the merge.
+## M8 sync (2026-12-08, branch `m8/sync`)
+
+Local-first sync change log, the first slice of that pillar of [VISION.md](VISION.md). Protocol and rules: [sync.md](sync.md) ([fa/sync.md](fa/sync.md)); reasons: `D-M8-sync-1` to `D-M8-sync-13` in [DECISIONS.md](DECISIONS.md).
+
+| Item | State |
+|---|---|
+| Crate `sotun-sync` (HLC, wire types, Postgres recorder) | built, wired into store, engine and server |
+| Migration `0070_sync_change_log.sql` (`sync_state`, `sync_changes`, `sync_clocks`, `sync_ops`, `sync_conflicts`, RLS) | built |
+| `GET _sync/changes`, `POST _sync/push`, `GET _sync/conflicts` (capabilities `sotun.sync.pull`, `push`, `conflicts`) | built |
+| Tests | HLC ordering and wire types (unit, `sotun-sync`); `crates/sotun-server/tests/sync.rs`: 22 tests against Postgres for idempotency, per-field LWW, delete/restore order, create-as-upsert, rejection, limits, paging, tenant isolation, field masks and read scope, conflict visibility, permissions, hard delete, per-user op ids, denied callers leaving no trace, reserved platform app, pull field filtering, clock collation |
+| Not built | SQLite recorder, log compaction, client SDK / web offline store, backfill of earlier records, definition-level conflict rules, retraction of records that leave a read scope |
 
 ## History
 

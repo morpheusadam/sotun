@@ -56,6 +56,8 @@ pub struct Access {
     /// exempt from the `readonly`, `compute` and `write` checks. Set only by engine code, never
     /// from caller input.
     pub engine_fields: Vec<String>,
+    /// Set only for a sync push: the write replays a client operation (clock, op id, record id).
+    pub stamp: Option<sotun_types::WriteStamp>,
 }
 
 impl Access {
@@ -68,6 +70,7 @@ impl Access {
             door,
             request_id: None,
             engine_fields: vec![],
+            stamp: None,
         }
     }
 }

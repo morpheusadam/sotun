@@ -59,6 +59,7 @@ sotun-notify = { path = "crates/sotun-notify" }
 sotun-realtime = { path = "crates/sotun-realtime" }
 sotun-model = { path = "crates/sotun-model" }
 sotun-store = { path = "crates/sotun-store" }
+sotun-sync = { path = "crates/sotun-sync" }
 sotun-engine = { path = "crates/sotun-engine" }
 sotun-io = { path = "crates/sotun-io" }
 sotun-server = { path = "crates/sotun-server" }
