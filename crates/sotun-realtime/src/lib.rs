@@ -48,7 +48,7 @@ use sotun_store::{ModelRef, StoreHandle};
 use sotun_tenancy::TenantCtx;
 use sotun_types::{Door, Error, Principal};
 use sqlx::PgPool;
-use tokio_stream::wrappers::BroadcastStream;
+use tokio::sync::broadcast::error::RecvError;
 use uuid::Uuid;
 
 /// Open event streams one user may hold at the same time.
@@ -57,6 +57,10 @@ pub const MAX_STREAMS_PER_USER: usize = 5;
 /// How long one stream stays open. The principal is read once at connect, so this bounds how long
 /// a revoked role or token keeps receiving events; clients reconnect on their own.
 pub const MAX_STREAM_AGE: Duration = Duration::from_secs(15 * 60);
+
+/// Event name sent once to a stream that fell behind the bus, right before the stream ends: the
+/// client should reload what it shows and reconnect.
+pub const RESYNC_EVENT: &str = "resync";
 
 #[derive(serde::Deserialize, Default)]
 pub struct EventsQ {
@@ -209,20 +213,41 @@ async fn events(
             })
             .unwrap_or_default(),
     });
-    let slot = Arc::new(slot);
-    let stream = BroadcastStream::new(kernel.subscribe()).filter_map(move |r| {
-        let sub = sub.clone();
-        let slot = slot.clone();
-        async move {
-            let _slot = slot;
-            let ev = sub.view(&r.ok()?).await?;
-            let data = serde_json::to_string(&ev).ok()?;
-            Some(Ok(SseEvent::default()
-                .event(ev.kind.clone())
-                .id(ev.id.to_string())
-                .data(data)))
-        }
-    });
+    // A client that falls behind the bus (a slow reader, a burst of thousands of rows) gets one
+    // `resync` event with the number of missed events and the stream ends, so it reloads instead
+    // of silently missing changes (PER-6).
+    let stream = futures_util::stream::unfold(
+        (kernel.subscribe(), sub, slot, false),
+        |(mut rx, sub, slot, done)| async move {
+            if done {
+                return None;
+            }
+            loop {
+                match rx.recv().await {
+                    Ok(ev) => {
+                        let Some(ev) = sub.view(&ev).await else {
+                            continue;
+                        };
+                        let Ok(data) = serde_json::to_string(&ev) else {
+                            continue;
+                        };
+                        let out = SseEvent::default()
+                            .event(ev.kind.clone())
+                            .id(ev.id.to_string())
+                            .data(data);
+                        return Some((Ok(out), (rx, sub, slot, false)));
+                    }
+                    Err(RecvError::Lagged(missed)) => {
+                        let out = SseEvent::default()
+                            .event(RESYNC_EVENT)
+                            .data(serde_json::json!({ "missed": missed }).to_string());
+                        return Some((Ok(out), (rx, sub, slot, true)));
+                    }
+                    Err(RecvError::Closed) => return None,
+                }
+            }
+        },
+    );
     Ok(Sse::new(bounded(stream, MAX_STREAM_AGE))
         .keep_alive(KeepAlive::new().interval(Duration::from_secs(15))))
 }
