@@ -1,0 +1,15 @@
+[package]
+name = "sotun-sync"
+description = "Local-first sync (M8): hybrid logical clock, append-only per-tenant change log, per-field last-writer-wins clocks, operation dedup and conflict records."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+sotun-types = { workspace = true, features = ["sqlx"] }
+sotun-db.workspace = true
+sqlx.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
