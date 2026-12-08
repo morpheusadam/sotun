@@ -192,3 +192,17 @@ The container image runs as a non-root user; the compose file adds `read_only: t
 
 Open a private security advisory on the GitHub repository (Security tab, "Report a vulnerability").
 Please do not file a public issue for a vulnerability.
+
+## Files, search and outbound channels
+
+- Files: stored under `<tenant>/<file id>`; every access re-checks the `sotun.files` row under row-level security first, so a
+  guessed id from another workspace is a 404. Uploads are limited by size and type, and the first bytes must match the declared
+  image, pdf, zip or Office type. A model `file` field accepts only the `id` of a file of the same workspace and
+  rebuilds the rest from the files table, so name, type and size cannot be forged. Downloads are `Content-Disposition: attachment` with `X-Content-Type-Options: nosniff` and a
+  sandboxing CSP; `?inline` is allowed only for png, jpeg, gif and webp. The filename is cleaned before it is stored.
+- Search: the user's text is always a bound parameter of `websearch_to_tsquery`, so it cannot change the SQL. A caller who
+  cannot read a field is never searched over it.
+- Email and webhook are off unless configured. The webhook needs https (http only for loopback), does not follow redirects,
+  times out after 10 s and signs `"{timestamp}.{body}"` with HMAC-SHA256 so the receiver can verify and reject replays.
+  Email recipients come from this workspace's memberships only; subject newlines are stripped. SMTP credentials and the
+  webhook secret live in the environment, never in a definition or the database.

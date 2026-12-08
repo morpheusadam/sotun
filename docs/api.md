@@ -28,7 +28,7 @@ How an app definition becomes tables, capabilities and REST routes. Crates: `sot
 
 | Verb | Input | Output |
 |---|---|---|
-| `list` | `{filter?, sort?, limit?, cursor?, include_archived?, fields?}` | `{items, next_cursor}` |
+| `list` | `{filter?, q?, sort?, limit?, cursor?, include_archived?, fields?}` | `{items, next_cursor}` |
 | `get` | `{id, fields?}` | record |
 | `create` | `{fields: {...}}` (REST: the body is the fields) | record |
 | `update` | `{id, version, fields: {...}}` (partial) | record |
@@ -53,7 +53,7 @@ Base: `/api/v1/t/{slug}/{app}/{model}`. Auth as in M1 (session cookie or `Author
 
 | Method and path | Capability | Success |
 |---|---|---|
-| `GET /` | `list` (query: `filter` as JSON, `sort`, `limit`, `cursor`, `include_archived`, `fields`) | 200 |
+| `GET /` | `list` (query: `filter` as JSON, `q` full-text, `sort`, `limit`, `cursor`, `include_archived`, `fields`) | 200 |
 | `POST /` | `create` (body = field object) | 201 + `ETag` |
 | `GET /{id}` | `get` | 200 + `ETag` |
 | `PATCH /{id}` | `update` (body = fields to change; version in `If-Match: "3"` or `?version=3`) | 200 + `ETag` |
@@ -106,7 +106,7 @@ M3 doors (MCP, `/api/openapi.json`, remote CLI, tokens): see `doors.md`.
 |---|---|---|---|
 | `<app>.<model>.<transition>` | command / `post` (or the transition's `tier`) | `{id, version?, fields?}` | the record after the move |
 | `<app>.report.<key>` | query / read | `{filter?, limit?, include_archived?}` | `{rows, totals?}` |
-| `<app>.<model>.export` | query / read | `{format, filter?, sort?, include_archived?, limit?, fields?}` | `{format, count, truncated, columns, data}` |
+| `<app>.<model>.export` | query / read | `{format, filter?, q?, sort?, include_archived?, limit?, fields?}` | `{format, count, truncated, columns, data}` |
 | `<app>.<model>.import` | command / draft | `{format, data, mode?, key?, dry_run?, on_error?}` | `{dry_run, total, created, updated, failed, errors, ...}` |
 
 Transition errors: 403 `workflow.role_required`, 409 `workflow.invalid_transition`,
@@ -125,3 +125,16 @@ fields are not listed. `views` are keyed `<model>.list|form|kanban` (the app's f
 default, later ones are `<model>.<view key>`). `workflows` is keyed by model with the transitions
 (`name, title, from[], to, capability, accept`); call a transition with `POST /api/v1/t/{slug}/cap/{capability}`
 and body `{id, version}`, because the state field itself is read-only. See D-INT-01 to D-INT-07.
+
+## Files
+
+Raw-body routes under `/api/v1/t/{slug}/files` (not JSON): `POST ?name=` upload (`201`), `GET` list, `GET /{id}` download,
+`DELETE /{id}`; metadata only through the `files.file.get` capability. Capabilities `files.file.upload|get|list|delete` are also MCP tools;
+`files.file.download` is REST and CLI only. Errors: `file.too_large` 413, `file.type_not_allowed` / `file.type_mismatch`
+415, `file.empty` 400, `file.not_found` 404. Details in [definition-reference.md](definition-reference.md#files).
+
+## Full-text search
+
+`?q=` on a model list (and `q` in the MCP `list` and `export` tools) searches the fields in the model's `fulltext` key.
+Errors: `query.bad_search` (over 200 characters), `query.no_fulltext` (model has no `fulltext`). See
+[definition-reference.md](definition-reference.md#full-text-search).

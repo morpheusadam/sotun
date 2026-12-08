@@ -157,6 +157,14 @@ different secrets; do not put the file with real values into version control.
 | `SOTUN_REQUEST_TIMEOUT_SECS` | `60` | A request that takes longer is answered with `408`. |
 | `SOTUN_BODY_LIMIT_BYTES` | `8388608` | Largest request body (8 MiB). A larger body is a `400 request.invalid_json`, not a 413. |
 | `SOTUN_WASM_BACKEND` | `interpreter` | How WASM plugins run: `interpreter` (works under `MemoryDenyWriteExecute`) or `native` (JIT, faster, needs that line removed). Anything else stops the start. |
+| `SOTUN_BODY_LIMIT_BYTES` | `8388608` | Largest request body (8 MiB; a base64 upload through `/cap` or MCP is about a third bigger than the file, so raise this to about 1.4 times `SOTUN_FILES_MAX_BYTES` if those doors must take full-size files). A larger body is a `400 request.invalid_json`, not a 413. |
+| `SOTUN_FILES_BACKEND` | `local` | `local` (disk) or `s3` (any S3-compatible store, path-style). |
+| `SOTUN_FILES_DIR` | `<SOTUN_DATA_DIR>/files` | Folder of the local backend; back it up with the database. |
+| `SOTUN_FILES_MAX_BYTES` | `10485760` | Largest upload (10 MiB); larger is `413 file.too_large`. Keep `SOTUN_BODY_LIMIT_BYTES` in step: the files route has its own limit. |
+| `SOTUN_FILES_ALLOWED_TYPES` | images, pdf, text, csv, json, zip, Office | Comma list of media types; `image/*` works. Anything else is `415 file.type_not_allowed`. |
+| `SOTUN_FILES_S3_ENDPOINT`, `_BUCKET`, `_ACCESS_KEY`, `_SECRET_KEY` | none | Required with `SOTUN_FILES_BACKEND=s3`; `_REGION` (default `us-east-1`) and `_PREFIX` are optional. |
+| `SOTUN_SMTP_URL`, `SOTUN_SMTP_FROM` | off | Set both to turn on the `email` notification channel. `smtps://user:pass@host:465` or `smtp://host:587?tls=required`. |
+| `SOTUN_WEBHOOK_URL`, `SOTUN_WEBHOOK_SECRET` | off | Set both to turn on the `webhook` channel. https only (http for localhost); the secret needs 16+ characters and signs every body. |
 | `RUST_LOG` | `info` | Log filter, for example `info,sqlx=warn,tower_http=info`. |
 
 For the command line only: `SOTUN_SERVER` (server URL), `SOTUN_TOKEN` (API token) and

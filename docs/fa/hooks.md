@@ -93,7 +93,7 @@ r.on_event("shelf-audit", "library.book.lost.v1", event_handler(|ctx, ev| async 
 
 ## Notifier
 
-‏`Notifier { fn channel(&self) -> &'static str; fn send(&self, &Notification) -> BoxFuture<Result<()>> }`. قاعده‌ی اعلان با `channel: email` به‌صورت کار `notify.deliver` در صف می‌رود (با تلاش دوباره و عقب‌نشینی) و Notifier‌ای که `channel()` آن `email` است تحویلش می‌دهد. سرور `inbox` (درون‌برنامه) و یک notifier گزارش‌نویس دارد؛ ارائه‌دهنده‌ی ایمیل همراهش نیست.
+‏`Notifier { fn channel(&self) -> &'static str; fn send(&self, &Notification) -> BoxFuture<Result<()>> }`. قاعده‌ی اعلان با `channel: email` به‌صورت کار `notify.deliver` در صف می‌رود (با تلاش دوباره و عقب‌نشینی) و Notifier‌ای که `channel()` آن `email` است تحویلش می‌دهد. سرور `inbox` (درون‌برنامه)، یک notifier گزارش‌نویس و دو کانال اختیاری دارد که تا تنظیم نشوند خاموش‌اند: ‏`email` (‏SMTP: هر دو متغیر `SOTUN_SMTP_URL` و `SOTUN_SMTP_FROM` لازم است) و `webhook` (‏`SOTUN_WEBHOOK_URL` با https یا http روی خود دستگاه، و `SOTUN_WEBHOOK_SECRET` حداقل ۱۶ نویسه). بدنه‌ی وب‌هوک امضا می‌شود: ‏`x-sotun-signature: sha256=<hex HMAC-SHA256 of "{x-sotun-timestamp}.{body}">`. ایمیل به عضو نام‌برده می‌رود، یا اگر قاعده عضوی نام نبرده باشد به همه‌ی اعضای فضای کار (Bcc). پیامک و تلگرام و پوش ساخته نشده‌اند.
 
 ## پایداری
 

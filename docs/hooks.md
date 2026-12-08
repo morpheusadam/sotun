@@ -103,8 +103,11 @@ The default is the YAML `PolicySet` from `sotun-authz`. Replace or wrap it with
 
 `Notifier { fn channel(&self) -> &'static str; fn send(&self, &Notification) -> BoxFuture<Result<()>> }`. A
 notification rule with `channel: email` is queued as a `notify.deliver` job (retried with backoff) and
-delivered by the notifier whose `channel()` is `email`. The server ships `inbox` (in-app) and a log notifier; no
-email provider is bundled.
+delivered by the notifier whose `channel()` is `email`. The server ships `inbox` (in-app), a log notifier and two optional channels that are
+OFF until configured: `email` (SMTP: `SOTUN_SMTP_URL` and `SOTUN_SMTP_FROM`, both required) and `webhook`
+(`SOTUN_WEBHOOK_URL`, https or loopback http, and `SOTUN_WEBHOOK_SECRET`, 16+ characters). The webhook body is signed:
+`x-sotun-signature: sha256=<hex HMAC-SHA256 of "{x-sotun-timestamp}.{body}">`. Email goes to the named member, or to every
+member of the workspace when the rule names none (Bcc). SMS, Telegram and push are not built.
 
 ## Stability
 

@@ -176,7 +176,9 @@ async fn deliver_job(notifiers: Arc<HashMap<String, Arc<dyn Notifier>>>, job: Jo
     let channel = s("channel");
     let Some(notifier) = notifiers.get(&channel) else {
         return Err(
-            Error::internal().detail(format!("no notifier is registered for channel `{channel}`"))
+            Error::internal().detail(format!(
+                "no notifier is registered for channel `{channel}` (email and webhook stay off until SOTUN_SMTP_* / SOTUN_WEBHOOK_* are set)"
+            ))
         );
     };
     let n = Notification {

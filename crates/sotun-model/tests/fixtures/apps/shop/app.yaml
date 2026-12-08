@@ -8,6 +8,7 @@ models:
   customer:
     title: { en: Customer }
     display: name
+    fulltext: [name, secret_note]
     fields:
       name:         { type: string, required: true, max: 100 }
       email:        { type: email, unique: true }
@@ -18,6 +19,7 @@ models:
     title: { en: Order }
     display: number
     sort: [number]
+    fulltext: [number, note]
     constraints:
       - name: subtotal_not_negative
         check: { subtotal: { gte: 0 } }
@@ -37,6 +39,14 @@ models:
     archive: false
     fields:
       name: { type: string, required: true, max: 40, unique: true }
+  document:
+    title: { en: Document }
+    display: title
+    fulltext: [title, kind]
+    fields:
+      title:      { type: string, required: true, max: 100 }
+      kind:       { type: enum, values: [invoice, contract, other], default: other }
+      attachment: { type: file }
 workflows:
   order:
     model: order

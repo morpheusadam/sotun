@@ -44,9 +44,11 @@ pub fn app_capabilities(app: &AppDef) -> Vec<String> {
     out
 }
 
-/// Notification channels the server can deliver: `inbox` is the in-app list, `log` writes to the
-/// server log (`sotun_notify::LogNotifier`). Keep in step with the notifiers `serve` registers.
-pub const BUILTIN_CHANNELS: &[&str] = &["inbox", "log"];
+/// Notification channels a definition may name: `inbox` is the in-app list, `log` writes to the
+/// server log, `email` (SMTP) and `webhook` (signed POST) are delivered only when the operator
+/// configures them (`SOTUN_SMTP_*`, `SOTUN_WEBHOOK_*`); otherwise their jobs fail with a clear
+/// message. Keep in step with `sotun_notify`.
+pub const BUILTIN_CHANNELS: &[&str] = &["inbox", "log", "email", "webhook"];
 
 // ------------------------------------------------------------------------------ computed fields
 
@@ -916,7 +918,7 @@ fn check_notification(app: &AppDef, np: &str, n: &NotificationDef, s: &mut Sink)
             format!("{np}/channel"),
             "definition.bad_key",
             format!("channel `{}` is invalid", n.channel),
-            "`inbox` or `log`",
+            "`inbox`, `log`, `email` or `webhook`",
         );
     } else if !BUILTIN_CHANNELS.contains(&n.channel.as_str()) {
         // A channel nobody delivers would only fail later, inside a background job.
@@ -924,7 +926,7 @@ fn check_notification(app: &AppDef, np: &str, n: &NotificationDef, s: &mut Sink)
             format!("{np}/channel"),
             "notification.unknown_channel",
             format!("channel `{}` is not available in this build", n.channel),
-            "use `inbox` (in-app list) or `log` (server log); email, telegram and webhook channels are not built in",
+            "use `inbox` (in-app list), `log` (server log), `email` or `webhook` (both need server configuration); telegram is not built in",
         );
     }
     if i18n_empty(&n.title) {
