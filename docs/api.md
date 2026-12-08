@@ -63,7 +63,9 @@ Base: `/api/v1/t/{slug}/{app}/{model}`. Auth as in M1 (session cookie or `Author
 `ETag` is the record version. Money and decimals are strings. Errors are problem+json with a
 stable `code` (`validation.failed` with per-field `errors[]`, `record.not_found`,
 `record.version_conflict`, `record.archived`, `conflict.duplicate`, `conflict.reference`, `conflict.retry`,
-`forbidden.field`, `authz.denied`, `cursor.invalid`, `query.bad_filter`, `filter.unknown_field`).
+`forbidden.field`, `authz.denied`, `cursor.invalid`, `query.bad_filter`, `filter.unknown_field`; authoring tools add `app.not_found`, `model.not_found`,
+`app.apply_requires_operator`, `app.destructive_change`, `app.destructive_other_app`, `definition.app_missing`, `definition.bad_file_name`,
+`definition.file_too_large`, `definition.too_many_files`, `definition.bundle_too_large`, see `AI-AGENTS.md`).
 Unknown field names answer with a "did you mean" hint. A record hidden by a row scope answers 404.
 
 The same capabilities are reachable through the generic door `POST /api/v1/t/{slug}/cap/{id}`.

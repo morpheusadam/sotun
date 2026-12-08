@@ -46,3 +46,19 @@ Next: M2-M7 in parallel, see ROADMAP.md.
 - 2026-12-08 M7 packaging + docs: release profile, systemd system and user units, `packaging/install.sh`, Containerfile, compose.yaml, kube.yaml, entrypoint, new env vars `SOTUN_DB_POOL_MAX` / `SOTUN_REQUEST_TIMEOUT_SECS` / `SOTUN_BODY_LIMIT_BYTES`, `docs/performance.md` (measured with `ab`), and the full doc set in English and Persian (`docs/*.md`, `docs/fa/*.md`, `README.fa.md`, `llms.txt`). Decisions D-M7P-01..12. NOT verified: the container image was never built and compose/kube never started (the node and rust base images would not download through the proxy); only `--locked` build, `sh -n`, and YAML parse were checked. Known gaps: `sotun doctor` does not check roles or RLS; no login rate limit; no TLS in the binary; POST capability list is slower than the REST list (cause not found); `plan --fresh` needs the repo as cwd. Gotcha: `tools/setup_db.sh` resets the dev role passwords on every run, including from a copy of the repo.
 - 2026-12-08 Review fixes (D-M8-01 to D-M8-11): owner-role guard, operator CLI (`sotun operator grant|revoke|list`), login/signup rate limits and Argon2 cap, workspace quota, job panic and stale-job recovery, loud stored-computed failures, exact decimal JSON numbers, `sotun.audit.list`, web calendar, reports, notifications, members and import/export screens. Not built: the M8 pillars in ROADMAP.md.
 - 2026-12-08 Parent links, roll-ups and `ref_where` (D-M8-13): 180 Rust tests passed, 0 failed (`tools/test_db.sh cargo test --workspace -j 4`; 18 new: 13 validator, 5 database); `cargo clippy --workspace --all-targets -j 4 -- -D warnings` clean.
+
+## M8 ai-app (app-from-prompt via MCP), branch `m8/ai-app`
+
+An AI agent can now create and evolve an app through MCP, REST or CLI. Sotun still makes no model call (D-M8-ai-app-2).
+
+| Piece | State |
+|---|---|
+| Tools | `sotun.app.list`, `sotun.app.describe`, `sotun.model.list`, `sotun.model.describe` (any signed-in member); `sotun.app.source`, `sotun.app.draft`, `sotun.app.apply` (tenant owner/admin). Code: `crates/sotun-server/src/authoring.rs` |
+| Draft | Validates a `files` bundle in memory with the folder loader's code (`sotun_model::load_app_files`, new `read_app_files`), writes nothing, returns every error with `path` and `hint`, and a semantic `change` against the installed version; cross-app references are checked against a candidate catalog |
+| Apply | Dry run by default (DDL plan from `PgStore::plan_tenant`); real apply is operator-only, refuses destructive plans without `allow_destructive`, keeps the old folder in `.history/`, migrates the calling workspace, writes an audit row, answers `restart_required` |
+| Docs | `docs/AI-AGENTS.md` (workflow, tools, errors, prompt template, YAML cheat sheet) and `docs/fa/AI-AGENTS.md`; `agent-guide.md`, `llms.txt`, MCP `instructions`, `api.md` error list and both README indexes updated |
+| Decisions | D-M8-ai-app-1 to 11 in DECISIONS.md |
+| Rust tests | 179 passed, 0 failed (`tools/test_db.sh cargo test --workspace -j 4`, DB tests ran, none skipped); the new ones are `tests/ai_app.rs` (13, through `tools/call`) and one in `sotun-model/tests/loader_files.rs` |
+| Format and lint | `cargo fmt --all --check` and `cargo clippy --workspace --all-targets -j 4 -- -D warnings` clean |
+
+Not built: hot reload of a new definition (needs a restart, belongs to the `dev` pillar), a web screen to review a draft, applying to every workspace in one call (others migrate on first use), localized error messages. The web suite was not run for this branch (no web change).

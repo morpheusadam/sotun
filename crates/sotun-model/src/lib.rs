@@ -23,7 +23,7 @@ pub use behaviour::{
 pub use cron::Cron;
 pub use expr::Expr;
 pub use filter::{Filter, Op};
-pub use loader::{load_app, norm};
+pub use loader::{load_app, load_app_files, norm, read_app_files};
 pub use types::{
     AppDef, CheckDef, FieldDef, FieldType, I18n, IndexDef, ModelDef, OnDelete, ParentDef, RESERVED,
     RefTarget, RollupDef, STANDARD_VERBS, ViewDef, ViewKind, ViewSection, system_column_type,

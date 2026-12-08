@@ -9,6 +9,7 @@ Capabilities are named `<app>.<model>.<verb>` (MCP tool names replace `.` with `
 - [Getting started](docs/getting-started.md): build, database, first call
 - [Writing an app](docs/writing-an-app.md): tutorial with a library app
 - [Usage](docs/usage.md): REST, MCP and CLI examples
+- [Building apps with an AI agent](docs/AI-AGENTS.md): draft and apply apps through MCP, prompt template
 
 ## Reference
 - [Definition reference](docs/definition-reference.md): every YAML key
@@ -27,4 +28,4 @@ Capabilities are named `<app>.<model>.<verb>` (MCP tool names replace `.` with `
 - [AGENTS.md](AGENTS.md), [Agent guide](docs/agent-guide.md), [Framework rules](docs/framework-rules.md)
 
 ## Persian
-- [README.fa.md](README.fa.md), [docs/fa/README.md](docs/fa/README.md)
+- [README.fa.md](README.fa.md), [docs/fa/README.md](docs/fa/README.md), [docs/fa/AI-AGENTS.md](docs/fa/AI-AGENTS.md)
