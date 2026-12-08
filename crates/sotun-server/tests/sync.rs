@@ -1269,3 +1269,51 @@ async fn clock_columns_compare_bytewise_like_the_rust_clock() {
     assert!(lt);
     assert!(hlc(1, 0).replace("dev1", "Zed") < hlc(1, 0).replace("dev1", "alpha"));
 }
+
+#[tokio::test]
+async fn pull_does_not_tell_a_scoped_member_of_deletes_outside_their_scope() {
+    let Some(h) = harness!() else { return };
+    let owner = h.actor("sync-scoped-del").await;
+    // `shop.mine` may read only the customers it created; `member` reads every customer
+    let mine = h.member(&owner, "mine", &["shop.mine"]).await;
+    let wide = h.member(&owner, "wide", &["member"]).await;
+    let theirs = h
+        .create_ok(
+            &owner,
+            "customer",
+            json!({ "name": "Foreign", "email": email("foreign") }),
+        )
+        .await;
+    let foreign = theirs["id"].as_str().unwrap().to_string();
+    let r = push1(
+        &h,
+        &owner,
+        op("sd-1", "customer", &foreign, "delete", &hlc(now_ms() + 1_000, 0), json!({})),
+    )
+    .await;
+    assert_eq!(r["status"], "applied", "{r}");
+    let own = h
+        .create_ok(
+            &mine,
+            "customer",
+            json!({ "name": "Own", "email": email("own") }),
+        )
+        .await;
+
+    let page = pull(&h, &mine, 0, 100).await;
+    let ch = changes_of(&page);
+    assert!(
+        !ch.iter().any(|c| c["id"] == json!(foreign)),
+        "a delete outside the caller's scope leaked: {page}"
+    );
+    assert!(ch.iter().any(|c| c["id"] == own["id"]), "{page}");
+    assert_eq!(page["cursor"], page["head"]);
+
+    // a caller without a row scope still hears of the delete
+    let ch = changes_of(&pull(&h, &wide, 0, 100).await);
+    assert!(
+        ch.iter()
+            .any(|c| c["id"] == json!(foreign) && c["op"] == "delete"),
+        "{ch:?}"
+    );
+}
