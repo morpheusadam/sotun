@@ -319,6 +319,41 @@ async fn last_used_at_is_written_at_most_every_five_minutes() {
     assert!(read().await.unwrap() > stale, "a stale value is refreshed");
 }
 
+#[tokio::test]
+async fn a_sessions_last_seen_is_written_at_most_every_five_minutes() {
+    let Some(h) = harness!() else { return };
+    let a = h.actor("lsa").await;
+    let sess = session(&h, a.user_id).await;
+    let read = || async {
+        let (t,): (f64,) = sqlx::query_as(
+            "select extract(epoch from last_seen_at)::float8 from sotun.sessions where user_id = $1 order by created_at desc limit 1",
+        )
+        .bind(a.user_id)
+        .fetch_one(&h.owner)
+        .await
+        .unwrap();
+        t
+    };
+    sqlx::query(
+        "update sotun.sessions set last_seen_at = now() - interval '10 minutes' where user_id = $1",
+    )
+    .bind(a.user_id)
+    .execute(&h.owner)
+    .await
+    .unwrap();
+    let stale = read().await;
+    sotun_auth::service::resolve_bearer(&h.pool, &sess)
+        .await
+        .expect("first lookup");
+    let first = read().await;
+    assert!(first > stale, "a stale value is refreshed");
+    tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+    sotun_auth::service::resolve_bearer(&h.pool, &sess)
+        .await
+        .expect("second lookup still authenticates");
+    assert_eq!(read().await, first, "no second write within 5 minutes");
+}
+
 // ---- kernel-level checks (no database): the pin and the admin tier hold whatever door built
 // the principal ----
 

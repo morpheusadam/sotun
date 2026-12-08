@@ -308,7 +308,14 @@ async fn lookup(pool: &PgPool, value: &str, via: AuthVia) -> Result<AuthUser> {
         .ok_or_else(Error::unauthorized)?
     } else {
         let (uid,): (Uuid,) = sqlx::query_as(
-            "update sotun.sessions set last_seen_at = now() where id_hash = $1 and expires_at > now() returning user_id",
+            "with s as (
+                 select id_hash, user_id from sotun.sessions where id_hash = $1 and expires_at > now()
+             ), u as (
+                 update sotun.sessions set last_seen_at = now()
+                 where id_hash in (select id_hash from s)
+                   and last_seen_at < now() - interval '5 minutes'
+             )
+             select user_id from s",
         )
         .bind(&hash[..])
         .fetch_optional(pool)
