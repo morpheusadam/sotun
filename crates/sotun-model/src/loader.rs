@@ -132,21 +132,25 @@ fn load_modules(app: &mut AppDef, dir: &Path, base: &str, errs: &mut Vec<FieldEr
         }
         let at = format!("{base}/plugins/{k}.yaml/module");
         let file = dir.join("plugins").join(&p.module);
-        match std::fs::metadata(&file) {
-            Ok(m) if m.len() > MAX_MODULE_BYTES => errs.push(FieldError::new(
+        match read_module(dir, &file) {
+            Ok(bytes) => p.wasm = Some(std::sync::Arc::new(bytes)),
+            Err(ModuleError::TooLarge) => errs.push(FieldError::new(
                 at,
                 "plugin.module_too_large",
                 format!(
-                    "`{}` is {} bytes; the limit is {MAX_MODULE_BYTES}",
-                    p.module,
-                    m.len()
+                    "`{}` is over the limit of {MAX_MODULE_BYTES} bytes",
+                    p.module
                 ),
             )),
-            Ok(_) => match std::fs::read(&file) {
-                Ok(bytes) => p.wasm = Some(std::sync::Arc::new(bytes)),
-                Err(e) => errs.push(FieldError::new(at, "definition.read_failed", e.to_string())),
-            },
-            Err(e) => errs.push(
+            Err(ModuleError::Outside) => errs.push(
+                FieldError::new(
+                    at,
+                    "plugin.module_invalid_path",
+                    format!("`{}` resolves outside the app's plugins/ folder", p.module),
+                )
+                .hint("a symlink may not point out of plugins/"),
+            ),
+            Err(ModuleError::Missing(e)) => errs.push(
                 FieldError::new(
                     at,
                     "plugin.module_missing",
@@ -157,7 +161,34 @@ fn load_modules(app: &mut AppDef, dir: &Path, base: &str, errs: &mut Vec<FieldEr
         }
     }
 }
-
+enum ModuleError {
+    TooLarge,
+    Outside,
+    Missing(std::io::Error),
+}
+/// Read one module file. It must resolve (symlinks followed) to a place inside the app's
+/// `plugins/` folder, and at most `MAX_MODULE_BYTES + 1` bytes are ever read from the opened file,
+/// so a file that grows between a size check and the read cannot exhaust memory.
+fn read_module(dir: &Path, file: &Path) -> std::result::Result<Vec<u8>, ModuleError> {
+    use std::io::Read;
+    let root = dir
+        .join("plugins")
+        .canonicalize()
+        .map_err(ModuleError::Missing)?;
+    let real = file.canonicalize().map_err(ModuleError::Missing)?;
+    if !real.starts_with(&root) || !real.is_file() {
+        return Err(ModuleError::Outside);
+    }
+    let f = std::fs::File::open(&real).map_err(ModuleError::Missing)?;
+    let mut bytes = Vec::new();
+    f.take(MAX_MODULE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(ModuleError::Missing)?;
+    if bytes.len() as u64 > MAX_MODULE_BYTES {
+        return Err(ModuleError::TooLarge);
+    }
+    Ok(bytes)
+}
 /// Move file-based definitions into the app; a key that is also defined inline is an error.
 fn merge<T>(
     into: &mut IndexMap<String, T>,

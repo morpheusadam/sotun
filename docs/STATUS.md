@@ -60,7 +60,7 @@ Branch `m8/wasm`: sandboxed WASM plugin hooks (decisions D-M8-wasm-1..10, guide 
 Covered end to end: before hooks that refuse (field error path, catalogue message, `plugin.rejected`), set a field, merge on update, `read_record` limits and access, delete/restore and workflow-transition hooks, trap, fuel and timeout (`plugin.failed` or skipped), after hooks, real import, start-up and `sotun validate` rejecting a bad module, and the model/runtime ceilings staying equal.
 
 Not verified or not built:
-- The native (Cranelift) backend `SOTUN_WASM_BACKEND=native` is not exercised by any test; the default interpreter is.
+- The native (Cranelift) backend `SOTUN_WASM_BACKEND=native` is covered by one runtime test (`native_backend_agrees`: a hook result and fuel exhaustion match the interpreter), but the server suite and the adversarial tests run on the interpreter only.
 - Plugin-defined new capabilities (REST/MCP/CLI actions) are not built; only workflow transitions carry hooks.
 - The API error message is English only; a dry-run import does not run hooks.
 - `docs/ROADMAP.md` and `docs/VISION.md` still list WASM as an open M8 pillar.

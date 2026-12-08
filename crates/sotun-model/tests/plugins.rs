@@ -274,6 +274,54 @@ fn the_loader_reads_plugin_files_and_module_bytes() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+#[cfg(unix)]
+#[test]
+fn a_module_symlink_cannot_leave_the_plugins_folder() {
+    let root = std::env::temp_dir().join(format!("sotun-plug-link-{}", std::process::id()));
+    let app_dir = root.join("shop");
+    let _ = std::fs::remove_dir_all(&root);
+    copy_dir(&common::fixtures().join("shop"), &app_dir);
+    std::fs::create_dir_all(app_dir.join("plugins")).unwrap();
+    std::fs::write(app_dir.join("plugins/guard.yaml"), GOOD).unwrap();
+    // a file outside plugins/ that a symlink inside it points at
+    std::fs::write(root.join("secret.wat"), "(module)").unwrap();
+    std::os::unix::fs::symlink(root.join("secret.wat"), app_dir.join("plugins/guard.wat")).unwrap();
+    let err = sotun_model::load_app(&app_dir).expect_err("escapes the folder");
+    assert!(
+        err.errors
+            .iter()
+            .any(|e| e.code == "plugin.module_invalid_path"
+                && e.path.ends_with("plugins/guard.yaml/module")),
+        "{:?}",
+        err.errors
+    );
+    // a symlink that stays inside plugins/ is fine
+    std::fs::remove_file(app_dir.join("plugins/guard.wat")).unwrap();
+    std::fs::write(app_dir.join("plugins/real.wat"), "(module)").unwrap();
+    std::os::unix::fs::symlink("real.wat", app_dir.join("plugins/guard.wat")).unwrap();
+    sotun_model::load_app(&app_dir).expect("an inside link loads");
+    let _ = std::fs::remove_dir_all(&root);
+}
+#[test]
+fn an_oversized_module_is_refused_without_reading_it_all() {
+    let root = std::env::temp_dir().join(format!("sotun-plug-big-{}", std::process::id()));
+    let app_dir = root.join("shop");
+    let _ = std::fs::remove_dir_all(&root);
+    copy_dir(&common::fixtures().join("shop"), &app_dir);
+    std::fs::create_dir_all(app_dir.join("plugins")).unwrap();
+    std::fs::write(app_dir.join("plugins/guard.yaml"), GOOD).unwrap();
+    let big = vec![b' '; sotun_model::plugin::MAX_MODULE_BYTES as usize + 1];
+    std::fs::write(app_dir.join("plugins/guard.wat"), big).unwrap();
+    let err = sotun_model::load_app(&app_dir).expect_err("too large");
+    assert!(
+        err.errors
+            .iter()
+            .any(|e| e.code == "plugin.module_too_large"),
+        "{:?}",
+        err.errors
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
 fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
     std::fs::create_dir_all(to).unwrap();
     for e in std::fs::read_dir(from).unwrap() {

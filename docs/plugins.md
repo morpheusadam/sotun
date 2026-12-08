@@ -30,7 +30,7 @@ hooks:
 
 | Key | Meaning |
 |---|---|
-| `module` | Module file, `.wasm` (binary) or `.wat` (text). Read when the app loads and embedded; no path tricks (`..`, absolute paths) are accepted. |
+| `module` | Module file, `.wasm` (binary) or `.wat` (text). Read when the app loads and embedded; no path tricks (`..`, absolute paths) are accepted, and a symlink must stay inside `plugins/` (`plugin.module_invalid_path`). |
 | `reads` | Models the guest may read. Same app only. Empty means `read_record` always answers "denied". |
 | `errors` | Error codes the guest may raise, with translations. A code must be `plugin.` plus lower-case letters, digits, `_` or `.` (at most 64 characters). |
 | `hooks[].model` | A model of this app. |

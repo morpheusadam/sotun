@@ -468,3 +468,44 @@ fn the_model_ceilings_match_the_runtime_ceilings() {
     );
     assert_eq!(m::MAX_READS, sotun_wasm::MAX_READS);
 }
+#[tokio::test]
+async fn read_record_never_crosses_a_tenant_boundary() {
+    let Some(h) = plug!() else { return };
+    let owner = h.actor("pgtenanta").await;
+    let staff = h
+        .member(&owner, "staff", &["member", "plugdemo.staff"])
+        .await;
+    let other = h.actor("pgtenantb").await;
+    let other_staff = h
+        .member(&other, "staff", &["member", "plugdemo.staff"])
+        .await;
+    // a product that belongs to the other tenant, and a valid id from the point of view of tenant A
+    let foreign = ok(&h, &other_staff, "product", json!({ "name": "Theirs" })).await;
+    let item = ok(&h, &staff, "item", json!({ "name": "snoop" })).await;
+    let (s, e) = patch(
+        &h,
+        &staff,
+        "item",
+        &item,
+        json!({ "probe": "product", "target": foreign["id"] }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{e}");
+    let code = first_error(&e)["code"].clone();
+    assert!(
+        code == "plugin.not_found" || code == "plugin.denied",
+        "a foreign record must look absent or denied, got {e}"
+    );
+    // the same read inside the owning tenant works, so the refusal above is about isolation
+    let own = ok(&h, &other_staff, "item", json!({ "name": "own" })).await;
+    let (s, v) = patch(
+        &h,
+        &other_staff,
+        "item",
+        &own,
+        json!({ "probe": "product", "target": foreign["id"] }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["note"], "read ok");
+}
