@@ -115,7 +115,10 @@ async fn finished_jobs_are_purged_after_the_retention_period() {
 
     let (jobs, _) = Worker::new(h.pool.clone()).purge().await.expect("purge");
     assert!(jobs >= 1);
-    assert!(row(&h.pool, old).await.is_none(), "old finished job removed");
+    assert!(
+        row(&h.pool, old).await.is_none(),
+        "old finished job removed"
+    );
     assert!(row(&h.pool, recent).await.is_some(), "recent one kept");
     assert!(row(&h.pool, queued).await.is_some(), "unfinished one kept");
 }

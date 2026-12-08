@@ -352,7 +352,9 @@ async fn concurrent_lines_sum_exactly_and_one_of_two_same_version_updates_wins()
     let Some(h) = harness!() else { return };
     let a = h.actor("concur").await;
     let e = id(&post_ok(&h, &a, "entry", json!({ "memo": "C1" })).await);
-    let amounts = ["1.01", "2.02", "3.03", "4.04", "5.05", "6.06", "7.07", "8.08"];
+    let amounts = [
+        "1.01", "2.02", "3.03", "4.04", "5.05", "6.06", "7.07", "8.08",
+    ];
     let created = futures_util::future::join_all(
         amounts
             .iter()

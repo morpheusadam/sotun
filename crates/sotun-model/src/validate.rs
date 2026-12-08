@@ -9,8 +9,8 @@ use sotun_types::{Error, FieldError, Result, is_valid_key};
 
 use crate::filter::Filter;
 use crate::types::{
-    AppDef, FieldDef, FieldType, I18n, ModelDef, RESERVED, RESERVED_APP_KEYS, RefTarget, STANDARD_VERBS, ViewDef,
-    ViewKind, system_column_type,
+    AppDef, FieldDef, FieldType, I18n, ModelDef, RESERVED, RESERVED_APP_KEYS, RefTarget,
+    STANDARD_VERBS, ViewDef, ViewKind, system_column_type,
 };
 use crate::util::{decimal_shape, is_date, is_datetime, is_semver, suggest};
 

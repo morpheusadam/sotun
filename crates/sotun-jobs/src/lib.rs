@@ -227,7 +227,11 @@ impl Worker {
                     match self.purge().await {
                         Ok((0, 0)) => {}
                         Ok((jobs, sessions)) => {
-                            tracing::info!(jobs, sessions, "purged finished jobs and expired sessions")
+                            tracing::info!(
+                                jobs,
+                                sessions,
+                                "purged finished jobs and expired sessions"
+                            )
                         }
                         Err(e) => tracing::error!(error = %e, "job/session purge failed"),
                     }

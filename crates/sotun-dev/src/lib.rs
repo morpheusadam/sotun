@@ -140,8 +140,7 @@ pub fn guard_with(
     }
     // dev migrates, so it needs the owner role: say which variable is missing (API-5)
     let owner = cfg.require_owner_url()?;
-    if !allow_remote_db && !(db_url_is_local(&cfg.database_url) && db_url_is_local(owner))
-    {
+    if !allow_remote_db && !(db_url_is_local(&cfg.database_url) && db_url_is_local(owner)) {
         return Err(Error::forbidden("dev.remote_database").detail(
             "`sotun dev` creates a user with a published password, so it only runs against a database on this machine (localhost, a loopback address or a unix socket); set SOTUN_DEV_ALLOW_REMOTE_DB=1 if you really mean to use this one",
         ));

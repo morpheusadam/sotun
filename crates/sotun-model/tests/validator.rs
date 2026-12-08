@@ -263,6 +263,10 @@ fn fulltext_must_name_real_text_fields_once() {
 fn platform_names_and_route_segments_are_reserved_app_keys() {
     // API-2: an app called `files` or `members` would be hidden behind the platform's own routes
     for key in sotun_model::RESERVED_APP_KEYS {
-        expect_code("app: shop", &format!("app: {key}"), "definition.reserved_app");
+        expect_code(
+            "app: shop",
+            &format!("app: {key}"),
+            "definition.reserved_app",
+        );
     }
 }
