@@ -133,15 +133,24 @@ Read `docs/agent-guide.md` (also served as `sotun://docs/agent-guide`): it is wr
 ## CLI
 
 ```text
-sotun serve | migrate | doctor            run and maintain the server
+sotun serve                               run the HTTP server (SOTUN_* env / .env)
+sotun dev <path> [--bind addr] [--web dir] [--lang en|fa] [--poll]
+                                          run an app folder and apply every save live (loopback, not prod)
+sotun migrate [--tenant uuid] [--allow-destructive] [--platform-only]
+                                          platform migrations, app tables, open provisioning requests
+sotun provisioner [--once]                create the model schemas `serve` asked for (owner URL)
+sotun doctor                              check config, database and loaded apps
 sotun validate [dir]                      check app definitions, every problem at once
-sotun new <app>                           scaffold an app folder
+sotun new <app> [--dir apps]              scaffold an app folder
 sotun plan [--tenant uuid | --fresh]      print the DDL a migration would run
 sotun gen openapi [-o file]               OpenAPI without a database
 sotun caps                                list capabilities
-sotun call <capability> [--tenant t] --json '{...}'
+sotun call <capability> ['{...}' | - | @file] [--data '{...}'] [--tenant t] [--idempotency-key k]
+                                          call one capability (input from an argument, stdin or a file)
 sotun login --email you@x.com             prints a session token (password: SOTUN_PASSWORD or --password-stdin)
 sotun token create|list|revoke            API tokens
+sotun operator grant|revoke <email> | list
+                                          platform operators (local database only)
 sotun mcp [--tenant ...]                  MCP over stdio
 ```
 

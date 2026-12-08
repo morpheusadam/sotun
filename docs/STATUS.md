@@ -172,6 +172,37 @@ Carried over from M7, still open:
 
 Open security findings from the 2026-12-08 review (SEC-1..14) are handled on separate `sec/*` branches and are not part of this state.
 
+### Final review fixes (2026-12-08, `Review-Final-2026-12-08.md`, D-REV-1..10)
+
+| Id | Status |
+|---|---|
+| ARC-3 | already fixed (D-M8-INT-1: `carry_modules`, test `install_carries_plugin_modules_over_but_never_an_outside_file`) |
+| API-1 | already fixed (D-SEC-21: `app.apply_needs_owner`) |
+| COR-1 | fixed: timed-out handler aborted and awaited (D-REV-1, `tests/jobs.rs`) |
+| COR-2 | fixed: stale jobs fail at `max_attempts` (D-REV-1, `tests/jobs.rs`) |
+| COR-4 | fixed: stable notification id across retries (D-REV-2) |
+| COR-5 | fixed: Vixie day-of-month/day-of-week semantics (D-REV-3, cron tests) |
+| ARC-6 | fixed: roll-up and inherited changes reach the sync log (D-REV-4, link test) |
+| ARC-9 | fixed in packaging (D-REV-10); moving `SOTUN_WASM_*`/`SOTUN_FILES_*` into `Config` skipped (redesign of two readers) |
+| PER-1 | fixed: scheduler memo + `jobs_slot_idx` (D-REV-2) |
+| PER-4 | fixed: `audit_tenant_id_idx` (D-REV-1) |
+| PER-5 | fixed with COR-1 |
+| PER-6 | fixed: `resync` event on lag (D-REV-5) |
+| PER-7 | partial: lag handled by PER-6; batching or caching the per-event visibility read skipped (redesign of the realtime fan-out) |
+| PER-8 | fixed: per-tenant migrate gate + semaphore (D-REV-9) |
+| PER-9 | fixed for jobs and sessions (D-REV-1); audit retention skipped (`audit_log` is append-only by design) |
+| TES-1 | fixed: DB tests fail closed (D-REV-8); a CI workflow file is not added |
+| TES-5 | fixed: concurrent line inserts and same-version updates test (`tests/link.rs`) |
+| API-2 | fixed: `definition.reserved_app` (D-REV-6) |
+| API-5 | fixed: `sotun dev` names the missing owner URL (D-REV-7) |
+| API-7 | fixed: CLI list in `docs/usage.md` matches the binary |
+| ARC-8 | skipped: hiding delete tombstones outside the caller's row scope needs a scope key in `sync_changes` (sync log redesign) |
+| PER-2 | skipped: bounding EventBus tasks needs a queue/worker redesign |
+| PER-3 | skipped: a default-sort index changes DDL generation for every tenant schema (planner change + migration of existing tenants) |
+| PER-12 | skipped: background import needs a durable job with progress (redesign) |
+| API-4 | skipped: `/files` and `/_sync` in OpenAPI need real schemas and a route-coverage test (separate change) |
+| API-6 | skipped: changing paging/idempotency conventions of files/sync breaks existing clients |
+
 ## M7 final verified state (2026-12-08, before M8)
 
 | Check | Result | How |
