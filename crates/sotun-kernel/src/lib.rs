@@ -416,6 +416,26 @@ impl Kernel {
         let (desc, h) = self.inner.caps.get(id).ok_or_else(|| {
             Error::not_found("kernel.unknown_capability").detail(format!("no capability `{id}`"))
         })?;
+        Self::admit(&ctx, id, desc)?;
+        self.inner.authorizer.authorize(&ctx, desc)?;
+        let span =
+            tracing::info_span!("cap", id = %id, door = ctx.door.as_str(), rid = %ctx.request_id);
+        tracing::Instrument::instrument(h(ctx, input), span).await
+    }
+
+    /// The door and authorization checks of [`Kernel::execute`] without running the handler:
+    /// may this caller run `id` at all? Row scopes and field masks stay with the handler.
+    pub fn check_access(&self, ctx: &Ctx, id: &str) -> Result<()> {
+        let (desc, _) = self.inner.caps.get(id).ok_or_else(|| {
+            Error::not_found("kernel.unknown_capability").detail(format!("no capability `{id}`"))
+        })?;
+        Self::admit(ctx, id, desc)?;
+        self.inner.authorizer.authorize(ctx, desc)
+    }
+
+    /// The gates in front of the authorizer, shared by [`Kernel::execute`] and
+    /// [`Kernel::check_access`]: door, workspace pin, admin tier, active workspace.
+    fn admit(ctx: &Ctx, id: &str, desc: &CapabilityDescriptor) -> Result<()> {
         if !desc.exposed_on(ctx.door) {
             return Err(Error::forbidden("kernel.door_not_allowed")
                 .detail(format!("`{id}` is not exposed on {}", ctx.door.as_str())));
@@ -443,23 +463,7 @@ impl Kernel {
             return Err(Error::bad_request("tenant.required")
                 .detail("this capability needs an active workspace"));
         }
-        self.inner.authorizer.authorize(&ctx, desc)?;
-        let span =
-            tracing::info_span!("cap", id = %id, door = ctx.door.as_str(), rid = %ctx.request_id);
-        tracing::Instrument::instrument(h(ctx, input), span).await
-    }
-
-    /// The door and authorization checks of [`Kernel::execute`] without running the handler:
-    /// may this caller run `id` at all? Row scopes and field masks stay with the handler.
-    pub fn check_access(&self, ctx: &Ctx, id: &str) -> Result<()> {
-        let (desc, _) = self.inner.caps.get(id).ok_or_else(|| {
-            Error::not_found("kernel.unknown_capability").detail(format!("no capability `{id}`"))
-        })?;
-        if !desc.exposed_on(ctx.door) {
-            return Err(Error::forbidden("kernel.door_not_allowed")
-                .detail(format!("`{id}` is not exposed on {}", ctx.door.as_str())));
-        }
-        self.inner.authorizer.authorize(ctx, desc)
+        Ok(())
     }
 
     pub fn capability(&self, id: &str) -> Option<&CapabilityDescriptor> {
@@ -507,5 +511,107 @@ impl Kernel {
             m.entry(d.owner.clone()).or_default().push(d.id.clone());
         }
         m
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sotun_types::Principal;
+    use uuid::Uuid;
+
+    struct Caps;
+    impl Plugin for Caps {
+        fn manifest(&self) -> Manifest {
+            Manifest {
+                id: "t".into(),
+                version: "0".into(),
+                title: "test".into(),
+                depends_on: vec![],
+            }
+        }
+        fn build(&self, r: &mut Registrar) -> Result<()> {
+            for (id, tier, tenant_scoped) in [
+                ("t.thing.purge", Tier::Admin, true),
+                ("t.thing.list", Tier::Read, true),
+                ("t.global.list", Tier::Read, false),
+            ] {
+                r.capability(
+                    CapabilityDescriptor {
+                        id: id.into(),
+                        kind: CapKind::Query,
+                        tier,
+                        title: id.into(),
+                        description: String::new(),
+                        input_schema: Value::Null,
+                        output_schema: Value::Null,
+                        expose: vec![Door::Http],
+                        idempotent: true,
+                        tenant_scoped,
+                        owner: String::new(),
+                    },
+                    handler(|_, v| async move { Ok(v) }),
+                );
+            }
+            Ok(())
+        }
+    }
+
+    fn kernel() -> Kernel {
+        Kernel::builder()
+            .plugin(Caps)
+            .authorizer(AllowAll)
+            .build()
+            .unwrap()
+    }
+
+    fn member(tenant: Option<Uuid>) -> Principal {
+        Principal {
+            user_id: Some(Uuid::new_v4()),
+            tenant_id: tenant,
+            roles: vec!["member".into()],
+            ..Default::default()
+        }
+    }
+
+    fn code(r: Result<()>) -> String {
+        r.err().map(|e| e.code.to_string()).unwrap_or_default()
+    }
+
+    /// `check_access` answers exactly as `execute` would before the handler (SEC-2 / SEC-5b).
+    #[test]
+    fn check_access_applies_the_same_gates_as_execute() {
+        let k = kernel();
+        let t = Some(Uuid::new_v4());
+        let ctx = |p: Principal| Ctx::new(&k, p, Door::Http);
+
+        // admin tier needs a workspace admin, whatever the authorizer says
+        assert_eq!(
+            code(k.check_access(&ctx(member(t)), "t.thing.purge")),
+            "authz.admin_required"
+        );
+        let mut admin = member(t);
+        admin.roles = vec!["admin".into()];
+        assert!(k.check_access(&ctx(admin), "t.thing.purge").is_ok());
+
+        // a tenant-scoped capability needs an active workspace
+        assert_eq!(
+            code(k.check_access(&ctx(member(None)), "t.thing.list")),
+            "tenant.required"
+        );
+
+        // a pinned token stays in its workspace and off global capabilities
+        let mut pinned = member(t);
+        pinned.pinned_tenant = Some(Uuid::new_v4());
+        assert_eq!(
+            code(k.check_access(&ctx(pinned.clone()), "t.thing.list")),
+            "auth.token_pinned"
+        );
+        pinned.pinned_tenant = t;
+        assert!(k.check_access(&ctx(pinned.clone()), "t.thing.list").is_ok());
+        assert_eq!(
+            code(k.check_access(&ctx(pinned), "t.global.list")),
+            "auth.token_pinned"
+        );
     }
 }

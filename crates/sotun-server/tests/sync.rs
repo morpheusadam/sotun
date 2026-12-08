@@ -1288,7 +1288,14 @@ async fn pull_does_not_tell_a_scoped_member_of_deletes_outside_their_scope() {
     let r = push1(
         &h,
         &owner,
-        op("sd-1", "customer", &foreign, "delete", &hlc(now_ms() + 1_000, 0), json!({})),
+        op(
+            "sd-1",
+            "customer",
+            &foreign,
+            "delete",
+            &hlc(now_ms() + 1_000, 0),
+            json!({}),
+        ),
     )
     .await;
     assert_eq!(r["status"], "applied", "{r}");
