@@ -238,7 +238,7 @@ pub fn load_app_dirs(dirs: &[std::path::PathBuf]) -> Result<(Vec<sotun_model::Ap
 /// An app's policy file may only name its own capabilities (`<app>.*`). A rule such as
 /// `capabilities: ["*"]` or `["sotun.*"]` would otherwise let an installed app grant platform
 /// or other apps' capabilities to its roles (the rules are merged into one global set).
-fn lint_app_policies(app: &str, set: &PolicySet, file: &str) -> Result<()> {
+pub(crate) fn lint_app_policies(app: &str, set: &PolicySet, file: &str) -> Result<()> {
     let mut errs = vec![];
     for (kind, rules) in [("permit", &set.permit), ("forbid", &set.forbid)] {
         for (i, r) in rules.iter().enumerate() {

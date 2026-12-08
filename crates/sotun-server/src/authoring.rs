@@ -503,8 +503,13 @@ fn check(ctx: &Ctx, files: &BTreeMap<String, String>) -> Result<Checked> {
     }
     // `policies.yaml` is merged into the instance's policy set at start-up; a file that the
     // policy parser rejects would stop the server from booting after the apply.
+    // The same check the boot loader runs: a pattern outside `<app>.*` would be merged into the
+    // instance-wide set (granting platform or other apps' capabilities) and, once on disk, stops
+    // the next start (D-SEC-20).
     if let Some(src) = files.get("policies.yaml") {
-        PolicySet::from_yaml(src, &format!("apps/{}/policies.yaml", app.app))?;
+        let file = format!("apps/{}/policies.yaml", app.app);
+        let set = PolicySet::from_yaml(src, &file)?;
+        crate::lint_app_policies(&app.app, &set, &file)?;
     }
     let installed = installed(ctx)?;
     let previous = installed.iter().find(|a| a.app == app.app).cloned();
@@ -512,44 +517,14 @@ fn check(ctx: &Ctx, files: &BTreeMap<String, String>) -> Result<Checked> {
     catalog.push(app.clone());
     catalog.sort_by(|a, b| a.app.cmp(&b.app));
     validate_apps(&catalog)?;
-    let warnings = policy_warnings(&app);
+    // Policies outside the app are refused above; nothing valid needs a review flag yet.
+    let warnings = vec![];
     Ok(Checked {
         app,
         previous,
         catalog,
         warnings,
     })
-}
-
-/// The rules of an app's `policies.yaml` are merged into the instance-wide policy set, so a
-/// pattern outside the app's own namespace (`*`, `sotun.*`, another app) widens access for the
-/// whole instance. That can be intended, but a reviewer must see it.
-fn policy_warnings(app: &AppDef) -> Vec<Value> {
-    let Some(root) = app.policies.as_ref().and_then(Value::as_object) else {
-        return vec![];
-    };
-    let own = format!("{}.", app.app);
-    let mut out = vec![];
-    for section in ["permit", "forbid"] {
-        let Some(rules) = root.get(section).and_then(Value::as_array) else {
-            continue;
-        };
-        for (i, rule) in rules.iter().enumerate() {
-            let caps = rule.get("capabilities").and_then(Value::as_array);
-            for (j, c) in caps.into_iter().flatten().enumerate() {
-                let Some(p) = c.as_str() else { continue };
-                if !p.starts_with(&own) {
-                    out.push(json!({
-                        "path": format!("apps/{}/policies.yaml/{section}/{i}/capabilities/{j}", app.app),
-                        "code": "policy.outside_app",
-                        "message": format!("`{p}` is not inside this app (`{}*`); policies are merged instance-wide, so this {section} rule reaches other apps", own),
-                        "hint": "scope the pattern to this app's own capabilities unless the wider reach is intended",
-                    }));
-                }
-            }
-        }
-    }
-    out
 }
 
 fn names(v: &Value) -> BTreeSet<String> {
@@ -832,10 +807,19 @@ async fn app_apply(ctx: &Ctx, input: &Value) -> Result<Value> {
     let key = c.app.app.clone();
     let cfg = ctx.resource::<Config>()?;
     let pool = ctx.resource::<PgPool>()?;
+    // `sotun serve` drops the owner credential (SEC-1). Planning and migrating both run as the
+    // owner role, so without it the tool says so before anything is touched instead of failing
+    // half way with a 500 (D-SEC-21).
+    let owner = cfg.owner_url().map(String::from);
+    if owner.is_none() {
+        return Err(Error::new(503, "app.apply_needs_owner").detail(
+            "this server holds no owner database credential (it runs without `SOTUN_SERVE_WITH_OWNER`), so it cannot plan or create the app's tables; nothing was written. `sotun.app.draft` still validates; install the folder and run `sotun plan` / `sotun migrate` with the owner role.",
+        ));
+    }
 
     let store = PgStore::new(
         (*pool).clone(),
-        Some(cfg.owner_database_url.clone()),
+        owner.clone(),
         c.catalog.clone(),
     );
     let plan = store.plan_tenant(tenant).await?;
@@ -906,7 +890,7 @@ async fn app_apply(ctx: &Ctx, input: &Value) -> Result<Value> {
 
     let migrated = match PgStore::new(
         (*pool).clone(),
-        Some(cfg.owner_database_url.clone()),
+        owner.clone(),
         c.catalog.clone(),
     )
     .migrate_tenant(tenant, allow_destructive)
@@ -1092,27 +1076,5 @@ mod tests {
         let left: Vec<_> = std::fs::read_dir(s.0.join(".staging")).unwrap().collect();
         assert!(left.is_empty(), "scratch folder removed: {left:?}");
         assert!(!s.0.join(".history").exists());
-    }
-
-    #[test]
-    fn policy_patterns_outside_the_app_are_flagged() {
-        let mut app: AppDef = serde_json::from_value(
-            json!({ "app": "crm", "version": "0.1.0", "title": { "en": "C" } }),
-        )
-        .unwrap();
-        app.policies = Some(json!({
-            "permit": [{ "roles": ["member"], "capabilities": ["crm.*.list", "*", "sotun.tenant.*"] }],
-            "forbid": [{ "roles": ["x"], "capabilities": ["shop.order.delete"] }],
-        }));
-        let w = policy_warnings(&app);
-        let paths: Vec<&str> = w.iter().map(|x| x["path"].as_str().unwrap()).collect();
-        assert_eq!(
-            paths,
-            [
-                "apps/crm/policies.yaml/permit/0/capabilities/1",
-                "apps/crm/policies.yaml/permit/0/capabilities/2",
-                "apps/crm/policies.yaml/forbid/0/capabilities/0",
-            ]
-        );
     }
 }
