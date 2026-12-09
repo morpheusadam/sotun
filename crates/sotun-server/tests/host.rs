@@ -9,7 +9,7 @@ fn host(policies: Vec<PluginPolicies>, required: Vec<String>) -> AppHost {
         policies,
         required_capabilities: required,
         forbid_wasm_plugins: true,
-        extend: Box::new(|b| b),
+        extend: Box::new(|b, _| Ok(b)),
     }
 }
 

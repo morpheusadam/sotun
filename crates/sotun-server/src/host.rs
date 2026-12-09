@@ -19,8 +19,16 @@ use sqlx::PgPool;
 
 use crate::{AppState, Limits, SystemPlugin, load_apps, router_with};
 
+/// What a kernel is built for: `Check` (validate, migrate, tests, importers: use fakes for
+/// anything that talks to the outside) or `Serve` (the real thing).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostMode {
+    Check,
+    Serve,
+}
+
 /// Adds the app's Rust plugins and resources to the kernel builder.
-pub type Extend = dyn Fn(KernelBuilder) -> KernelBuilder + Send + Sync;
+pub type Extend = dyn Fn(KernelBuilder, HostMode) -> Result<KernelBuilder> + Send + Sync;
 
 /// The policy rules of one Rust plugin crate.
 pub struct PluginPolicies {
@@ -102,6 +110,11 @@ impl AppHost {
 
     /// The full kernel: system and files plugins, one engine plugin per YAML app, then `extend`.
     pub fn build_kernel(&self, cfg: &Config, pool: &PgPool) -> Result<Kernel> {
+        self.build_kernel_for(cfg, pool, HostMode::Check)
+    }
+
+    /// [`Self::build_kernel`] for a given [`HostMode`].
+    pub fn build_kernel_for(&self, cfg: &Config, pool: &PgPool, mode: HostMode) -> Result<Kernel> {
         let (apps, policies) = self.load_definitions(cfg)?;
         let store = PgStore::new(
             pool.clone(),
@@ -126,7 +139,7 @@ impl AppHost {
         for app in apps {
             b = b.plugin(sotun_engine::AppPlugin::new(app));
         }
-        (self.extend)(b).build()
+        (self.extend)(b, mode)?.build()
     }
 
     /// Load every app and build the whole kernel without a database (the pool is lazy and never
@@ -218,7 +231,7 @@ impl AppHost {
         let cfg = crate::serve_config(cfg, with_owner)?;
         let limits = Limits::from_env();
         let pool = sotun_db::connect(&cfg.database_url, limits.db_pool_max).await?;
-        let kernel = self.build_kernel(&cfg, &pool)?;
+        let kernel = self.build_kernel_for(&cfg, &pool, HostMode::Serve)?;
         tracing::info!(
             capabilities = kernel.capabilities(Door::Internal).len(),
             plugins = kernel.manifests().len(),

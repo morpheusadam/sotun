@@ -264,7 +264,7 @@ Chosen by the builder (owner asked: pick the recommended option and log it).
 ## D-APP-HOST (2026-12-09): reusable server scaffold for apps with Rust plugins (closes portal G8)
 
 `sotun_server::host::AppHost` holds name, default apps folder, plugin policy files (optional
-`<prefix>.*` lint), required capabilities and an `extend` closure that adds the app's plugins and
+`<prefix>.*` lint), required capabilities and an `extend` closure (gets a `HostMode`: Check or Serve, so real services only run when serving) that adds the app's plugins and
 resources. It provides `config_from_env`, `validate_config`, `load_definitions`, `build_kernel`,
 `validate`, `migrate`, `provisioner` and `serve`, the same as `sotun serve|validate|migrate|provisioner`.
 An app's `lib.rs` shrinks to building one `AppHost`; its `main.rs` keeps only clap and its own
