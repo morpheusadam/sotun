@@ -10,7 +10,14 @@
 //! (crashed process) are re-queued, or failed once they used all their attempts, at startup and
 //! then every minute. Finished jobs and expired sessions are purged after [`RETENTION_DAYS`].
 //!
+//! A handler may report progress and a result ([`api::set_progress`], [`api::set_result`]) and is
+//! stopped when the job is cancelled ([`api::cancel`]); a kind can have its own time limit
+//! ([`Worker::handle_with_timeout`]). Kinds without a server handler are claimed by remote
+//! runners ([`api::claim_remote`]).
+//!
 //! Kinds are namespaced like capabilities: `<owner>.<name>` (`notify.email`, `crm.reindex`).
+
+pub mod api;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -94,6 +101,8 @@ pub async fn enqueue_tx(
 
 /// A handler running longer than this fails the attempt (kept below the stale-job recovery age).
 const HANDLER_TIMEOUT: Duration = Duration::from_secs(600);
+/// How often a running handler's job is checked for a cancel request and its lock refreshed.
+const WATCH_EVERY: Duration = Duration::from_secs(2);
 /// How often `spawn` re-queues jobs left `running` by a crashed process.
 const RECOVER_EVERY: Duration = Duration::from_secs(60);
 /// How often `spawn` purges finished jobs and expired sessions.
@@ -106,6 +115,8 @@ pub struct Worker {
     handlers: HashMap<String, JobHandler>,
     poll: Duration,
     handler_timeout: Duration,
+    timeouts: HashMap<String, Duration>,
+    watch: Duration,
 }
 
 impl Worker {
@@ -115,6 +126,8 @@ impl Worker {
             handlers: HashMap::new(),
             poll: Duration::from_secs(2),
             handler_timeout: HANDLER_TIMEOUT,
+            timeouts: HashMap::new(),
+            watch: WATCH_EVERY,
         }
     }
     pub fn handle(mut self, kind: &str, h: JobHandler) -> Self {
@@ -128,6 +141,16 @@ impl Worker {
     /// Override the per-attempt time limit (default 10 minutes; tests use a short one).
     pub fn handler_timeout(mut self, d: Duration) -> Self {
         self.handler_timeout = d;
+        self
+    }
+    /// Like [`Worker::handle`] with its own per-attempt time limit for this kind (long pipelines).
+    pub fn handle_with_timeout(mut self, kind: &str, h: JobHandler, limit: Duration) -> Self {
+        self.timeouts.insert(kind.to_string(), limit);
+        self.handle(kind, h)
+    }
+    /// How often a running job is checked for a cancel request (default 2 s; tests use less).
+    pub fn watch_every(mut self, d: Duration) -> Self {
+        self.watch = d;
         self
     }
     pub fn kinds(&self) -> Vec<&str> {
@@ -153,26 +176,52 @@ impl Worker {
             .cloned()
             .ok_or_else(Error::internal)?;
         let (id, attempts, max) = (job.id, job.attempts, job.max_attempts);
+        let kind = job.kind.clone();
         let fut = h(self.pool.clone(), job);
         // Own task: a panicking handler must not unwind through (and kill) the worker loop.
         let mut task = tokio::spawn(fut);
-        let outcome = match tokio::time::timeout(self.handler_timeout, &mut task).await {
-            Ok(Ok(r)) => r,
-            Ok(Err(join)) => {
-                tracing::error!(job = %id, panic = join.is_panic(), "job handler aborted");
-                Err(Error::internal().detail("job handler panicked"))
-            }
-            Err(_) => {
-                // Dropping a JoinHandle only detaches the task: abort it and wait until it is gone,
-                // so the retry never runs next to a still-running first attempt (COR-1).
-                task.abort();
-                let _ = task.await;
-                Err(Error::internal().detail("job handler timed out"))
+        let limit = self
+            .timeouts
+            .get(&kind)
+            .copied()
+            .unwrap_or(self.handler_timeout);
+        let deadline = tokio::time::Instant::now() + limit;
+        let mut ticker = tokio::time::interval(self.watch);
+        ticker.tick().await;
+        let outcome = loop {
+            tokio::select! {
+                res = &mut task => break match res {
+                    Ok(r) => r,
+                    Err(join) => {
+                        tracing::error!(job = %id, panic = join.is_panic(), "job handler aborted");
+                        Err(Error::internal().detail("job handler panicked"))
+                    }
+                },
+                _ = tokio::time::sleep_until(deadline) => {
+                    // Dropping a JoinHandle only detaches the task: abort it and wait until it is gone,
+                    // so the retry never runs next to a still-running first attempt (COR-1).
+                    task.abort();
+                    let _ = task.await;
+                    break Err(Error::internal().detail("job handler timed out"));
+                }
+                _ = ticker.tick() => {
+                    let flag: Result<Option<bool>, _> = sqlx::query_scalar(
+                        "update sotun.jobs set locked_at = now() where id = $1 returning cancel_requested",
+                    )
+                    .bind(id)
+                    .fetch_optional(&self.pool)
+                    .await;
+                    if matches!(flag, Ok(Some(true))) {
+                        task.abort();
+                        let _ = task.await;
+                        break Err(Error::internal().detail("job cancelled"));
+                    }
+                }
             }
         };
         match outcome {
             Ok(()) => {
-                sqlx::query("update sotun.jobs set status = 'done', finished_at = now(), last_error = null where id = $1")
+                sqlx::query("update sotun.jobs set status = 'done', progress = 100, finished_at = now(), last_error = null where id = $1")
                     .bind(id)
                     .execute(&self.pool)
                     .await?;
@@ -181,9 +230,10 @@ impl Worker {
                 tracing::warn!(job = %id, attempts, error = %e, "job failed");
                 let backoff = 2_i64.pow(attempts.clamp(0, 12) as u32) * 5;
                 sqlx::query(
-                    "update sotun.jobs set status = case when attempts >= $2 then 'failed' else 'queued' end,
+                    "update sotun.jobs set status = case when cancel_requested then 'cancelled'
+                         when attempts >= $2 then 'failed' else 'queued' end,
                        run_at = now() + make_interval(secs => $3), last_error = $4,
-                       finished_at = case when attempts >= $2 then now() end
+                       finished_at = case when cancel_requested or attempts >= $2 then now() end
                      where id = $1",
                 )
                 .bind(id)

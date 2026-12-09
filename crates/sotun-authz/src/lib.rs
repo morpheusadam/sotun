@@ -100,6 +100,27 @@ impl PolicySet {
                     capabilities: vec!["sotun.member.list".into(), "sotun.device.*".into()],
                     ..Default::default()
                 },
+                // Background jobs: everyone reads and cancels their workspace's jobs; only a
+                // member holding `sotun.runner` (an API token on a runner machine) claims work.
+                Rule {
+                    roles: vec!["*".into()],
+                    capabilities: vec![
+                        "sotun.job.list".into(),
+                        "sotun.job.get".into(),
+                        "sotun.job.cancel".into(),
+                    ],
+                    ..Default::default()
+                },
+                Rule {
+                    roles: vec!["sotun.runner".into()],
+                    capabilities: vec![
+                        "sotun.job.claim".into(),
+                        "sotun.job.heartbeat".into(),
+                        "sotun.job.complete".into(),
+                        "sotun.job.fail".into(),
+                    ],
+                    ..Default::default()
+                },
             ],
             forbid: vec![],
         }

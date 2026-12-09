@@ -35,6 +35,7 @@ use sotun_types::{Door, Error, FieldError, Principal, Result};
 use sqlx::PgPool;
 
 pub mod authoring;
+mod jobs_caps;
 pub mod mcp_http;
 mod members;
 pub mod meta;
@@ -86,6 +87,7 @@ impl Plugin for SystemPlugin {
     fn build(&self, r: &mut Registrar) -> Result<()> {
         authoring::register(r);
         members::register(r);
+        jobs_caps::register(r);
         r.capability(
             CapabilityDescriptor::query("sotun.system.ping", "Health check through the kernel", json!({ "type": "object" }))
                 .describe("Returns `pong`, the server version and who you are. Safe for anyone.")
