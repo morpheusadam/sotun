@@ -35,6 +35,7 @@ use sotun_types::{Door, Error, FieldError, Principal, Result};
 use sqlx::PgPool;
 
 pub mod authoring;
+pub mod host;
 mod jobs_caps;
 pub mod mcp_http;
 mod members;

@@ -260,3 +260,12 @@ Chosen by the builder (owner asked: pick the recommended option and log it).
 | D-CRON-OFFSET | 2026-12-09 | A job may set `utc_offset: "+03:30"`: its five cron fields are read in that fixed offset (no daylight saving, no IANA names); default stays UTC; a bad offset is a validation hint, the scheduler skips the job. Closes portal G7 (weekly plan in Tehran time). |
 | D-CAP-DOWNLOAD | 2026-12-09 | A capability cannot return a stream (portal G6). It stores the bytes as a file and answers {"$download": {"file_id": uuid}}; the tenant HTTP cap door replies 303 to /api/v1/t/{slug}/files/{id}, so access check, Range and attachment headers are the existing file download. JSON/MCP callers still see the marker. |
 | D-WEB-FILE | 2026-12-09 | The default web file widget uploads (raw body to /files?name=), stores the returned object, links to the download, can clear it. The server already re-reads a file field by id on write (resolve_files), so the id check part of portal G9 was already done. |
+
+## D-APP-HOST (2026-12-09): reusable server scaffold for apps with Rust plugins (closes portal G8)
+
+`sotun_server::host::AppHost` holds name, default apps folder, plugin policy files (optional
+`<prefix>.*` lint), required capabilities and an `extend` closure that adds the app's plugins and
+resources. It provides `config_from_env`, `validate_config`, `load_definitions`, `build_kernel`,
+`validate`, `migrate`, `provisioner` and `serve`, the same as `sotun serve|validate|migrate|provisioner`.
+An app's `lib.rs` shrinks to building one `AppHost`; its `main.rs` keeps only clap and its own
+commands. Tests: `crates/sotun-server/tests/host.rs`.
