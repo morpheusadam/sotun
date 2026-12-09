@@ -32,6 +32,7 @@ use sotun_types::{Error, Principal};
 pub use resources::AppCatalog;
 pub use rpc::RpcError;
 pub use stdio::{serve_io, serve_stdio};
+pub use tools::McpAliases;
 pub use tools::{capability_id, tool_name};
 
 /// Newest MCP revision this server speaks.

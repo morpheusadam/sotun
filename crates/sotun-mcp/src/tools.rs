@@ -20,6 +20,12 @@ pub fn capability_id(tool: &str) -> String {
     tool.replace("__", ".")
 }
 
+/// Extra tool names for capabilities (a kernel resource), e.g. names an older server had:
+/// `("list_videos", "video.video.list")`. Ignored when the capability is not exposed on MCP or the
+/// name is already taken.
+#[derive(Debug, Clone, Default)]
+pub struct McpAliases(pub Vec<(String, String)>);
+
 pub(crate) struct ToolIndex {
     /// `(tool name, capability id)` sorted by id.
     entries: Vec<(String, String)>,
@@ -38,6 +44,15 @@ impl ToolIndex {
             }
             by_name.insert(name.clone(), c.id.clone());
             entries.push((name, c.id.clone()));
+        }
+        if let Ok(aliases) = kernel.resource::<McpAliases>() {
+            for (name, id) in &aliases.0 {
+                let exposed = kernel.capabilities(Door::Mcp).iter().any(|c| &c.id == id);
+                if exposed && !by_name.contains_key(name) {
+                    by_name.insert(name.clone(), id.clone());
+                    entries.push((name.clone(), id.clone()));
+                }
+            }
         }
         Self { entries, by_name }
     }

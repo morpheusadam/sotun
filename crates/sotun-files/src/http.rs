@@ -312,7 +312,7 @@ async fn linked(
 }
 
 /// Key of the signed links: `SOTUN_LINK_SECRET`, else random per process (links then end with it).
-fn link_key() -> &'static [u8] {
+pub(crate) fn link_key() -> &'static [u8] {
     static KEY: OnceLock<Vec<u8>> = OnceLock::new();
     KEY.get_or_init(|| match std::env::var("SOTUN_LINK_SECRET") {
         Ok(s) if s.len() >= 32 => s.into_bytes(),

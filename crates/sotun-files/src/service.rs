@@ -330,6 +330,28 @@ impl FileService {
         Ok((FileMeta::from(&row), bytes))
     }
 
+    /// A signed URL (`/api/v1/dl/{token}`, no login needed) for one file of the caller's tenant,
+    /// for tools that cannot send one (video editors). Rights are checked again on every request.
+    /// Returns the URL and its expiry (unix seconds); `ttl_secs` is clamped to a day.
+    pub async fn signed_url(
+        &self,
+        pool: &PgPool,
+        ctx: &Ctx,
+        id: Uuid,
+        ttl_secs: i64,
+    ) -> Result<(String, i64)> {
+        self.row(pool, ctx, id).await?;
+        let user = ctx.principal.require_user()?;
+        let mut tx = sotun_db::begin(pool, &ctx.principal).await?;
+        let slug: String =
+            sqlx::query_scalar("select slug from sotun.tenants where id = sotun.tid()")
+                .fetch_one(tx.conn())
+                .await?;
+        tx.commit().await?;
+        let exp = OffsetDateTime::now_utc().unix_timestamp() + ttl_secs.clamp(1, 86_400);
+        let token = crate::signed::issue(crate::http::link_key(), &slug, id, user, exp);
+        Ok((format!("/api/v1/dl/{token}"), exp))
+    }
     /// Metadata plus a way to read the bytes. No authorization of its own: call it only after
     /// `files.file.download` allowed this principal.
     pub(crate) async fn locate(
