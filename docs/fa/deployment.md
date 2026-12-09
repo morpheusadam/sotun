@@ -164,7 +164,8 @@ podman kube down packaging/kube.yaml            # stop it; volumes are kept
 | `SOTUN_BODY_LIMIT_BYTES` | `8388608` | بزرگ‌ترین بدنه‌ی درخواست (۸ مگابایت). بدنه‌ی بزرگ‌تر `400 request.invalid_json` می‌شود، نه 413. آپلود از راه `/cap` یا MCP با base64 حدود یک‌سوم بزرگ‌تر از خود فایل است؛ اگر فایل‌های کامل (تا `SOTUN_FILES_MAX_BYTES`) باید از این درها بروند، این حد را حدود ۱٫۴ برابر کنید. |
 | `SOTUN_FILES_BACKEND` | `local` | ‏`local` (دیسک) یا `s3` (هر انبار سازگار با S3، به‌سبک path). |
 | `SOTUN_FILES_DIR` | `<SOTUN_DATA_DIR>/files` | پوشه‌ی انبار محلی؛ همراه پایگاه داده پشتیبان بگیرید. |
-| `SOTUN_FILES_MAX_BYTES` | `10485760` | بزرگ‌ترین بارگذاری (۱۰ مگابایت)؛ بزرگ‌تر `413 file.too_large` می‌شود. |
+| `SOTUN_FILES_MAX_BYTES` | `10485760` | بیشترین حجم آپلود برای نوع‌هایی غیر از صدا و ویدیو (۱۰ مگابایت)؛ بزرگ‌تر از آن `413 file.too_large` است. مسیر خام فایل جریانی است و `SOTUN_BODY_LIMIT_BYTES` و مهلت درخواست را نادیده می‌گیرد (اگر ۶۰ ثانیه داده‌ای نرسد قطع می‌کند). سقف حجم proxy جلوی سرور را هم بالا ببرید. |
+| `SOTUN_FILES_MAX_MEDIA_BYTES` | `209715200` | بیشترین حجم آپلود `audio/*` و `video/*` (۲۰۰ مگابایت). با backend از نوع S3 فایل اول در پوشهٔ موقت سیستم نوشته می‌شود. |
 | `SOTUN_FILES_ALLOWED_TYPES` | تصویر، pdf، متن، csv، json، zip، آفیس | فهرست نوع‌های رسانه با ویرگول؛ `image/*` کار می‌کند. هر چیز دیگر `415 file.type_not_allowed` است. |
 | `SOTUN_FILES_S3_ENDPOINT` و `_BUCKET` و `_ACCESS_KEY` و `_SECRET_KEY` | ندارد | با `SOTUN_FILES_BACKEND=s3` لازم‌اند؛ ‏`_REGION` (پیش‌فرض `us-east-1`) و `_PREFIX` اختیاری‌اند. |
 | `SOTUN_SMTP_URL` و `SOTUN_SMTP_FROM` | خاموش | هر دو را بگذارید تا کانال اعلان `email` روشن شود. |

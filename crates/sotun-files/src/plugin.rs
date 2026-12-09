@@ -61,9 +61,10 @@ impl Plugin for FilesPlugin {
                     "properties": {
                         "name": { "type": "string", "description": "File name; any path is dropped." },
                         "content_type": { "type": "string", "description": "Media type, e.g. `application/pdf`." },
-                        "data_base64": { "type": "string", "contentEncoding": "base64" }
+                        "data_base64": { "type": "string", "contentEncoding": "base64" },
+                        "upload_ticket": { "type": "string", "format": "uuid", "description": "Set by the raw REST door; clients send `data_base64`." }
                     },
-                    "required": ["name", "content_type", "data_base64"],
+                    "required": ["name", "content_type"],
                     "additionalProperties": false
                 }),
             )
@@ -73,18 +74,25 @@ impl Plugin for FilesPlugin {
                 move |ctx: Ctx, input: Value| {
                     let svc = svc.clone();
                     async move {
+                        let (name, ct) = (text(&input, "name")?, text(&input, "content_type")?);
+                        let pool = ctx.resource::<PgPool>()?;
+                        if input.get("upload_ticket").is_some() {
+                            let ticket = uuid_of(&input, "upload_ticket")?;
+                            return Ok(svc
+                                .upload_staged(&pool, &ctx, name, ct, ticket)
+                                .await?
+                                .to_json());
+                        }
                         let data = text(&input, "data_base64")?;
-                        if data.len() > svc.max_bytes() / 3 * 4 + 8 {
+                        let max = svc.limit_for(ct);
+                        if data.len() > max / 3 * 4 + 8 {
                             return Err(Error::new(413, "file.too_large")
-                                .detail(format!("the limit is {} bytes", svc.max_bytes())));
+                                .detail(format!("the limit is {max} bytes")));
                         }
                         let bytes = B64
                             .decode(data)
                             .map_err(|_| bad_input("/data_base64", "not valid base64"))?;
-                        let pool = ctx.resource::<PgPool>()?;
-                        let meta = svc
-                            .upload(&pool, &ctx, text(&input, "name")?, text(&input, "content_type")?, bytes)
-                            .await?;
+                        let meta = svc.upload(&pool, &ctx, name, ct, bytes).await?;
                         Ok(meta.to_json())
                     }
                 }
@@ -142,7 +150,19 @@ impl Plugin for FilesPlugin {
             }),
         );
         r.capability(
-            CapabilityDescriptor::query("files.file.download", "Download a file", id_schema())
+            CapabilityDescriptor::query(
+                "files.file.download",
+                "Download a file",
+                json!({
+                    "type": "object",
+                    "properties": {
+                        "id": { "type": "string", "format": "uuid" },
+                        "meta_only": { "type": "boolean", "description": "Only check access and return the file details." }
+                    },
+                    "required": ["id"],
+                    "additionalProperties": false
+                }),
+            )
                 .describe("The bytes of one file, base64 encoded. Over REST use `GET /api/v1/t/{slug}/files/{id}`.")
                 .expose(&[Door::Http, Door::Cli]),
             handler({
@@ -151,8 +171,18 @@ impl Plugin for FilesPlugin {
                     let svc = svc.clone();
                     async move {
                         let pool = ctx.resource::<PgPool>()?;
-                        let (meta, bytes) =
-                            svc.download(&pool, &ctx, uuid_of(&input, "id")?).await?;
+                        let id = uuid_of(&input, "id")?;
+                        let meta = svc.get(&pool, &ctx, id).await?;
+                        if input.get("meta_only").and_then(Value::as_bool) == Some(true) {
+                            return Ok(json!({ "file": meta.to_json() }));
+                        }
+                        // base64 in JSON holds the whole file in memory: large media is REST only
+                        if meta.size as u64 > svc.max_bytes() as u64 {
+                            return Err(Error::new(413, "file.too_large").detail(
+                                "too large for this door; use GET /api/v1/t/{slug}/files/{id}",
+                            ));
+                        }
+                        let (meta, bytes) = svc.download(&pool, &ctx, id).await?;
                         Ok(json!({ "file": meta.to_json(), "data_base64": B64.encode(bytes) }))
                     }
                 }

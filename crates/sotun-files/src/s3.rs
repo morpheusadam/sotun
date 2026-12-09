@@ -3,12 +3,13 @@
 //! Whole objects only (the size limit keeps bodies small), no multipart.
 
 use futures_util::future::BoxFuture;
+use futures_util::stream::{self, StreamExt as _};
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::{Digest, Sha256};
 use sotun_types::{Error, Result};
 
 use crate::config::S3Config;
-use crate::store::{FileStore, storage_failed};
+use crate::store::{ByteStream, FileStore, storage_failed};
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -159,16 +160,38 @@ impl S3Store {
         body: Vec<u8>,
         content_type: Option<&str>,
     ) -> Result<reqwest::Response> {
+        let path = self.object_path(key)?;
+        let payload_hash = sha256_hex(&body);
+        let rb = self.signed(method, &path, payload_hash);
+        let rb = match content_type {
+            Some(ct) => rb.header("content-type", ct),
+            None => rb,
+        };
+        rb.body(body)
+            .send()
+            .await
+            .map_err(|e| storage_failed("s3 request", e))
+    }
+
+    fn object_path(&self, key: &str) -> Result<String> {
         if !crate::store::valid_key(key) {
             return Err(Error::bad_request("file.bad_key").detail("invalid storage key"));
         }
-        let path = format!(
+        Ok(format!(
             "/{}/{}{}",
             uri_encode(&self.cfg.bucket, false),
             uri_encode(&self.cfg.prefix, true),
             uri_encode(key, true)
-        );
-        let payload_hash = sha256_hex(&body);
+        ))
+    }
+
+    /// A request signed over host, date and payload hash (other headers need no signature).
+    fn signed(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        payload_hash: String,
+    ) -> reqwest::RequestBuilder {
         let amz_date = amz_now();
         let headers = [
             ("host", self.host.clone()),
@@ -177,7 +200,7 @@ impl S3Store {
         ];
         let (_, auth) = sign(&SignInput {
             method: method.as_str(),
-            canonical_uri: &path,
+            canonical_uri: path,
             query: "",
             headers: &headers,
             payload_hash: &payload_hash,
@@ -187,19 +210,11 @@ impl S3Store {
             secret_key: &self.cfg.secret_key,
             amz_date: &amz_date,
         });
-        let mut rb = self
-            .client
+        self.client
             .request(method, format!("{}{}", self.cfg.endpoint, path))
             .header("x-amz-content-sha256", payload_hash)
             .header("x-amz-date", amz_date)
-            .header("authorization", auth);
-        if let Some(ct) = content_type {
-            rb = rb.header("content-type", ct);
-        }
-        rb.body(body)
-            .send()
-            .await
-            .map_err(|e| storage_failed("s3 request", e))
+            .header("authorization", auth)
     }
 }
 
@@ -247,6 +262,73 @@ impl FileStore for S3Store {
                 404 => Err(Error::not_found("file.not_found")),
                 s => Err(storage_failed("s3 get", s)),
             }
+        })
+    }
+
+    fn staging_dir(&self) -> std::path::PathBuf {
+        // ponytail: the system temp dir (RAM on some Linux); make it configurable if media
+        // uploads to S3 get big.
+        std::env::temp_dir().join("sotun-upload")
+    }
+
+    fn put_file<'a>(
+        &'a self,
+        key: String,
+        from: &'a std::path::Path,
+        sha256: String,
+        content_type: String,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let path = self.object_path(&key)?;
+            let file = tokio::fs::File::open(from)
+                .await
+                .map_err(|e| storage_failed("open staged", e))?;
+            let size = file
+                .metadata()
+                .await
+                .map_err(|e| storage_failed("stat staged", e))?
+                .len();
+            let r = self
+                .signed(reqwest::Method::PUT, &path, sha256)
+                .header("content-type", content_type)
+                .header("content-length", size)
+                // the client's total timeout is meant for small objects
+                .timeout(std::time::Duration::from_secs(60 + size / (256 * 1024)))
+                .body(reqwest::Body::from(file))
+                .send()
+                .await
+                .map_err(|e| storage_failed("s3 request", e))?;
+            if r.status().is_success() {
+                Ok(())
+            } else {
+                Err(storage_failed("s3 put", r.status()))
+            }
+        })
+    }
+
+    fn read(&self, key: String, range: Option<(u64, u64)>) -> BoxFuture<'_, Result<ByteStream>> {
+        Box::pin(async move {
+            let path = self.object_path(&key)?;
+            let mut rb = self.signed(reqwest::Method::GET, &path, sha256_hex(b""));
+            if let Some((start, len)) = range {
+                rb = rb.header("range", format!("bytes={start}-{}", start + len - 1));
+            }
+            let r = rb
+                // covers the body too: a player may take a long time over one response
+                .timeout(std::time::Duration::from_secs(3600))
+                .send()
+                .await
+                .map_err(|e| storage_failed("s3 request", e))?;
+            match (r.status().as_u16(), range.is_some()) {
+                (200, false) | (206, true) => {}
+                (404, _) => return Err(Error::not_found("file.not_found")),
+                (s, _) => return Err(storage_failed("s3 get", s)),
+            }
+            Ok(stream::try_unfold(r, |mut r| async move {
+                let chunk = r.chunk().await.map_err(std::io::Error::other)?;
+                Ok(chunk.map(|c| (c.to_vec(), r)))
+            })
+            .boxed())
         })
     }
 
@@ -350,7 +432,14 @@ mod tests {
                 (StatusCode::OK, vec![])
             }
             "GET" => match o.get(&p) {
-                Some((b, _)) => (StatusCode::OK, b.clone()),
+                Some((b, _)) => match h.get("range").and_then(|v| v.to_str().ok()) {
+                    Some(r) => {
+                        let (a, z) = r.trim_start_matches("bytes=").split_once('-').unwrap();
+                        let (a, z): (usize, usize) = (a.parse().unwrap(), z.parse().unwrap());
+                        (StatusCode::PARTIAL_CONTENT, b[a..=z].to_vec())
+                    }
+                    None => (StatusCode::OK, b.clone()),
+                },
                 None => (StatusCode::NOT_FOUND, vec![]),
             },
             "DELETE" => {
@@ -436,6 +525,22 @@ mod tests {
             .unwrap();
         assert!(objects.lock().unwrap().contains_key("bkt/pre/t/2026/f1"));
         assert_eq!(s.get("t/2026/f1".into()).await.unwrap(), b"data");
+        // a staged file goes up as a stream, and a part of it comes back
+        let staged = std::env::temp_dir().join(format!("sotun-s3-test-{}", std::process::id()));
+        std::fs::write(&staged, b"0123456789").unwrap();
+        let sha = sha256_hex(b"0123456789");
+        s.put_file("t/2026/f2".into(), &staged, sha, "audio/wav".into())
+            .await
+            .unwrap();
+        std::fs::remove_file(&staged).unwrap();
+        let part: Vec<Vec<u8>> = s
+            .read("t/2026/f2".into(), Some((2, 3)))
+            .await
+            .unwrap()
+            .map(|c| c.unwrap())
+            .collect()
+            .await;
+        assert_eq!(part.concat(), b"234");
         s.delete("t/2026/f1".into()).await.unwrap();
         let e = s.get("t/2026/f1".into()).await.unwrap_err();
         assert_eq!(e.code, "file.not_found");

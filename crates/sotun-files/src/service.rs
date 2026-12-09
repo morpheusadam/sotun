@@ -1,4 +1,6 @@
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
 use sotun_kernel::Ctx;
@@ -9,7 +11,7 @@ use uuid::Uuid;
 
 use crate::config::{Backend, FilesConfig};
 use crate::s3::{S3Store, sha256_hex};
-use crate::store::{FileStore, LocalDiskStore};
+use crate::store::{ByteStream, FileStore, LocalDiskStore};
 
 #[derive(Debug, Clone)]
 struct Row {
@@ -76,8 +78,27 @@ impl From<&Row> for FileMeta {
     }
 }
 
+/// An upload collected on disk, waiting for `files.file.upload`. Dropping it removes the file.
+#[derive(Debug)]
+pub(crate) struct Staged {
+    pub path: PathBuf,
+    pub tenant: Option<Uuid>,
+    pub size: u64,
+    pub sha256: String,
+    /// The first bytes, for content sniffing.
+    pub head: Vec<u8>,
+}
+
+impl Drop for Staged {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
 pub struct FileService {
     store: Arc<dyn FileStore>,
+    staged: Mutex<HashMap<Uuid, Staged>>,
+    max_media_bytes: usize,
     max_bytes: usize,
     allowed: Vec<String>,
 }
@@ -86,8 +107,39 @@ impl FileService {
     pub fn new(store: Arc<dyn FileStore>, max_bytes: usize, allowed: Vec<String>) -> Self {
         Self {
             store,
+            staged: Mutex::default(),
+            max_media_bytes: max_bytes,
             max_bytes,
             allowed,
+        }
+    }
+
+    /// A separate (usually larger) limit for `audio/*` and `video/*`.
+    pub fn with_media_limit(mut self, max: usize) -> Self {
+        self.max_media_bytes = max;
+        self
+    }
+
+    /// The upload limit for a media type.
+    pub fn limit_for(&self, content_type: &str) -> usize {
+        if is_media(&media_type(content_type)) {
+            self.max_media_bytes
+        } else {
+            self.max_bytes
+        }
+    }
+
+    pub(crate) fn staging_dir(&self) -> PathBuf {
+        self.store.staging_dir()
+    }
+
+    /// Keep a staged upload until the returned ticket is dropped.
+    pub(crate) fn stage(self: &Arc<Self>, staged: Staged) -> Ticket {
+        let id = Uuid::new_v4();
+        self.staged.lock().expect("staged").insert(id, staged);
+        Ticket {
+            service: self.clone(),
+            id,
         }
     }
 
@@ -96,7 +148,7 @@ impl FileService {
             Backend::Local(dir) => Arc::new(LocalDiskStore::new(dir)),
             Backend::S3(s3) => Arc::new(S3Store::new(s3)?),
         };
-        Ok(Self::new(store, cfg.max_bytes, cfg.allowed))
+        Ok(Self::new(store, cfg.max_bytes, cfg.allowed).with_media_limit(cfg.max_media_bytes))
     }
 
     pub fn max_bytes(&self) -> usize {
@@ -105,22 +157,18 @@ impl FileService {
 
     /// Size, type allowlist and content sniffing. Returns the normalised media type.
     pub fn check(&self, declared: &str, bytes: &[u8]) -> Result<String> {
-        if bytes.is_empty() {
-            return Err(Error::bad_request("file.empty").detail("the file is empty"));
-        }
-        if bytes.len() > self.max_bytes {
+        self.check_parts(declared, bytes.len() as u64, bytes)
+    }
+
+    /// Type allowlist and size limit, as far as they are known before the bytes are.
+    pub(crate) fn check_type(&self, declared: &str, size: u64) -> Result<String> {
+        let ct = media_type(declared);
+        let max = self.limit_for(&ct);
+        if size > max as u64 {
             return Err(Error::new(413, "file.too_large").detail(format!(
-                "the file is {} bytes; the limit is {} bytes",
-                bytes.len(),
-                self.max_bytes
+                "the file is {size} bytes; the limit is {max} bytes"
             )));
         }
-        let ct = declared
-            .split(';')
-            .next()
-            .unwrap_or_default()
-            .trim()
-            .to_ascii_lowercase();
         let ok = ct.contains('/')
             && self.allowed.iter().any(|a| {
                 a == "*/*"
@@ -132,6 +180,15 @@ impl FileService {
             return Err(Error::new(415, "file.type_not_allowed")
                 .detail(format!("media type `{ct}` is not allowed here")));
         }
+        Ok(ct)
+    }
+
+    /// `head` is the start of the file (all of it is fine too).
+    fn check_parts(&self, declared: &str, size: u64, bytes: &[u8]) -> Result<String> {
+        if size == 0 {
+            return Err(Error::bad_request("file.empty").detail("the file is empty"));
+        }
+        let ct = self.check_type(declared, size)?;
         if let Some(magic) = magic_of(&ct)
             && !magic(bytes)
         {
@@ -157,13 +214,54 @@ impl FileService {
     ) -> Result<FileMeta> {
         let tenant = Self::tenant(ctx)?;
         let ct = self.check(declared_type, &bytes)?;
-        let name = clean_name(name);
-        let id = Uuid::now_v7();
-        // The key never contains user input: tenant id, year, fresh id.
-        let key = format!("{tenant}/{}/{id}", OffsetDateTime::now_utc().year());
+        let (id, key) = new_key(tenant);
         let sha = sha256_hex(&bytes);
         let size = bytes.len() as i64;
         self.store.put(key.clone(), bytes, ct.clone()).await?;
+        self.record(pool, ctx, id, key, name, ct, size, sha).await
+    }
+
+    pub(crate) async fn upload_staged(
+        &self,
+        pool: &PgPool,
+        ctx: &Ctx,
+        name: &str,
+        declared_type: &str,
+        ticket: Uuid,
+    ) -> Result<FileMeta> {
+        let tenant = Self::tenant(ctx)?;
+        let staged = {
+            let mut all = self.staged.lock().expect("staged");
+            match all.get(&ticket) {
+                Some(s) if s.tenant == Some(tenant) => all.remove(&ticket),
+                _ => None,
+            }
+        }
+        .ok_or_else(|| bad_input("/upload_ticket", "unknown upload ticket"))?;
+        let ct = self.check_parts(declared_type, staged.size, &staged.head)?;
+        let (id, key) = new_key(tenant);
+        let sha = staged.sha256.clone();
+        let size = staged.size as i64;
+        self.store
+            .put_file(key.clone(), &staged.path, sha.clone(), ct.clone())
+            .await?;
+        self.record(pool, ctx, id, key, name, ct, size, sha).await
+    }
+
+    /// The metadata row and audit entry of bytes already stored under `key`.
+    #[allow(clippy::too_many_arguments)]
+    async fn record(
+        &self,
+        pool: &PgPool,
+        ctx: &Ctx,
+        id: Uuid,
+        key: String,
+        name: &str,
+        ct: String,
+        size: i64,
+        sha: String,
+    ) -> Result<FileMeta> {
+        let name = clean_name(name);
         let rec = async {
             let mut tx = sotun_db::begin(pool, &ctx.principal).await?;
             let row: Row = sqlx::query_as(
@@ -230,6 +328,22 @@ impl FileService {
         let row = self.row(pool, ctx, id).await?;
         let bytes = self.store.get(row.storage_key.clone()).await?;
         Ok((FileMeta::from(&row), bytes))
+    }
+
+    /// Metadata plus a way to read the bytes. No authorization of its own: call it only after
+    /// `files.file.download` allowed this principal.
+    pub(crate) async fn locate(
+        &self,
+        pool: &PgPool,
+        ctx: &Ctx,
+        id: Uuid,
+    ) -> Result<(FileMeta, String)> {
+        let row = self.row(pool, ctx, id).await?;
+        Ok((FileMeta::from(&row), row.storage_key))
+    }
+
+    pub(crate) async fn read(&self, key: String, range: Option<(u64, u64)>) -> Result<ByteStream> {
+        self.store.read(key, range).await
     }
 
     /// Newest first. `before_id` is the `next_before_id` of the previous page.
@@ -305,6 +419,40 @@ pub(crate) fn clean_name(name: &str) -> String {
 
 type Magic = fn(&[u8]) -> bool;
 
+/// A staged upload that is forgotten (and its file removed) when this is dropped.
+pub(crate) struct Ticket {
+    service: Arc<FileService>,
+    pub id: Uuid,
+}
+
+impl Drop for Ticket {
+    fn drop(&mut self) {
+        if let Ok(mut all) = self.service.staged.lock() {
+            all.remove(&self.id);
+        }
+    }
+}
+
+/// The key never contains user input: tenant id, year, fresh id.
+fn new_key(tenant: Uuid) -> (Uuid, String) {
+    let id = Uuid::now_v7();
+    let key = format!("{tenant}/{}/{id}", OffsetDateTime::now_utc().year());
+    (id, key)
+}
+
+fn media_type(declared: &str) -> String {
+    declared
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase()
+}
+
+pub(crate) fn is_media(ct: &str) -> bool {
+    ct.starts_with("audio/") || ct.starts_with("video/")
+}
+
 fn magic_of(ct: &str) -> Option<Magic> {
     Some(match ct {
         "image/png" => |b| b.starts_with(b"\x89PNG\r\n\x1a\n"),
@@ -320,6 +468,13 @@ fn magic_of(ct: &str) -> Option<Magic> {
         | "application/vnd.openxmlformats-officedocument.presentationml.presentation" => {
             |b| b.starts_with(b"PK\x03\x04") || b.starts_with(b"PK\x05\x06")
         }
+        "audio/mpeg" => {
+            |b| b.starts_with(b"ID3") || (b.len() >= 2 && b[0] == 0xFF && b[1] & 0xE0 == 0xE0)
+        }
+        "audio/wav" => |b| b.len() >= 12 && &b[0..4] == b"RIFF" && &b[8..12] == b"WAVE",
+        "audio/ogg" => |b| b.starts_with(b"OggS"),
+        "audio/mp4" | "video/mp4" => |b| b.len() >= 8 && &b[4..8] == b"ftyp",
+        "audio/webm" | "video/webm" => |b| b.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]),
         _ => return None,
     })
 }

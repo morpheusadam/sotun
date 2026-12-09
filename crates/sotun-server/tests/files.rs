@@ -468,3 +468,66 @@ async fn enum_fulltext_field_is_searchable() {
         .collect();
     assert_eq!(titles, vec!["alpha"], "{v}");
 }
+
+#[tokio::test]
+async fn media_streams_with_ranges_and_has_its_own_limit() {
+    let Some(h) = harness!() else { return };
+    let a = h.actor("media").await;
+    // bigger than the 10 MiB limit of other types
+    let mut wav = b"RIFF\0\0\0\0WAVE".to_vec();
+    wav.extend((0..12 * 1024 * 1024usize).map(|i| (i % 251) as u8));
+    let (s, meta) = upload(&h, &a, "voice.wav", "audio/wav", &wav).await;
+    assert_eq!(s, StatusCode::CREATED, "{meta}");
+    assert_eq!(meta["size"], wav.len());
+    let id = meta["id"].as_str().unwrap().to_string();
+    let url = Harness::url(&a, &format!("files/{id}?inline"));
+
+    let (s, headers, bytes) = raw(&h, Method::GET, &url, &a.token, None, vec![]).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(bytes == wav, "whole file");
+    assert_eq!(headers["accept-ranges"], "bytes");
+    assert!(
+        headers["content-disposition"]
+            .to_str()
+            .unwrap()
+            .starts_with("inline;")
+    );
+
+    let get = |range: &'static str| {
+        let req = Request::builder()
+            .uri(&url)
+            .header("authorization", format!("Bearer {}", a.token))
+            .header(header::RANGE, range)
+            .body(Body::empty())
+            .unwrap();
+        let app = h.app.clone();
+        async move {
+            let (parts, body) = app.oneshot(req).await.expect("infallible").into_parts();
+            let bytes = axum::body::to_bytes(body, 1 << 20).await.unwrap();
+            (parts.status, parts.headers, bytes.to_vec())
+        }
+    };
+    let (s, headers, bytes) = get("bytes=100000-100009").await;
+    assert_eq!(s, StatusCode::PARTIAL_CONTENT);
+    assert_eq!(bytes, &wav[100000..100010]);
+    assert_eq!(headers["content-length"], "10");
+    assert_eq!(
+        headers["content-range"],
+        format!("bytes 100000-100009/{}", wav.len()).as_str()
+    );
+    let (s, _, _) = get("bytes=99999999-").await;
+    assert_eq!(s, StatusCode::RANGE_NOT_SATISFIABLE);
+
+    // the JSON door does not carry large media
+    let (s, v) = h.call(&a, "files.file.download", json!({ "id": id })).await;
+    assert_eq!(s, StatusCode::PAYLOAD_TOO_LARGE, "{v}");
+    // a made-up ticket stores nothing
+    let (s, v) = h
+        .call(
+            &a,
+            "files.file.upload",
+            json!({ "name": "x", "content_type": "audio/wav", "upload_ticket": id }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
+}

@@ -18,8 +18,10 @@ use std::path::{Path, PathBuf};
 use sotun_types::{Error, Result};
 
 pub const DEFAULT_MAX_BYTES: usize = 10 * 1024 * 1024;
+/// Limit for `audio/*` and `video/*`.
+pub const DEFAULT_MAX_MEDIA_BYTES: usize = 200 * 1024 * 1024;
 
-pub const DEFAULT_ALLOWED: &str = "image/png,image/jpeg,image/gif,image/webp,application/pdf,text/plain,text/csv,application/json,application/zip,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.openxmlformats-officedocument.presentationml.presentation";
+pub const DEFAULT_ALLOWED: &str = "image/png,image/jpeg,image/gif,image/webp,application/pdf,text/plain,text/csv,application/json,application/zip,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.openxmlformats-officedocument.presentationml.presentation,audio/mpeg,audio/wav,audio/ogg,audio/mp4,audio/webm,video/mp4,video/webm";
 
 #[derive(Clone)]
 pub struct S3Config {
@@ -55,6 +57,7 @@ pub enum Backend {
 pub struct FilesConfig {
     pub backend: Backend,
     pub max_bytes: usize,
+    pub max_media_bytes: usize,
     pub allowed: Vec<String>,
 }
 
@@ -70,12 +73,15 @@ impl FilesConfig {
                 .map(|v| v.trim().to_string())
                 .filter(|v| !v.is_empty())
         };
-        let max_bytes = match get("SOTUN_FILES_MAX_BYTES") {
-            None => DEFAULT_MAX_BYTES,
-            Some(v) => v.parse::<usize>().ok().filter(|n| *n > 0).ok_or_else(|| {
-                Error::internal().detail("SOTUN_FILES_MAX_BYTES must be a positive integer")
-            })?,
-        };
+        let size =
+            |k: &str, default: usize| match get(k) {
+                None => Ok(default),
+                Some(v) => v.parse::<usize>().ok().filter(|n| *n > 0).ok_or_else(|| {
+                    Error::internal().detail(format!("{k} must be a positive integer"))
+                }),
+            };
+        let max_bytes = size("SOTUN_FILES_MAX_BYTES", DEFAULT_MAX_BYTES)?;
+        let max_media_bytes = size("SOTUN_FILES_MAX_MEDIA_BYTES", DEFAULT_MAX_MEDIA_BYTES)?;
         let allowed = get("SOTUN_FILES_ALLOWED_TYPES")
             .unwrap_or_else(|| DEFAULT_ALLOWED.to_string())
             .split(',')
@@ -117,6 +123,7 @@ impl FilesConfig {
         Ok(Self {
             backend,
             max_bytes,
+            max_media_bytes,
             allowed,
         })
     }

@@ -380,12 +380,17 @@ pub fn router_with_web(state: AppState, limits: Limits, web: &Path) -> Router {
         .merge(sotun_auth::router())
         .merge(sotun_tenancy::router())
         .merge(sotun_notify::router())
-        .merge(sotun_files::router())
         .merge(sotun_realtime::router())
         .merge(meta::router())
         .merge(sync::router())
         .merge(rest::router())
-        .merge(mcp_http::router());
+        .merge(mcp_http::router())
+        .layer(tower_http::timeout::TimeoutLayer::with_status_code(
+            axum::http::StatusCode::REQUEST_TIMEOUT,
+            std::time::Duration::from_secs(limits.request_timeout_secs),
+        ))
+        // after the timeout layer: large uploads take longer, and have an idle timeout instead
+        .merge(sotun_files::router());
     let app = if web.join("index.html").is_file() {
         api.fallback_service(
             tower_http::services::ServeDir::new(web)
@@ -395,10 +400,6 @@ pub fn router_with_web(state: AppState, limits: Limits, web: &Path) -> Router {
         api
     };
     app.layer(tower_http::trace::TraceLayer::new_for_http())
-        .layer(tower_http::timeout::TimeoutLayer::with_status_code(
-            axum::http::StatusCode::REQUEST_TIMEOUT,
-            std::time::Duration::from_secs(limits.request_timeout_secs),
-        ))
         .layer(axum::extract::DefaultBodyLimit::max(
             limits.body_limit_bytes,
         ))

@@ -10,6 +10,9 @@
 //!   so `files` is a reserved app id). Every door gets authz and audit for free.
 //! - [`router`]: raw-body REST door `POST|GET /api/v1/t/{slug}/files`, `GET|DELETE .../files/{id}`.
 //!
+//! The raw door streams both ways (uploads go through a staging file) and answers single HTTP
+//! `Range` requests; `audio/*` and `video/*` have their own, larger limit.
+//!
 //! A model `file` field holds the JSON object that `upload` returns (id, name, content type,
 //! size, sha256). The engine stores it as opaque JSON.
 
@@ -26,4 +29,4 @@ pub use http::router;
 pub use plugin::FilesPlugin;
 pub use s3::S3Store;
 pub use service::{FileMeta, FileService};
-pub use store::{FileStore, LocalDiskStore};
+pub use store::{ByteStream, FileStore, LocalDiskStore};

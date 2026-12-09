@@ -1,5 +1,7 @@
 # Status
 
+2026-12-09: files stream both ways, with HTTP `Range`, inline audio/video and a media upload limit (D-FILES-RANGE, D-FILES-STREAM; portal gaps G1, G2).
+
 ## Performance Phase 0 (2026-12-09, D-PERF-1..6, branch `perf/phase0`)
 
 Measured on the 4-core Fedora host with Sarbast as the load (`sotun-apps/perf/RESULTS.md` has every number):
