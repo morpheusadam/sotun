@@ -2,7 +2,8 @@
 //!
 //! The rule listens on the event bus. When an event of the rule's model arrives, the engine reads
 //! the record as the system, evaluates computed fields, checks the `when` filter and works out the
-//! recipients (`created_by`, `updated_by`, a user field of the record, or a fixed user id). The
+//! recipients (`created_by`, `updated_by`, a user field of the record, a fixed user id, `members`
+//! for every active member, or `others` for every active member but the record's creator). The
 //! `inbox` channel writes to the in-app notification list; any other channel is handed to the
 //! `notify.deliver` job, which sends it through the registered [`sotun_notify::Notifier`].
 
@@ -89,6 +90,40 @@ fn recipients(nd: &NotificationDef, rec: &Record) -> Vec<Uuid> {
     out
 }
 
+/// Add the active members of the workspace for the `members` / `others` words of a rule.
+async fn add_members(
+    pool: &PgPool,
+    tenant: Uuid,
+    nd: &NotificationDef,
+    model: &ModelDef,
+    rec: &Record,
+    to: &mut Vec<Uuid>,
+) -> Result<()> {
+    let word = |w: &str| nd.to.iter().any(|t| t == w) && !model.fields.contains_key(w);
+    let (members, others) = (word("members"), word("others"));
+    if !members && !others {
+        return Ok(());
+    }
+    let creator = rec
+        .get("created_by")
+        .and_then(Value::as_str)
+        .and_then(|s| Uuid::parse_str(s).ok());
+    let mut tx = sotun_db::begin_scoped(pool, None, Some(tenant)).await?;
+    let ids: Vec<Uuid> = sqlx::query_scalar(
+        "select user_id from sotun.memberships where tenant_id = $1 and disabled_at is null",
+    )
+    .bind(tenant)
+    .fetch_all(tx.conn())
+    .await?;
+    tx.commit().await?;
+    for id in ids {
+        if (members || Some(id) != creator) && !to.contains(&id) {
+            to.push(id);
+        }
+    }
+    Ok(())
+}
+
 async fn deliver(
     pool: &PgPool,
     tenant: Uuid,
@@ -169,7 +204,8 @@ async fn run(
     {
         return Ok(());
     }
-    let to = recipients(nd, &rec);
+    let mut to = recipients(nd, &rec);
+    add_members(&pool, tenant, nd, model, &rec, &mut to).await?;
     if to.is_empty() {
         return Ok(());
     }

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useApi } from '../api'
-import { Badge, Button, Checkbox, EmptyState, ErrorState, Field, Icon, Loading, errorMessage, useToast } from '../components'
+import { useSession } from '../app/session'
+import { Badge, Button, Checkbox, EmptyState, ErrorState, Field, Icon, Loading, TextInput, errorMessage, useToast } from '../components'
 import { useI18n } from '../i18n'
 import { PageHead } from '../views/shared'
 
@@ -13,11 +14,58 @@ interface Notification {
   created_at: string
 }
 
+/** Where this workspace's Telegram notifications go (owners and admins). */
+function TelegramCard() {
+  const { t } = useI18n()
+  const api = useApi()
+  const toast = useToast()
+  const [chat, setChat] = useState('')
+  const [busy, setBusy] = useState(true)
+
+  useEffect(() => {
+    let live = true
+    api
+      .callCapability({ path: { id: 'sotun.notify.get_telegram' }, body: {} })
+      .then((r) => live && setChat((r as { chat_id?: string | null }).chat_id ?? ''))
+      .catch((e: unknown) => live && toast.error(errorMessage(e, t)))
+      .finally(() => live && setBusy(false))
+    return () => {
+      live = false
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [api])
+
+  async function save() {
+    setBusy(true)
+    try {
+      await api.callCapability({ path: { id: 'sotun.notify.set_telegram' }, body: { chat_id: chat.trim() } })
+      toast.success(t('notif.telegramSaved'))
+    } catch (e) {
+      toast.error(errorMessage(e, t))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="sk-toolbar" data-testid="telegram-card">
+      <Field label={t('notif.telegramChat')} inline>
+        <TextInput data-testid="telegram-chat" dir="ltr" value={chat} disabled={busy} onChange={(e) => setChat(e.target.value)} />
+      </Field>
+      <Button data-testid="telegram-save" variant="secondary" disabled={busy} onClick={() => void save()}>
+        {t('common.save')}
+      </Button>
+    </div>
+  )
+}
+
 /** The signed-in user's inbox (`GET /notifications`, `POST /notifications/{id}/read`). */
 export function NotificationsPage() {
   const { t, fmtDateTime, fmtInt } = useI18n()
   const api = useApi()
   const toast = useToast()
+  const roles = useSession().tenant.roles
+  const isAdmin = roles.includes('owner') || roles.includes('admin')
   const [items, setItems] = useState<Notification[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<unknown>(null)
@@ -71,6 +119,7 @@ export function NotificationsPage() {
           {t('notif.markAll')}
         </Button>
       </PageHead>
+      {isAdmin && <TelegramCard />}
       <div className="sk-toolbar">
         <Field label={t('notif.unreadOnly', { n: fmtInt(unread.length) })} inline>
           <Checkbox checked={unreadOnly} onChange={setUnreadOnly} />

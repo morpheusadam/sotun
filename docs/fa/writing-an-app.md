@@ -166,6 +166,9 @@ title: { en: "Book lost: {title}" }
 body:  { en: "{title} was marked lost" }
 ```
 
+`to` می‌تواند `created_by`، `updated_by`، یک فیلد کاربر یا شناسه‌ی کاربر باشد؛ برای `inbox` و `email` همچنین `members` (همه‌ی اعضای فعال) یا `others` (همه جز سازنده).
+
+
 ```yaml
 # jobs/nightly_report.yaml
 schedule: "0 6 * * *"            # cron in UTC

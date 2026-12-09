@@ -143,6 +143,9 @@ title: { en: "Book lost: {title}" }
 body:  { en: "{title} was marked lost" }
 ```
 
+`to` takes `created_by`, `updated_by`, a user field, a user id, and for `inbox` / `email` also `members` (every active member) or `others` (everyone but the creator).
+
+
 ```yaml
 # jobs/nightly_report.yaml
 schedule: "0 6 * * *"            # cron in UTC

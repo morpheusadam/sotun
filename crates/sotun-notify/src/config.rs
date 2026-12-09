@@ -8,8 +8,8 @@
 //! | `SOTUN_SMTP_FROM` | sender, `Name <addr@example.com>` or a bare address; required with the URL |
 //! | `SOTUN_WEBHOOK_URL` | `https://...` (plain `http` only for localhost); one JSON POST per notification |
 //! | `SOTUN_WEBHOOK_SECRET` | HMAC-SHA256 key (16+ characters); required with the URL |
-//! | `SOTUN_TELEGRAM_BOT_TOKEN` | bot token from @BotFather; required with the chat id |
-//! | `SOTUN_TELEGRAM_CHAT_ID` | chat, group or channel id that receives every `telegram` notification |
+//! | `SOTUN_TELEGRAM_BOT_TOKEN` | bot token from @BotFather; turns the channel on |
+//! | `SOTUN_TELEGRAM_CHAT_ID` | optional shared chat, used only while there is one workspace (each workspace sets its own) |
 //! | `SOTUN_TELEGRAM_API_BASE` | optional, default `https://api.telegram.org` (https; http only for localhost) |
 
 use std::sync::Arc;
@@ -35,7 +35,7 @@ pub struct WebhookConfig {
 pub struct TelegramConfig {
     pub api_base: String,
     pub token: String,
-    pub chat_id: String,
+    pub chat_id: Option<String>,
 }
 
 /// Which optional channels are on. No `Debug`: the URLs and the secret must never be logged.
@@ -125,7 +125,7 @@ impl ChannelsConfig {
             get("SOTUN_TELEGRAM_CHAT_ID"),
         ) {
             (None, None) => None,
-            (Some(token), Some(chat_id)) => {
+            (Some(token), chat_id) => {
                 let api_base = get("SOTUN_TELEGRAM_API_BASE")
                     .unwrap_or_else(|| "https://api.telegram.org".to_string());
                 let url = reqwest::Url::parse(&api_base)
@@ -144,11 +144,6 @@ impl ChannelsConfig {
                     token,
                     chat_id,
                 })
-            }
-            (Some(_), None) => {
-                return Err(bad(
-                    "SOTUN_TELEGRAM_CHAT_ID is required with SOTUN_TELEGRAM_BOT_TOKEN",
-                ));
             }
             (None, Some(_)) => {
                 return Err(bad(
@@ -180,11 +175,10 @@ impl ChannelsConfig {
             )?));
         }
         if let Some(t) = &self.telegram {
-            out.push(Arc::new(TelegramNotifier::new(
-                &t.api_base,
-                &t.token,
-                t.chat_id.clone(),
-            )?));
+            out.push(Arc::new(
+                TelegramNotifier::new(&t.api_base, &t.token, t.chat_id.clone())?
+                    .with_targets(pool.clone()),
+            ));
         }
         Ok(out)
     }
@@ -279,7 +273,12 @@ mod tests {
         );
         assert!(ok("123:abc", Some("http://example.com")).is_err());
         assert!(ok("12/3", None).is_err());
-        assert!(cfg(&[("SOTUN_TELEGRAM_BOT_TOKEN", "1:a")]).is_err());
+        assert!(
+            cfg(&[("SOTUN_TELEGRAM_BOT_TOKEN", "1:a")])
+                .unwrap()
+                .telegram
+                .is_some()
+        );
         assert!(cfg(&[("SOTUN_TELEGRAM_CHAT_ID", "5")]).is_err());
     }
 }

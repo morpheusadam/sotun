@@ -203,7 +203,7 @@ async fn telegram_posts_send_message_and_failures_retry() {
     tokio::spawn(async move {
         axum::serve(listener, app).await.unwrap();
     });
-    let n = TelegramNotifier::new(&base, "tok:en", "-100123".into()).unwrap();
+    let n = TelegramNotifier::new(&base, "tok:en", "-100123".to_string()).unwrap();
     assert_eq!(n.channel(), "telegram");
     n.send(&note(Uuid::new_v4(), None, "telegram"))
         .await
@@ -215,16 +215,62 @@ async fn telegram_posts_send_message_and_failures_retry() {
     assert!(v["text"].as_str().unwrap().contains("Acme signed."));
 
     // a wrong token path (404) and an unreachable API both fail, so the job retries
-    let wrong = TelegramNotifier::new(&base, "bad:tok", "1".into()).unwrap();
+    let wrong = TelegramNotifier::new(&base, "bad:tok", "1".to_string()).unwrap();
     let err = wrong
         .send(&note(Uuid::new_v4(), None, "telegram"))
         .await
         .unwrap_err();
     assert_eq!(err.status, 503);
-    let dead = TelegramNotifier::new("http://127.0.0.1:1", "t:k", "1".into()).unwrap();
+    let dead = TelegramNotifier::new("http://127.0.0.1:1", "t:k", "1".to_string()).unwrap();
     assert!(
         dead.send(&note(Uuid::new_v4(), None, "telegram"))
             .await
             .is_err()
+    );
+}
+
+#[tokio::test]
+async fn each_workspace_gets_its_own_telegram_chat_and_never_another() {
+    let Some(h) = harness!() else { return };
+    let a = h.actor("tgteama").await;
+    let b = h.actor("tgteamb").await;
+    let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+    let into = seen.clone();
+    let app = Router::new().route(
+        "/{bot}/sendMessage",
+        post(move |body: Bytes| {
+            let into = into.clone();
+            async move {
+                let v: Value = serde_json::from_slice(&body).unwrap();
+                into.lock()
+                    .unwrap()
+                    .push(v["chat_id"].as_str().unwrap().to_string());
+                StatusCode::OK
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let n = TelegramNotifier::new(&base, "t:k", Some("-100shared".to_string()))
+        .unwrap()
+        .with_targets(h.pool.clone());
+
+    let mut tx = sotun_db::begin_scoped(&h.pool, None, Some(a.tenant_id))
+        .await
+        .unwrap();
+    sqlx::query("insert into sotun.notify_targets (tenant_id, channel, target) values ($1, 'telegram', '-100aaa')")
+        .bind(a.tenant_id)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    n.send(&note(a.tenant_id, None, "telegram")).await.unwrap();
+    n.send(&note(b.tenant_id, None, "telegram")).await.unwrap();
+    assert_eq!(
+        seen.lock().unwrap().clone(),
+        vec!["-100aaa".to_string()],
+        "the other workspace has no chat and must not use the shared one"
     );
 }

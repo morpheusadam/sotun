@@ -40,6 +40,7 @@ mod jobs_caps;
 pub mod mcp_http;
 mod members;
 pub mod meta;
+mod notify_caps;
 pub mod openapi;
 pub mod rest;
 pub mod sync;
@@ -88,6 +89,7 @@ impl Plugin for SystemPlugin {
     fn build(&self, r: &mut Registrar) -> Result<()> {
         authoring::register(r);
         members::register(r);
+        notify_caps::register(r);
         jobs_caps::register(r);
         r.capability(
             CapabilityDescriptor::query("sotun.system.ping", "Health check through the kernel", json!({ "type": "object" }))

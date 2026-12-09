@@ -270,3 +270,5 @@ resources. It provides `config_from_env`, `validate_config`, `load_definitions`,
 `validate`, `migrate`, `provisioner` and `serve`, the same as `sotun serve|validate|migrate|provisioner`.
 An app's `lib.rs` shrinks to building one `AppHost`; its `main.rs` keeps only clap and its own
 commands. Tests: `crates/sotun-server/tests/host.rs`.
+| D-NOTIFY-TARGET | 2026-12-10 | Each workspace stores its Telegram chat id in `sotun.notify_targets` (RLS), set by an admin with `sotun.notify.set_telegram`. `SOTUN_TELEGRAM_CHAT_ID` is optional and only used while there is one workspace; a workspace without a chat is skipped. Known limit: an admin may name any chat the server's bot is already in. | Several teams share one bot without reading each other's messages. |
+| D-NOTIFY-MEMBERS | 2026-12-10 | A rule's `to` accepts `members` and `others` for `inbox` and `email`. | A team chat message has to reach the team, not only its author. |

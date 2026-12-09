@@ -892,6 +892,12 @@ fn check_notification(app: &AppDef, np: &str, n: &NotificationDef, s: &mut Sink)
         if t == "created_by" || t == "updated_by" || is_uuid(t) {
             continue;
         }
+        if (t == "members" || t == "others")
+            && !m.fields.contains_key(t)
+            && matches!(n.channel.as_str(), "inbox" | "email")
+        {
+            continue;
+        }
         match m.fields.get(t) {
             Some(f)
                 if f.ty == FieldType::Ref
