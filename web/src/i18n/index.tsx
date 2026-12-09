@@ -19,8 +19,12 @@ interface Prefs {
 
 const STORE_KEY = 'sotun.ui'
 
-function loadPrefs(): Prefs {
-  const base: Prefs = { lang: navigator.language.toLowerCase().startsWith('fa') ? 'fa' : 'en', digits: 'auto', calendar: 'auto' }
+function loadPrefs(defaultLang?: Lang): Prefs {
+  const base: Prefs = {
+    lang: defaultLang ?? (navigator.language.toLowerCase().startsWith('fa') ? 'fa' : 'en'),
+    digits: 'auto',
+    calendar: 'auto',
+  }
   try {
     const raw = localStorage.getItem(STORE_KEY)
     if (!raw) return base
@@ -67,8 +71,9 @@ function pad(n: number, w = 2) {
   return String(n).padStart(w, '0')
 }
 
-export function I18nProvider({ children }: { children: ReactNode }) {
-  const [prefs, setPrefs] = useState<Prefs>(loadPrefs)
+/** `defaultLang` = the app's first language before the user picks one (else the browser language). */
+export function I18nProvider({ children, defaultLang }: { children: ReactNode; defaultLang?: Lang }) {
+  const [prefs, setPrefs] = useState<Prefs>(() => loadPrefs(defaultLang))
   const { lang } = prefs
   const persianDigits = prefs.digits === 'auto' ? lang === 'fa' : prefs.digits === 'persian'
   const calendarKind: CalendarKind = prefs.calendar === 'auto' ? (lang === 'fa' ? 'jalali' : 'gregorian') : prefs.calendar
