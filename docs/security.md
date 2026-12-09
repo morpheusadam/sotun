@@ -238,3 +238,9 @@ Please do not file a public issue for a vulnerability.
   times out after 10 s and signs `"{timestamp}.{body}"` with HMAC-SHA256 so the receiver can verify and reject replays.
   Email recipients come from this workspace's memberships only; subject newlines are stripped. SMTP credentials and the
   webhook secret live in the environment, never in a definition or the database.
+
+## Members and devices
+
+Admins manage members with `sotun.member.set_roles|set_active|remove`; every member may call
+`sotun.member.list`. `sotun.device.list|revoke` show and end the caller own login sessions only
+(D-MEMBER, D-DEVICE).

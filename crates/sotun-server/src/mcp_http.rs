@@ -115,7 +115,7 @@ pub async fn principal_for(
     };
     let mut tx = sotun_db::begin_scoped(pool, Some(user.user.id), None).await?;
     let roles: Option<(Vec<String>,)> = sqlx::query_as(
-        "select roles from sotun.memberships where tenant_id = $1 and user_id = sotun.uid()",
+        "select roles from sotun.memberships where tenant_id = $1 and user_id = sotun.uid() and disabled_at is null",
     )
     .bind(tenant_id)
     .fetch_optional(tx.conn())

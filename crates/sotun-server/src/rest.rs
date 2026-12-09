@@ -61,7 +61,9 @@ async fn call(
     id: &str,
     input: Value,
 ) -> Result<Value> {
-    let ctx = Ctx::new(kernel, t.principal, Door::Http).with_idempotency_key(idem(headers));
+    let ctx = Ctx::new(kernel, t.principal, Door::Http)
+        .with_idempotency_key(idem(headers))
+        .with_session(t.auth.session);
     kernel.execute(ctx, id, input).await
 }
 

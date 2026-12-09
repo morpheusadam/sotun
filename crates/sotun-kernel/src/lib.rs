@@ -137,6 +137,8 @@ pub struct Ctx {
     pub request_id: String,
     /// Set only by the sync push: the write replays a client operation (see `WriteStamp`).
     pub stamp: Option<sotun_types::WriteStamp>,
+    /// Public id of the caller's login session, set by the HTTP door only.
+    pub session: Option<String>,
     kernel: Kernel,
 }
 
@@ -148,6 +150,7 @@ impl Ctx {
             idempotency_key: None,
             request_id: uuid::Uuid::now_v7().to_string(),
             stamp: None,
+            session: None,
             kernel: kernel.clone(),
         }
     }
@@ -158,6 +161,11 @@ impl Ctx {
     /// Mark the call as a replay of a client operation (sync push).
     pub fn with_stamp(mut self, stamp: Option<sotun_types::WriteStamp>) -> Self {
         self.stamp = stamp;
+        self
+    }
+    /// Which login session this call came from (`None` for tokens and non-HTTP doors).
+    pub fn with_session(mut self, session: Option<String>) -> Self {
+        self.session = session;
         self
     }
     pub fn kernel(&self) -> &Kernel {

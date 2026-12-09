@@ -36,6 +36,7 @@ use sqlx::PgPool;
 
 pub mod authoring;
 pub mod mcp_http;
+mod members;
 pub mod meta;
 pub mod openapi;
 pub mod rest;
@@ -84,6 +85,7 @@ impl Plugin for SystemPlugin {
     }
     fn build(&self, r: &mut Registrar) -> Result<()> {
         authoring::register(r);
+        members::register(r);
         r.capability(
             CapabilityDescriptor::query("sotun.system.ping", "Health check through the kernel", json!({ "type": "object" }))
                 .describe("Returns `pong`, the server version and who you are. Safe for anyone.")
@@ -443,10 +445,13 @@ async fn call_global(
     headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> ApiResult<Json<Value>> {
+    let session = user.as_ref().and_then(|u| u.session.clone());
     let principal = user
         .map(|u| u.principal())
         .unwrap_or_else(Principal::anonymous);
-    let ctx = Ctx::new(&kernel, principal, Door::Http).with_idempotency_key(idem(&headers));
+    let ctx = Ctx::new(&kernel, principal, Door::Http)
+        .with_idempotency_key(idem(&headers))
+        .with_session(session);
     let input = parse_body(&body)?;
     Ok(Json(kernel.execute(ctx, &id, input).await?))
 }
@@ -458,7 +463,9 @@ async fn call_tenant(
     headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> ApiResult<Json<Value>> {
-    let ctx = Ctx::new(&kernel, tctx.principal, Door::Http).with_idempotency_key(idem(&headers));
+    let ctx = Ctx::new(&kernel, tctx.principal, Door::Http)
+        .with_idempotency_key(idem(&headers))
+        .with_session(tctx.auth.session);
     let input = parse_body(&body)?;
     Ok(Json(kernel.execute(ctx, &id, input).await?))
 }

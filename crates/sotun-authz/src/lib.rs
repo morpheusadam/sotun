@@ -93,6 +93,13 @@ impl PolicySet {
                     ],
                     ..Default::default()
                 },
+                // Who else is here, and the caller's own signed-in devices (the handler insists
+                // on a login session). Changing members is `Tier::Admin`, so no rule here.
+                Rule {
+                    roles: vec!["*".into()],
+                    capabilities: vec!["sotun.member.list".into(), "sotun.device.*".into()],
+                    ..Default::default()
+                },
             ],
             forbid: vec![],
         }

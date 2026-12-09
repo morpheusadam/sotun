@@ -34,6 +34,8 @@ pub struct Member {
     pub email: String,
     pub display_name: String,
     pub roles: Vec<String>,
+    /// `false` when the workspace has switched this member off.
+    pub active: bool,
 }
 
 impl<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow> for Member {
@@ -44,6 +46,7 @@ impl<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow> for Member {
             email: row.try_get("email")?,
             display_name: row.try_get("display_name")?,
             roles: row.try_get("roles")?,
+            active: row.try_get("active")?,
         })
     }
 }
@@ -102,7 +105,7 @@ async fn resolve_db(
     let mut tx = sotun_db::begin_scoped(pool, Some(user_id), None).await?;
     let row: Option<(Uuid, String, String, Vec<String>)> = sqlx::query_as(
         "select t.id, t.slug, t.name, m.roles from sotun.tenants t
-         join sotun.memberships m on m.tenant_id = t.id and m.user_id = sotun.uid()
+         join sotun.memberships m on m.tenant_id = t.id and m.user_id = sotun.uid() and m.disabled_at is null
          where t.slug = $1",
     )
     .bind(slug)
@@ -221,7 +224,7 @@ pub async fn my_tenants(pool: &PgPool, user_id: Uuid) -> Result<Vec<(Tenant, Vec
     let mut tx = sotun_db::begin_scoped(pool, Some(user_id), None).await?;
     let rows: Vec<(Uuid, String, String, Vec<String>)> = sqlx::query_as(
         "select t.id, t.slug, t.name, m.roles from sotun.memberships m join sotun.tenants t on t.id = m.tenant_id
-         where m.user_id = sotun.uid() order by t.name",
+         where m.user_id = sotun.uid() and m.disabled_at is null order by t.name",
     )
     .fetch_all(tx.conn())
     .await?;
@@ -235,7 +238,7 @@ pub async fn my_tenants(pool: &PgPool, user_id: Uuid) -> Result<Vec<(Tenant, Vec
 pub async fn members(pool: &PgPool, p: &Principal) -> Result<Vec<Member>> {
     let mut tx = sotun_db::begin(pool, p).await?;
     let rows = sqlx::query_as::<_, Member>(
-        "select m.user_id, u.email, u.display_name, m.roles from sotun.memberships m join sotun.users u on u.id = m.user_id
+        "select m.user_id, u.email, u.display_name, m.roles, m.disabled_at is null as active from sotun.memberships m join sotun.users u on u.id = m.user_id
          where m.tenant_id = sotun.tid() order by u.email",
     )
     .fetch_all(tx.conn())
@@ -333,8 +336,37 @@ pub async fn remove_member(pool: &PgPool, p: &Principal, user_id: Uuid) -> Resul
     Ok(())
 }
 
+/// Switch a member off (or back on) without removing them. Nobody can switch themselves off, only
+/// an owner touches an owner, and the last active owner stays on.
+pub async fn set_active(pool: &PgPool, p: &Principal, user_id: Uuid, active: bool) -> Result<()> {
+    if !active && Some(user_id) == p.user_id {
+        return Err(Error::conflict("tenant.cannot_disable_self")
+            .detail("ask another admin to switch your access off"));
+    }
+    let mut tx = sotun_db::begin(pool, p).await?;
+    if !can_manage_owners(p) && is_owner(&mut tx, user_id).await? {
+        return Err(Error::forbidden("tenant.owner_required"));
+    }
+    let n = sqlx::query(
+        "update sotun.memberships set disabled_at = case when $2 then null else coalesce(disabled_at, now()) end
+         where tenant_id = sotun.tid() and user_id = $1",
+    )
+    .bind(user_id)
+    .bind(active)
+    .execute(tx.conn())
+    .await?
+    .rows_affected();
+    if n == 0 {
+        return Err(Error::not_found("tenant.member_not_found"));
+    }
+    ensure_owner_left(&mut tx).await?;
+    tx.commit().await?;
+    sotun_auth::cache::invalidate(pool);
+    Ok(())
+}
+
 async fn ensure_owner_left(tx: &mut sotun_db::Tx) -> Result<()> {
-    let (n,): (i64,) = sqlx::query_as("select count(*) from sotun.memberships where tenant_id = sotun.tid() and 'owner' = any(roles)")
+    let (n,): (i64,) = sqlx::query_as("select count(*) from sotun.memberships where tenant_id = sotun.tid() and 'owner' = any(roles) and disabled_at is null")
         .fetch_one(tx.conn())
         .await?;
     if n == 0 {

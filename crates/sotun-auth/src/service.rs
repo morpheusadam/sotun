@@ -51,6 +51,58 @@ pub struct AuthUser {
     pub via: AuthVia,
     /// Set when an API token is pinned to one tenant.
     pub token_tenant: Option<Uuid>,
+    /// Public id of the login session behind this request (`None` for API tokens); the same id
+    /// [`list_sessions`] returns.
+    #[serde(skip)]
+    pub session: Option<String>,
+}
+
+/// A session's public id: the hex of its stored hash, which cannot be turned back into the secret.
+fn session_id(hash: &[u8]) -> String {
+    hash.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The user's live login sessions (their signed-in devices), most recently seen first.
+pub async fn list_sessions(pool: &PgPool, user_id: Uuid) -> Result<Vec<serde_json::Value>> {
+    type Row = (
+        String,
+        Option<String>,
+        Option<String>,
+        OffsetDateTime,
+        OffsetDateTime,
+        OffsetDateTime,
+    );
+    let rows: Vec<Row> = sqlx::query_as(
+        "select encode(id_hash, 'hex'), user_agent, ip, created_at, last_seen_at, expires_at
+         from sotun.sessions where user_id = $1 and expires_at > now() order by last_seen_at desc",
+    )
+    .bind(user_id)
+    .fetch_all(pool)
+    .await?;
+    let fmt = |t: OffsetDateTime| {
+        t.format(&time::format_description::well_known::Rfc3339)
+            .ok()
+    };
+    Ok(rows
+        .into_iter()
+        .map(|(id, agent, ip, created, seen, exp)| serde_json::json!({ "id": id, "user_agent": agent, "ip": ip, "created_at": fmt(created), "last_seen_at": fmt(seen), "expires_at": fmt(exp) }))
+        .collect())
+}
+
+/// Sign one of the user's devices out (`auth.session_not_found` when the session is not theirs).
+pub async fn revoke_session(pool: &PgPool, user_id: Uuid, id: &str) -> Result<()> {
+    let done = sqlx::query(
+        "delete from sotun.sessions where user_id = $1 and encode(id_hash, 'hex') = $2",
+    )
+    .bind(user_id)
+    .bind(id)
+    .execute(pool)
+    .await?;
+    if done.rows_affected() == 0 {
+        return Err(Error::not_found("auth.session_not_found"));
+    }
+    crate::cache::invalidate(pool);
+    Ok(())
 }
 
 impl AuthUser {
@@ -336,6 +388,7 @@ async fn lookup(pool: &PgPool, value: &str, via: AuthVia) -> Result<AuthUser> {
     let cache = crate::cache::for_pool(pool);
     if let Some(e) = cache.as_ref().and_then(|c| c.get_cred(token, &hash)) {
         return Ok(AuthUser {
+            session: (!token).then(|| session_id(&hash)),
             user: e.user,
             via,
             token_tenant: e.token_tenant,
@@ -392,6 +445,7 @@ async fn lookup(pool: &PgPool, value: &str, via: AuthVia) -> Result<AuthUser> {
         );
     }
     Ok(AuthUser {
+        session: (!token).then(|| session_id(&hash)),
         user,
         via,
         token_tenant,

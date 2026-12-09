@@ -112,7 +112,7 @@ impl EmailNotifier {
         let mut tx = sotun_db::begin_scoped(&self.pool, None, Some(n.tenant_id)).await?;
         let rows: Vec<(String,)> = sqlx::query_as(
             "select u.email from sotun.memberships m join sotun.users u on u.id = m.user_id
-             where m.tenant_id = sotun.tid() and u.disabled_at is null
+             where m.tenant_id = sotun.tid() and u.disabled_at is null and m.disabled_at is null
                and ($1::uuid is null or u.id = $1) order by u.email",
         )
         .bind(n.user_id)
