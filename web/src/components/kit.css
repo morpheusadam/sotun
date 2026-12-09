@@ -248,3 +248,9 @@ button.sk-card { inline-size: 100%; text-align: start; font: inherit; cursor: po
 .sk-row-actions { display: flex; gap: 6px; }
 .sk-table-foot { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; padding: 8px 12px; border-top: 1px solid var(--sk-border); }
 .sk-report-totals { display: inline-flex; flex-wrap: wrap; gap: 16px; }
+.sk-cmd__input { inline-size: 100%; padding: var(--sk-space-3); background: var(--sk-surface); color: var(--sk-text); border: 1px solid var(--sk-border-strong); border-radius: var(--sk-radius-lg); font: inherit; }
+.sk-cmd__list { list-style: none; margin: var(--sk-space-3) 0 0; padding: 0; max-block-size: 50vh; overflow: auto; }
+.sk-cmd__item { display: flex; justify-content: space-between; gap: var(--sk-space-3); padding: var(--sk-space-2) var(--sk-space-3); border-radius: var(--sk-radius-lg); cursor: pointer; }
+.sk-cmd__item small, .sk-cmd__empty { color: var(--sk-text-muted); }
+.sk-cmd__item[aria-selected='true'] { background: var(--sk-primary-soft); }
+.sk-cmd__empty { padding: var(--sk-space-3); }
