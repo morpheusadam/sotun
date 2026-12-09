@@ -1,5 +1,5 @@
-import { useEffect, useMemo, type ReactNode } from 'react'
-import { Button, ErrorState, EmptyState, Icon, NavShell, Select, type NavGroup } from '../components'
+import { useEffect, useMemo, type ComponentType, type ReactNode } from 'react'
+import { Button, ErrorState, EmptyState, Icon, NavShell, Select, type NavGroup, type NavShellProps } from '../components'
 import { PrefsMenu } from '../components/PrefsMenu'
 import { useI18n } from '../i18n'
 import { humanize } from '../meta/types'
@@ -11,9 +11,10 @@ import { ReportView } from '../pages/ReportView'
 import { ViewHost } from '../views/ViewHost'
 import { modelName } from '../views/shared'
 import { href, navigate, useRoute, type Route } from './router'
+import { activeNavId } from './nav'
 import { useSession } from './session'
 
-export function AppShell({ banner }: { banner?: ReactNode }) {
+export function AppShell({ banner, shell: Shell = NavShell, home }: { banner?: ReactNode; shell?: ComponentType<NavShellProps>; home?: ComponentType }) {
   const i18n = useI18n()
   const { t, tr } = i18n
   const session = useSession()
@@ -62,22 +63,12 @@ export function AppShell({ banner }: { banner?: ReactNode }) {
     return [home, ...perApp, ...reports, workspace]
   }, [apps, i18n, t, tr])
 
-  const activeId = useMemo(() => {
-    if (route.kind === 'home') return 'home'
-    if (route.kind === 'page') return `${route.app}/p/${route.path}`
-    if (route.kind === 'app') return undefined
-    if (route.kind === 'workspace') return `_/${route.page}`
-    if (route.kind === 'report') return `${route.app}/_reports/${route.key}`
-    const ids = groups.flatMap((g) => g.items.map((x) => x.id))
-    const exact = route.view ? `${route.app}/${route.model}?${route.view}` : undefined
-    if (exact && ids.includes(exact)) return exact
-    return ids.find((id) => id === `${route.app}/${route.model}`) ?? ids.find((id) => id.startsWith(`${route.app}/${route.model}?`))
-  }, [route, groups])
+  const activeId = useMemo(() => activeNavId(route, groups), [route, groups])
 
   const tenantOptions = session.tenants.map((x) => ({ value: x.slug, label: x.name }))
 
   return (
-    <NavShell
+    <Shell
       brand={
         <a href={href.home()} className="sk-brand">
           <span className="sk-brand__mark" aria-hidden="true">
@@ -112,18 +103,18 @@ export function AppShell({ banner }: { banner?: ReactNode }) {
         </>
       }
     >
-      <Screen route={route} />
-    </NavShell>
+      <Screen route={route} home={home} />
+    </Shell>
   )
 }
 
-function Screen({ route: r }: { route: Route }) {
+function Screen({ route: r, home: HomeScreen = Home }: { route: Route; home?: ComponentType }) {
   const { t } = useI18n()
   const reg = useRegistry()
   const { meta } = useSession()
   switch (r.kind) {
     case 'home':
-      return <Home />
+      return <HomeScreen />
     case 'app':
       return <AppRedirect app={r.app} />
     case 'page': {
