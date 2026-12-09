@@ -244,3 +244,5 @@ Please do not file a public issue for a vulnerability.
 Admins manage members with `sotun.member.set_roles|set_active|remove`; every member may call
 `sotun.member.list`. `sotun.device.list|revoke` show and end the caller own login sessions only
 (D-MEMBER, D-DEVICE).
+
+Jobs: every member may `sotun.job.list|get|cancel` in the own workspace. `sotun.job.claim|heartbeat|complete|fail` need the `sotun.runner` role (D-JOBS-RUNNER) and only touch jobs of the caller tenant; a runner cannot finish a job that is not `running`.
