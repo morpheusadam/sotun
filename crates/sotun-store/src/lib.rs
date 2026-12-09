@@ -148,6 +148,20 @@ pub trait RecordStore: Send + Sync {
     ) -> BoxFuture<'a, Result<Record>>;
 
     /// Archive (models with `archive: true`) or remove the record; returns the image before.
+    /// The counter primitive: add `by` to the `int` field `field` of one record, atomically, and
+    /// return the record as it is after the write (an empty value counts as 0). The row is locked
+    /// before it is read, so concurrent callers queue and never get the same value or a version
+    /// conflict. The lock lasts until the surrounding transaction ends: inside a unit of work take
+    /// the number last. The write is a normal update (new version, audit, sync log).
+    fn increment<'a>(
+        &'a self,
+        p: &'a Principal,
+        m: &'a ModelRef,
+        id: Uuid,
+        field: &'a str,
+        by: i64,
+        a: &'a Access,
+    ) -> BoxFuture<'a, Result<Record>>;
     fn delete<'a>(
         &'a self,
         p: &'a Principal,
@@ -190,4 +204,37 @@ impl std::ops::Deref for StoreHandle {
     fn deref(&self) -> &Self::Target {
         &*self.0
     }
+}
+
+/// The patch of [`RecordStore::increment`], from the locked record.
+fn counter_patch(
+    model: &sotun_model::ModelDef,
+    current: &Record,
+    field: &str,
+    by: i64,
+) -> Result<(i64, Record)> {
+    let is_int = model
+        .fields
+        .get(field)
+        .is_some_and(|f| f.ty == sotun_model::FieldType::Int);
+    let value = current.get(field);
+    // a field the caller may not read is absent, never silently 0
+    if !is_int || value.is_none() {
+        return Err(
+            sotun_types::Error::unprocessable("validation.not_a_counter")
+                .detail(format!("`{field}` is not a readable int field")),
+        );
+    }
+    let next = value
+        .and_then(Value::as_i64)
+        .unwrap_or(0)
+        .checked_add(by)
+        .ok_or_else(|| sotun_types::Error::unprocessable("validation.counter_overflow"))?;
+    let version = current
+        .get("version")
+        .and_then(Value::as_i64)
+        .ok_or_else(sotun_types::Error::internal)?;
+    let mut patch = Record::new();
+    patch.insert(field.to_string(), Value::from(next));
+    Ok((version, patch))
 }

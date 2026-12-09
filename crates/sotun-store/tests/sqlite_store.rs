@@ -1154,3 +1154,32 @@ async fn many_to_many_links_are_replaced_and_never_cross_tenants() {
     assert_eq!(n, 1, "the failed create left no author behind");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[tokio::test]
+async fn increment_counts_once_per_caller() {
+    let db = std::sync::Arc::new(mem().await);
+    let p = who(Uuid::now_v7());
+    let r = db
+        .create(&p, &tag(), &rec(json!({ "name": "n" })), &acc())
+        .await
+        .expect("create");
+    let id: Uuid = s(&r, "id").parse().expect("id");
+    let calls: Vec<_> = (0..20)
+        .map(|_| {
+            let (db, p) = (db.clone(), p.clone());
+            tokio::spawn(async move { db.increment(&p, &tag(), id, "uses", 1, &acc()).await })
+        })
+        .collect();
+    let mut got = vec![];
+    for c in calls {
+        let r = c.await.expect("join").expect("increment");
+        got.push(r["uses"].as_i64().expect("int"));
+    }
+    got.sort_unstable();
+    assert_eq!(got, (1..=20).collect::<Vec<_>>());
+    let e = db
+        .increment(&p, &tag(), id, "name", 1, &acc())
+        .await
+        .expect_err("not an int");
+    assert_eq!(e.status, 422, "{e:?}");
+}

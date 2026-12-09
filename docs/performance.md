@@ -90,6 +90,19 @@ The 12 ms p50 target is met. The 120 posts per s target at c=8 is not: sampling
 `pg_stat_activity` under load shows the waits are now Sarbast's own `setup_number_series` row lock
 (taken early in the post and held to the commit), which the engine counter primitive replaces.
 
+### Counter (2026-12-09, D-COUNTER)
+
+Sarbast `journal.post` now numbers the entry with `RecordStore::increment` as its last write
+(before: version-checked update taken at the start of the post).
+
+| | Opt-in sync | Counter |
+|---|---|---|
+| p50 / statements | 10.0-10.7 ms / 48 | 10.5-10.9 ms / 49 |
+| posts per second, c=1 / c=4 / c=8 | 85-89 / 82-87 / 74-79 | 85-89 / 123-126 / 123-129 |
+
+The 120 posts per s target at c=8 is met. What is left is the cost of gap-free numbers: posts of
+one series queue on its row from the number to the commit (WAL flush included).
+
 ## Building and testing faster (D-PERF-2, D-PERF-5, D-PERF-6)
 
 - `sotun-server` and `sotun-engine` compile wasmtime only with their `plugins` feature, so an app

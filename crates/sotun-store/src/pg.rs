@@ -1080,13 +1080,33 @@ impl PgStore {
     ) -> Result<Record> {
         let (_, schema) = self.ensure(p).await?;
         let shape = self.shape(m, &schema)?;
-        let model = shape.model;
         let mut tx = self.begin(p).await?;
         lock_in_scope(&mut tx, &shape, id, a).await?;
+        let rec = self
+            .update_locked(&mut tx, &schema, m, id, version, patch, a)
+            .await?;
+        tx.commit().await?;
+        Ok(rec)
+    }
+
+    /// The body of an update, on a row the caller has locked in `tx`.
+    #[allow(clippy::too_many_arguments)]
+    async fn update_locked(
+        &self,
+        tx: &mut Tx,
+        schema: &str,
+        m: &ModelRef,
+        id: Uuid,
+        version: i64,
+        patch: &Record,
+        a: &Access,
+    ) -> Result<Record> {
+        let shape = self.shape(m, schema)?;
+        let model = shape.model;
         let mut patch = patch.clone();
-        resolve_files(&mut tx, model, &mut patch).await?;
+        resolve_files(tx, model, &mut patch).await?;
         let patch = &patch;
-        let extra = link::before_update(self, &mut tx, &schema, &shape, id, patch).await?;
+        let extra = link::before_update(self, tx, schema, &shape, id, patch).await?;
         let mut engine = a.engine_fields.clone();
         engine.extend(extra);
         let prep = prepare(model, patch, false, a.write.as_deref(), &engine)?;
@@ -1116,26 +1136,51 @@ impl PgStore {
             shape.table(),
             sets.join(", ")
         );
-        let mut parents = link::rollup_parents(self, &mut tx, &shape, m, id).await?;
+        let mut parents = link::rollup_parents(self, tx, &shape, m, id).await?;
         let done = apply(sqlx::query(AssertSqlSafe(sql)), &binds)
             .execute(tx.conn())
             .await
             .map_err(|e| write_error(&shape, e))?;
         if done.rows_affected() == 0 {
-            return Err(miss(&mut tx, &shape, id, a, Some(version), Some(false)).await);
+            return Err(miss(tx, &shape, id, a, Some(version), Some(false)).await);
         }
         for (field, ids) in &prep.m2m {
-            write_m2m(&mut tx, &shape, id, field, ids).await?;
+            write_m2m(tx, &shape, id, field, ids).await?;
         }
-        parents.extend(link::rollup_parents(self, &mut tx, &shape, m, id).await?);
-        let mut touched = link::settle(self, &mut tx, &schema, m, parents).await?;
-        touched.extend(link::propagate(self, &mut tx, &schema, m, id, &prep.names).await?);
-        let rec = read_one(&mut tx, &shape, id, a, &fields)
+        parents.extend(link::rollup_parents(self, tx, &shape, m, id).await?);
+        let mut touched = link::settle(self, tx, schema, m, parents).await?;
+        touched.extend(link::propagate(self, tx, schema, m, id, &prep.names).await?);
+        let rec = read_one(tx, &shape, id, a, &fields)
             .await?
             .ok_or_else(out_of_scope)?;
-        audit(&mut tx, m, model, a, "update", id, &prep.names).await?;
-        record_change(&mut tx, m, model, id, ChangeOp::Update, &prep.names, a).await?;
-        self.record_touched(&mut tx, &schema, touched).await?;
+        audit(tx, m, model, a, "update", id, &prep.names).await?;
+        record_change(tx, m, model, id, ChangeOp::Update, &prep.names, a).await?;
+        self.record_touched(tx, schema, touched).await?;
+        Ok(rec)
+    }
+
+    async fn increment_impl(
+        &self,
+        p: &Principal,
+        m: &ModelRef,
+        id: Uuid,
+        field: &str,
+        by: i64,
+        a: &Access,
+    ) -> Result<Record> {
+        let (_, schema) = self.ensure(p).await?;
+        let shape = self.shape(m, &schema)?;
+        let mut tx = self.begin(p).await?;
+        // the lock holds from this read to the end of the transaction
+        lock_in_scope(&mut tx, &shape, id, a).await?;
+        let fields = out_fields(shape.model, a, None, true)?;
+        let current = read_one(&mut tx, &shape, id, a, &fields)
+            .await?
+            .ok_or_else(|| Error::not_found("record.not_found"))?;
+        let (version, patch) = crate::counter_patch(shape.model, &current, field, by)?;
+        let rec = self
+            .update_locked(&mut tx, &schema, m, id, version, &patch, a)
+            .await?;
         tx.commit().await?;
         Ok(rec)
     }
@@ -1288,6 +1333,17 @@ impl RecordStore for PgStore {
         a: &'a Access,
     ) -> BoxFuture<'a, Result<Record>> {
         Box::pin(self.update_impl(p, m, id, version, patch, a))
+    }
+    fn increment<'a>(
+        &'a self,
+        p: &'a Principal,
+        m: &'a ModelRef,
+        id: Uuid,
+        field: &'a str,
+        by: i64,
+        a: &'a Access,
+    ) -> BoxFuture<'a, Result<Record>> {
+        Box::pin(self.increment_impl(p, m, id, field, by, a))
     }
     fn delete<'a>(
         &'a self,

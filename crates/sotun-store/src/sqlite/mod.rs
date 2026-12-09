@@ -1358,6 +1358,31 @@ impl SqliteStore {
         Ok(rec)
     }
 
+    #[allow(clippy::too_many_arguments)]
+    async fn increment_tx(
+        &self,
+        conn: &mut SqliteConnection,
+        tenant: Uuid,
+        p: &Principal,
+        m: &ModelRef,
+        id: Uuid,
+        field: &str,
+        by: i64,
+        a: &Access,
+    ) -> Result<Record> {
+        let (_, model) = self.catalog.model(m)?;
+        self.require_in_scope(conn, &tenant.to_string(), m, model, id, a)
+            .await?;
+        let fields = out_fields(model, a, None, true)?;
+        let current = self
+            .read_one(conn, tenant, m, id, a, &fields)
+            .await?
+            .ok_or_else(|| Error::not_found("record.not_found"))?;
+        let (version, patch) = crate::counter_patch(model, &current, field, by)?;
+        self.update_tx(conn, tenant, p, m, id, version, &patch, a)
+            .await
+    }
+
     /// End a write transaction: commit on success, roll back on any error.
     async fn finish<T>(tx: sqlx::Transaction<'static, sqlx::Sqlite>, r: Result<T>) -> Result<T> {
         match r {
@@ -1430,6 +1455,25 @@ impl RecordStore for SqliteStore {
             let mut tx = self.begin_write().await?;
             let r = self
                 .update_tx(&mut tx, tenant, p, m, id, version, patch, a)
+                .await;
+            Self::finish(tx, r).await
+        })
+    }
+    fn increment<'a>(
+        &'a self,
+        p: &'a Principal,
+        m: &'a ModelRef,
+        id: Uuid,
+        field: &'a str,
+        by: i64,
+        a: &'a Access,
+    ) -> BoxFuture<'a, Result<Record>> {
+        Box::pin(async move {
+            let tenant = self.ensure(p).await?;
+            let _g = self.gate.lock().await;
+            let mut tx = self.begin_write().await?;
+            let r = self
+                .increment_tx(&mut tx, tenant, p, m, id, field, by, a)
                 .await;
             Self::finish(tx, r).await
         })

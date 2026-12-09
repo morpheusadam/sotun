@@ -18,7 +18,7 @@ Measured on the 4-core Fedora host with Sarbast as the load (`sotun-apps/perf/RE
 Sotun gate: 534 tests through nextest, all green. The per-request auth cache keeps every check
 (revocation, membership, token pin, cross-workspace) and has its own tests (`tests/auth_cache.rs`).
 The unit of work (D-UOW-1) took `journal.post` from 42.6 ms and 5 commits to 13.7 ms and 1 commit.
-It still takes the `sync_state` row lock; next: sync only for `sync: true` models, then counters.
+It still takes the `sync_state` row lock; done since: opt-in sync (D-SYNC-OPT) and the counter primitive (D-COUNTER).
 
 ## Current state (2026-12-08, M8 and the SEC fixes integrated on `main`)
 

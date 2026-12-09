@@ -173,3 +173,60 @@ async fn two_live_transactions_in_one_unit_are_an_error() {
     .expect("unit");
     assert_eq!(t.count().await, 1);
 }
+
+#[tokio::test]
+async fn a_counter_never_repeats_and_rolls_back_with_its_unit() {
+    let Some(t) = setup("uow-counter").await else {
+        return;
+    };
+    let tag = ModelRef::new("shop", "tag");
+    let Value::Object(f) = json!({ "name": uniq() }) else {
+        unreachable!()
+    };
+    let fields: Record = f.into_iter().collect();
+    let r = t
+        .store
+        .create(
+            &t.ctx.principal,
+            &tag,
+            &fields,
+            &Access::new(Door::Internal),
+        )
+        .await
+        .expect("create");
+    let id: uuid::Uuid = r["id"].as_str().expect("id").parse().expect("uuid");
+    let calls: Vec<_> = (0..16)
+        .map(|_| {
+            let (h, p, m) = (t.store.clone(), t.ctx.principal.clone(), tag.clone());
+            tokio::spawn(async move {
+                h.increment(&p, &m, id, "uses", 1, &Access::new(Door::Internal))
+                    .await
+            })
+        })
+        .collect();
+    let mut got = vec![];
+    for c in calls {
+        let r = c.await.expect("join").expect("increment");
+        got.push(r["uses"].as_i64().expect("int"));
+    }
+    got.sort_unstable();
+    assert_eq!(got, (1..=16).collect::<Vec<_>>());
+
+    // a failed unit gives its number back: no gap
+    let take = || {
+        let a = Access::new(Door::Internal);
+        let (h, p, m) = (t.store.clone(), t.ctx.principal.clone(), tag.clone());
+        async move {
+            let r = h.increment(&p, &m, id, "uses", 1, &a).await?;
+            Ok::<_, Error>(r["uses"].as_i64().expect("int"))
+        }
+    };
+    let failed: Result<()> = sotun_engine::unit(&t.ctx, async {
+        assert_eq!(take().await?, 17);
+        Err(Error::internal())
+    })
+    .await;
+    assert!(failed.is_err());
+    assert_eq!(take().await.expect("take"), 17);
+    drop(t.h);
+}

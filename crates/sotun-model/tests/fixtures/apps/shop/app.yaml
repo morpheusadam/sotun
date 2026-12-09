@@ -42,6 +42,7 @@ models:
     archive: false
     fields:
       name: { type: string, required: true, max: 40, unique: true }
+      uses: { type: int }
   document:
     title: { en: Document }
     display: title
