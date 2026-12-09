@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useContext, useEffect, useState } from 'react'
 import { useApi } from '../api'
-import { useSession } from '../app/session'
+import { RolePresetsContext, type RolePreset } from '../app/roles'
+import { inviteLink, useSession } from '../app/session'
 import { Button, Checkbox, ConfirmDialog, Dialog, EmptyState, ErrorState, Field, Icon, Loading, Select, Table, TextInput, errorMessage, useToast, type Column } from '../components'
-import { useI18n } from '../i18n'
+import { useI18n, type MessageKey } from '../i18n'
 import { PageHead } from '../views/shared'
 
 interface Member {
@@ -13,6 +14,13 @@ interface Member {
 }
 
 const BUILTIN = ['owner', 'admin', 'member']
+
+/** The `role.<name>` message, or the role's own name when there is none. */
+function roleLabel(t: (key: MessageKey) => string, role: string): string {
+  const key = `role.${role}`
+  const label = t(key as MessageKey)
+  return label === key ? role : label
+}
 
 const sameRoles = (a: string[], b: string[]) => a.length === b.length && a.every((r) => b.includes(r))
 
@@ -25,6 +33,7 @@ export function MembersPage() {
   const myRoles = session.tenant.roles
   const isOwner = myRoles.includes('owner')
   const isAdmin = isOwner || myRoles.includes('admin')
+  const presetRoles = useContext(RolePresetsContext).flatMap((p) => p.roles)
 
   const [items, setItems] = useState<Member[]>([])
   const [draft, setDraft] = useState<Record<string, string[]>>({})
@@ -103,13 +112,13 @@ export function MembersPage() {
       title: t('members.roles'),
       render: (m) => {
         const cur = draft[m.user_id] ?? m.roles
-        const all = [...BUILTIN, ...m.roles.filter((r) => !BUILTIN.includes(r))]
+        const all = [...new Set([...BUILTIN, ...presetRoles, ...m.roles])]
         return (
           <div className="sk-roles">
             {all.map((r) => (
               <label key={r} className="sk-roles__item">
                 <Checkbox checked={cur.includes(r)} disabled={!isAdmin || (r === 'owner' && !isOwner)} onChange={(on) => toggle(m, r, on)} />
-                {BUILTIN.includes(r) ? t(`role.${r}`) : r}
+                {roleLabel(t, r)}
               </label>
             ))}
           </div>
@@ -186,6 +195,7 @@ function InviteDialog({ open, isOwner, onClose }: { open: boolean; isOwner: bool
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [token, setToken] = useState<string | null>(null)
+  const presets: RolePreset[] = useContext(RolePresetsContext).filter((p) => isOwner || !p.roles.includes('owner'))
 
   function close() {
     setEmail('')
@@ -199,7 +209,7 @@ function InviteDialog({ open, isOwner, onClose }: { open: boolean; isOwner: bool
     setBusy(true)
     setError(null)
     try {
-      const res = (await api.postApiV1TSlugInvites({ body: { email: email.trim(), roles: [role] } })) as { token?: string }
+      const res = (await api.postApiV1TSlugInvites({ body: { email: email.trim(), roles: presets.find((p) => p.value === role)?.roles ?? ['member'] } })) as { token?: string }
       setToken(res.token ?? '')
     } catch (e) {
       setError(errorMessage(e, t))
@@ -208,7 +218,7 @@ function InviteDialog({ open, isOwner, onClose }: { open: boolean; isOwner: bool
     }
   }
 
-  const roles = (isOwner ? BUILTIN : ['admin', 'member']).map((r) => ({ value: r, label: t(`role.${r}`) }))
+  const roles = presets.map((p) => ({ value: p.value, label: roleLabel(t, p.value) }))
 
   return (
     <Dialog
@@ -250,9 +260,9 @@ function InviteDialog({ open, isOwner, onClose }: { open: boolean; isOwner: bool
         <div className="sk-stack">
           <p>{t('members.invited')}</p>
           <Field label={t('members.token')}>
-            <TextInput readOnly value={token} onFocus={(e) => e.currentTarget.select()} dir="ltr" />
+            <TextInput readOnly value={inviteLink(token)} onFocus={(e) => e.currentTarget.select()} dir="ltr" />
           </Field>
-          <Button variant="secondary" onClick={() => void navigator.clipboard?.writeText(token)}>
+          <Button variant="secondary" onClick={() => void navigator.clipboard?.writeText(inviteLink(token))}>
             {t('members.copy')}
           </Button>
         </div>

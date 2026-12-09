@@ -3,25 +3,27 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use axum::Router;
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::extract::{FromRef, Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use futures_util::StreamExt as _;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use sotun_core::{ApiResult, Json};
 use sotun_kernel::{Ctx, Kernel};
 use sotun_tenancy::TenantCtx;
-use sotun_types::{Door, Error};
+use sotun_types::{CredentialKind, Door, Error, Principal};
 use sqlx::PgPool;
 use tokio::io::AsyncWriteExt as _;
 
 use crate::service::{FileService, Staged, is_media};
+use crate::signed;
 use crate::store::storage_failed;
 
 pub fn router<S>() -> Router<S>
@@ -33,6 +35,8 @@ where
     Router::new()
         .route("/api/v1/t/{slug}/files", get(list).post(upload))
         .route("/api/v1/t/{slug}/files/{id}", get(download).delete(remove))
+        .route("/api/v1/t/{slug}/files/{id}/link", post(link))
+        .route("/api/v1/dl/{token}", get(linked))
 }
 
 type Params = Path<HashMap<String, String>>;
@@ -237,19 +241,103 @@ async fn download(
     Query(q): Query<HashMap<String, String>>,
     headers: HeaderMap,
 ) -> ApiResult<Response> {
-    // the capability decides who may read; the bytes are then streamed from the store
-    let ctx = Ctx::new(&kernel, t.principal.clone(), Door::Http);
-    let out = run(
-        &kernel,
-        t,
-        "files.file.download",
-        json!({ "id": id_of(&p), "meta_only": true }),
-    )
-    .await?;
-    let id = out["file"]["id"]
+    send_file(kernel, t.principal, id_of(&p), q, headers).await
+}
+
+/// The capability call that decides whether `principal` may read file `id`.
+async fn allowed(kernel: &Kernel, principal: &Principal, id: Value) -> sotun_types::Result<Value> {
+    kernel
+        .execute(
+            Ctx::new(kernel, principal.clone(), Door::Http),
+            "files.file.download",
+            json!({ "id": id, "meta_only": true }),
+        )
+        .await
+}
+
+/// `{"ttl_secs": n}` (default one hour, at most a day) -> a URL that needs no login, for tools
+/// that cannot send one (video editors, players). Whoever holds it reads this one file with the
+/// issuer's rights, which are checked again on every request.
+async fn link(
+    State(kernel): State<Kernel>,
+    t: TenantCtx,
+    Path(p): Params,
+    body: Bytes,
+) -> ApiResult<Json<Value>> {
+    let user = t.principal.require_user()?;
+    let slug = p.get("slug").cloned().unwrap_or_default();
+    let out = allowed(&kernel, &t.principal, id_of(&p)).await?;
+    let id = file_id(&out)?;
+    // the body is optional: none (or none we can read) means the default
+    let ttl = serde_json::from_slice::<Value>(&body)
+        .ok()
+        .and_then(|b| b["ttl_secs"].as_i64())
+        .unwrap_or(3600)
+        .clamp(1, 86_400);
+    let exp = time::OffsetDateTime::now_utc().unix_timestamp() + ttl;
+    let token = signed::issue(link_key(), &slug, id, user, exp);
+    Ok(Json(
+        json!({ "url": format!("/api/v1/dl/{token}"), "expires_at": exp }),
+    ))
+}
+
+/// A signed link. Anything wrong with it answers 404, so it never says what exists.
+async fn linked(
+    State(kernel): State<Kernel>,
+    State(pool): State<PgPool>,
+    Path(p): Params,
+    Query(q): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+) -> ApiResult<Response> {
+    let gone = || Error::not_found("file");
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    let token = p.get("token").map(String::as_str).unwrap_or_default();
+    let claim = signed::verify(link_key(), token, now).ok_or_else(gone)?;
+    // disabled accounts and ended memberships lose their links at once
+    sotun_auth::service::load_user(&pool, claim.user)
+        .await
+        .map_err(|_| gone())?;
+    let (tenant, roles) = sotun_tenancy::service::resolve(&pool, claim.user, &claim.slug)
+        .await?
+        .ok_or_else(gone)?;
+    let principal = Principal {
+        user_id: Some(claim.user),
+        tenant_id: Some(tenant.id),
+        roles,
+        operator: false,
+        pinned_tenant: Some(tenant.id),
+        credential: CredentialKind::ApiToken,
+    };
+    send_file(kernel, principal, json!(claim.file), q, headers).await
+}
+
+/// Key of the signed links: `SOTUN_LINK_SECRET`, else random per process (links then end with it).
+fn link_key() -> &'static [u8] {
+    static KEY: OnceLock<Vec<u8>> = OnceLock::new();
+    KEY.get_or_init(|| match std::env::var("SOTUN_LINK_SECRET") {
+        Ok(s) if s.len() >= 32 => s.into_bytes(),
+        _ => sotun_core::secret::new_secret().0.into_bytes(),
+    })
+}
+
+fn file_id(out: &Value) -> sotun_types::Result<uuid::Uuid> {
+    out["file"]["id"]
         .as_str()
         .and_then(|s| uuid::Uuid::try_parse(s).ok())
-        .ok_or_else(Error::internal)?;
+        .ok_or_else(Error::internal)
+}
+
+async fn send_file(
+    kernel: Kernel,
+    principal: Principal,
+    requested: Value,
+    q: HashMap<String, String>,
+    headers: HeaderMap,
+) -> ApiResult<Response> {
+    // the capability decides who may read; the bytes are then streamed from the store
+    let ctx = Ctx::new(&kernel, principal.clone(), Door::Http);
+    let out = allowed(&kernel, &principal, requested).await?;
+    let id = file_id(&out)?;
     let svc = kernel.resource::<FileService>()?;
     let pool = kernel.resource::<PgPool>()?;
     let (file, key) = svc.locate(&pool, &ctx, id).await?;

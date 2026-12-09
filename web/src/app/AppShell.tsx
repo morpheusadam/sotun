@@ -5,6 +5,7 @@ import { useI18n } from '../i18n'
 import { humanize } from '../meta/types'
 import { defaultViewKey } from '../meta/normalize'
 import { useRegistry } from '../registry/context'
+import { DevicesPage } from '../pages/DevicesPage'
 import { MembersPage } from '../pages/MembersPage'
 import { NotificationsPage } from '../pages/NotificationsPage'
 import { ReportView } from '../pages/ReportView'
@@ -58,6 +59,7 @@ export function AppShell({ banner, shell: Shell = NavShell, home }: { banner?: R
       items: [
         { id: '_/notifications', label: t('notif.title'), href: href.workspace('notifications'), icon: 'bell' },
         { id: '_/members', label: t('members.title'), href: href.workspace('members'), icon: 'users' },
+        { id: '_/devices', label: t('devices.title'), href: href.workspace('devices'), icon: 'settings' },
       ],
     }
     return [home, ...perApp, ...reports, workspace]
@@ -126,6 +128,7 @@ function Screen({ route: r, home: HomeScreen = Home }: { route: Route; home?: Co
     case 'workspace':
       if (r.page === 'notifications') return <NotificationsPage />
       if (r.page === 'members') return <MembersPage />
+      if (r.page === 'devices') return <DevicesPage />
       return <ErrorState error={new Error(t('error.notFound'))} />
     case 'report': {
       const app = meta[r.app]

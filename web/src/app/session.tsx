@@ -66,8 +66,16 @@ function normalizeTenants(raw: unknown): SessionTenant[] {
   return out
 }
 
+/** `#/_/invite/<token>`: the link an inviter sends. The token stays in the fragment, so it never
+ *  reaches server or proxy logs. */
+export function inviteToken(hash: string = location.hash): string | null {
+  return /^#\/_\/invite\/([^/?]+)/.exec(hash)?.[1] ?? null
+}
+export const inviteLink = (token: string) => `${location.origin}${location.pathname}#/_/invite/${token}`
+
 type Phase =
   | { name: 'loading' }
+  | { name: 'invite'; user: SessionUser; token: string }
   | { name: 'login' }
   | { name: 'tenant'; user: SessionUser; tenants: SessionTenant[] }
   | { name: 'meta'; user: SessionUser; tenants: SessionTenant[]; tenant: SessionTenant }
@@ -94,6 +102,11 @@ export function SessionGate({ children }: { children: ReactNode }) {
         const raw = await api.listTenants({ signal: ctl.signal })
         if (ctl.signal.aborted) return
         const user = (me as unknown as { user: SessionUser }).user
+        const token = inviteToken()
+        if (token) {
+          setPhase({ name: 'invite', user, token })
+          return
+        }
         const tenants = normalizeTenants(raw)
         const stored = tenantStore.get()
         const pick = tenants.find((t) => t.slug === stored) ?? (tenants.length === 1 ? tenants[0] : undefined)
@@ -112,6 +125,17 @@ export function SessionGate({ children }: { children: ReactNode }) {
     })()
     return () => ctl.abort()
   }, [api, nonce])
+
+  // An invite link opened while already signed in.
+  useEffect(() => {
+    const f = () => {
+      if (!inviteToken()) return
+      setPhase({ name: 'loading' })
+      setNonce((n) => n + 1)
+    }
+    window.addEventListener('hashchange', f)
+    return () => window.removeEventListener('hashchange', f)
+  }, [])
 
   // Step 2: app / model / view metadata of the workspace.
   const loadMeta = useCallback(
@@ -167,6 +191,20 @@ export function SessionGate({ children }: { children: ReactNode }) {
   if (phase.name === 'loading' || phase.name === 'meta') return <Loading />
   if (phase.name === 'error') return <ErrorState error={phase.error} onRetry={() => { setPhase({ name: 'loading' }); setNonce((n) => n + 1) }} />
   if (phase.name === 'login') return <LoginPage onDone={() => { setPhase({ name: 'loading' }); setNonce((n) => n + 1) }} />
+  if (phase.name === 'invite')
+    return (
+      <InvitePage
+        user={phase.user}
+        token={phase.token}
+        onJoin={switchTenant}
+        onSkip={() => {
+          location.hash = '#/'
+          setPhase({ name: 'loading' })
+          setNonce((n) => n + 1)
+        }}
+        onSignOut={signOut}
+      />
+    )
   if (phase.name === 'tenant') return <TenantPage user={phase.user} tenants={phase.tenants} onPick={switchTenant} />
   return (
     <Ctx.Provider value={value}>
@@ -194,6 +232,9 @@ function LoginPage({ onDone }: { onDone(): void }) {
   const api = useApi()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [name, setName] = useState('')
+  const invited = inviteToken() !== null
+  const [signup, setSignup] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -202,7 +243,8 @@ function LoginPage({ onDone }: { onDone(): void }) {
     setBusy(true)
     setError(null)
     try {
-      await api.login({ body: { email: email.trim(), password } })
+      if (signup) await api.signup({ body: { email: email.trim(), password, display_name: name.trim() } })
+      else await api.login({ body: { email: email.trim(), password } })
       onDone()
     } catch (err) {
       setError(err instanceof ApiError && err.isUnauthorized ? t('auth.invalid') : errorMessage(err, t))
@@ -212,23 +254,79 @@ function LoginPage({ onDone }: { onDone(): void }) {
   }
 
   return (
-    <AuthFrame title={t('auth.title')}>
+    <AuthFrame title={t(signup ? 'auth.signup' : 'auth.title')}>
+      {invited && <p className="sk-hint">{t('invite.signInFirst')}</p>}
       <form className="sk-form" onSubmit={submit}>
+        {signup && (
+          <Field label={t('auth.name')} required>
+            <TextInput autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} />
+          </Field>
+        )}
         <Field label={t('auth.email')} required>
           <TextInput type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} dir="ltr" />
         </Field>
         <Field label={t('auth.password')} required>
-          <TextInput type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} dir="ltr" />
+          <TextInput type="password" autoComplete={signup ? 'new-password' : 'current-password'} value={password} onChange={(e) => setPassword(e.target.value)} dir="ltr" />
         </Field>
         {error && (
           <p className="sk-error" role="alert">
             {error}
           </p>
         )}
-        <Button type="submit" variant="primary" loading={busy} disabled={!email || !password}>
-          {t('auth.title')}
+        <Button type="submit" variant="primary" loading={busy} disabled={!email || !password || (signup && !name.trim())}>
+          {t(signup ? 'auth.signup' : 'auth.title')}
+        </Button>
+        <Button
+          variant="ghost"
+          onClick={() => {
+            setSignup(!signup)
+            setError(null)
+          }}
+        >
+          {t(signup ? 'auth.haveAccount' : 'auth.createAccount')}
         </Button>
       </form>
+    </AuthFrame>
+  )
+}
+
+function InvitePage({ user, token, onJoin, onSkip, onSignOut }: { user: SessionUser; token: string; onJoin(slug: string): void; onSkip(): void; onSignOut(): void }) {
+  const { t } = useI18n()
+  const api = useApi()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  async function join() {
+    setBusy(true)
+    setError(null)
+    try {
+      const res = (await api.postApiV1InvitesAccept({ body: { token } })) as { tenant: { slug: string } }
+      onJoin(res.tenant.slug)
+    } catch (err) {
+      setError(errorMessage(err, t))
+      setBusy(false)
+    }
+  }
+
+  return (
+    <AuthFrame title={t('invite.title')}>
+      <p className="sk-hint">{t('invite.as', { email: user.email })}</p>
+      {error && (
+        <p className="sk-error" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="sk-form">
+        <Button variant="primary" loading={busy} onClick={() => void join()}>
+          {t('invite.accept')}
+        </Button>
+        <Button variant="ghost" onClick={onSkip}>
+          {t('common.cancel')}
+        </Button>
+        <Button variant="ghost" onClick={onSignOut}>
+          {t('common.signOut')}
+        </Button>
+      </div>
     </AuthFrame>
   )
 }

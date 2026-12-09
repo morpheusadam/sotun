@@ -12,6 +12,7 @@ sotun-kernel.workspace = true
 sotun-core.workspace = true
 sotun-db.workspace = true
 sotun-tenancy.workspace = true
+sotun-auth.workspace = true
 axum.workspace = true
 sqlx.workspace = true
 serde.workspace = true

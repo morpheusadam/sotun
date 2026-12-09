@@ -531,3 +531,57 @@ async fn media_streams_with_ranges_and_has_its_own_limit() {
         .await;
     assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
 }
+
+#[tokio::test]
+async fn signed_links_work_without_login_and_die_with_the_membership() {
+    let Some(h) = harness!() else { return };
+    let a = h.actor("filel").await;
+    let other = h.actor("filem").await;
+    let m = h.member(&a, "filen", &["member"]).await;
+    let (_, meta) = upload(&h, &a, "clip.txt", "text/plain", b"secret bytes").await;
+    let id = meta["id"].as_str().unwrap().to_string();
+    let path = Harness::url(&a, &format!("files/{id}/link"));
+
+    // no login: no file and no link
+    let open = |uri: String| {
+        let h = &h;
+        async move {
+            let req = Request::builder().uri(uri).body(Body::empty()).unwrap();
+            let resp = h.app.clone().oneshot(req).await.expect("infallible");
+            let status = resp.status();
+            let body = axum::body::to_bytes(resp.into_body(), 1024 * 1024)
+                .await
+                .unwrap();
+            (status, body.to_vec())
+        }
+    };
+    let (s, _) = open(Harness::url(&a, &format!("files/{id}"))).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+
+    // a plain member has no file rights, another workspace does not see the file
+    let (s, _, _) = raw(&h, Method::POST, &path, &m.token, None, vec![]).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let theirs = Harness::url(&other, &format!("files/{id}/link"));
+    let (s, _, _) = raw(&h, Method::POST, &theirs, &other.token, None, vec![]).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+
+    // an admin issues a link, then loses the workspace
+    let b = h.member(&a, "fileo", &["admin"]).await;
+    let (s, _, body) = raw(&h, Method::POST, &path, &b.token, None, vec![]).await;
+    assert_eq!(s, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    let url = v["url"].as_str().unwrap().to_string();
+    let (s, bytes) = open(url.clone()).await;
+    assert_eq!(
+        (s, bytes.as_slice()),
+        (StatusCode::OK, &b"secret bytes"[..])
+    );
+    let (s, _) = open(format!("{url}x")).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+
+    let off = json!({ "user_id": b.user_id, "active": false });
+    let (s, v) = h.call(&a, "sotun.member.set_active", off).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let (s, _) = open(url).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+}

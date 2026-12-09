@@ -1,6 +1,7 @@
 import { useMemo, type ComponentType, type ReactNode } from 'react'
 import { ApiProvider } from './api'
 import { AppShell } from './app/AppShell'
+import { BUILTIN_PRESETS, RolePresetsContext, type RolePreset } from './app/roles'
 import { SessionGate, notifyUnauthorized, tenantStore } from './app/session'
 import { ToastProvider, type NavShellProps } from './components'
 import { I18nProvider, type Lang } from './i18n'
@@ -23,9 +24,11 @@ export interface AppProps {
   shell?: ComponentType<NavShellProps>
   /** Replaces the built-in home screen (route #/). */
   home?: ComponentType
+  /** Choices of the invite dialog; default = the built-in owner / admin / member. */
+  roles?: RolePreset[]
 }
 
-export default function App({ overrides, baseUrl = '', fetchImpl, banner, defaultLang, shell, home }: AppProps) {
+export default function App({ overrides, baseUrl = '', fetchImpl, banner, defaultLang, shell, home, roles = BUILTIN_PRESETS }: AppProps) {
   const registry = useMemo(() => createRegistry(appOverrides, overrides ?? {}), [overrides])
   return (
     <ThemeProvider>
@@ -33,9 +36,11 @@ export default function App({ overrides, baseUrl = '', fetchImpl, banner, defaul
         <ToastProvider>
           <ApiProvider config={{ baseUrl, tenant: tenantStore.get, onUnauthorized: notifyUnauthorized, fetchImpl }}>
             <RegistryProvider registry={registry}>
-              <SessionGate>
-                <AppShell banner={banner} shell={shell} home={home} />
-              </SessionGate>
+              <RolePresetsContext.Provider value={roles}>
+                <SessionGate>
+                  <AppShell banner={banner} shell={shell} home={home} />
+                </SessionGate>
+              </RolePresetsContext.Provider>
             </RegistryProvider>
           </ApiProvider>
         </ToastProvider>

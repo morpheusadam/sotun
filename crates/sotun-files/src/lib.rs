@@ -21,6 +21,7 @@ mod http;
 mod plugin;
 pub mod s3;
 mod service;
+mod signed;
 pub mod store;
 mod tls;
 
