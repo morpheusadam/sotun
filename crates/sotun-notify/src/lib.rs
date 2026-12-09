@@ -1,6 +1,6 @@
 //! # sotun-notify
 //!
-//! - [`config::ChannelsConfig`]: the optional `email` (SMTP) and `webhook` channels, off until env-configured.
+//! - [`config::ChannelsConfig`]: the optional `email` (SMTP), `webhook` and `telegram` channels, off until env-configured.
 //! - [`notify`]: write an inbox row (`sotun.notifications`) inside the caller's transaction,
 //!   for one user or (user `None`) for everyone in the tenant.
 //! - [`Notifier`]: an outbound channel (email, telegram, webhook). Channels are delivered by a
@@ -9,6 +9,7 @@
 
 pub mod config;
 pub mod email;
+pub mod telegram;
 mod tls;
 pub mod webhook;
 

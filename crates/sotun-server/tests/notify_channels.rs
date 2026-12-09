@@ -12,6 +12,7 @@ use axum::routing::post;
 use futures_util_shim::BoxFuture;
 use serde_json::{Value, json};
 use sotun_notify::email::{EmailNotifier, Mail, MailTransport};
+use sotun_notify::telegram::TelegramNotifier;
 use sotun_notify::webhook::{WebhookNotifier, signature};
 use sotun_notify::{Notification, Notifier};
 use time::OffsetDateTime;
@@ -176,6 +177,53 @@ async fn webhook_non_2xx_fails_so_the_job_retries() {
     .unwrap();
     assert!(
         dead.send(&note(Uuid::new_v4(), None, "webhook"))
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn telegram_posts_send_message_and_failures_retry() {
+    let seen = Seen::default();
+    let s2 = seen.clone();
+    let app = Router::new().route(
+        "/bottok:en/sendMessage",
+        post(move |headers: HeaderMap, body: Bytes| {
+            let s = s2.clone();
+            async move {
+                s.0.lock()
+                    .unwrap()
+                    .push((headers, String::from_utf8_lossy(&body).to_string()));
+                StatusCode::OK
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    let n = TelegramNotifier::new(&base, "tok:en", "-100123".into()).unwrap();
+    assert_eq!(n.channel(), "telegram");
+    n.send(&note(Uuid::new_v4(), None, "telegram"))
+        .await
+        .unwrap();
+    let got = seen.0.lock().unwrap().clone();
+    assert_eq!(got.len(), 1);
+    let v: Value = serde_json::from_str(&got[0].1).unwrap();
+    assert_eq!(v["chat_id"], "-100123");
+    assert!(v["text"].as_str().unwrap().contains("Acme signed."));
+
+    // a wrong token path (404) and an unreachable API both fail, so the job retries
+    let wrong = TelegramNotifier::new(&base, "bad:tok", "1".into()).unwrap();
+    let err = wrong
+        .send(&note(Uuid::new_v4(), None, "telegram"))
+        .await
+        .unwrap_err();
+    assert_eq!(err.status, 503);
+    let dead = TelegramNotifier::new("http://127.0.0.1:1", "t:k", "1".into()).unwrap();
+    assert!(
+        dead.send(&note(Uuid::new_v4(), None, "telegram"))
             .await
             .is_err()
     );

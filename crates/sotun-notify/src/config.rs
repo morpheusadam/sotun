@@ -8,6 +8,9 @@
 //! | `SOTUN_SMTP_FROM` | sender, `Name <addr@example.com>` or a bare address; required with the URL |
 //! | `SOTUN_WEBHOOK_URL` | `https://...` (plain `http` only for localhost); one JSON POST per notification |
 //! | `SOTUN_WEBHOOK_SECRET` | HMAC-SHA256 key (16+ characters); required with the URL |
+//! | `SOTUN_TELEGRAM_BOT_TOKEN` | bot token from @BotFather; required with the chat id |
+//! | `SOTUN_TELEGRAM_CHAT_ID` | chat, group or channel id that receives every `telegram` notification |
+//! | `SOTUN_TELEGRAM_API_BASE` | optional, default `https://api.telegram.org` (https; http only for localhost) |
 
 use std::sync::Arc;
 
@@ -16,6 +19,7 @@ use sqlx::PgPool;
 
 use crate::Notifier;
 use crate::email::{EmailNotifier, SmtpTransport};
+use crate::telegram::TelegramNotifier;
 use crate::webhook::WebhookNotifier;
 
 pub struct SmtpConfig {
@@ -28,11 +32,18 @@ pub struct WebhookConfig {
     pub secret: String,
 }
 
+pub struct TelegramConfig {
+    pub api_base: String,
+    pub token: String,
+    pub chat_id: String,
+}
+
 /// Which optional channels are on. No `Debug`: the URLs and the secret must never be logged.
 #[derive(Default)]
 pub struct ChannelsConfig {
     pub smtp: Option<SmtpConfig>,
     pub webhook: Option<WebhookConfig>,
+    pub telegram: Option<TelegramConfig>,
 }
 
 fn bad(msg: impl Into<String>) -> Error {
@@ -109,7 +120,47 @@ impl ChannelsConfig {
                 ));
             }
         };
-        Ok(Self { smtp, webhook })
+        let telegram = match (
+            get("SOTUN_TELEGRAM_BOT_TOKEN"),
+            get("SOTUN_TELEGRAM_CHAT_ID"),
+        ) {
+            (None, None) => None,
+            (Some(token), Some(chat_id)) => {
+                let api_base = get("SOTUN_TELEGRAM_API_BASE")
+                    .unwrap_or_else(|| "https://api.telegram.org".to_string());
+                let url = reqwest::Url::parse(&api_base)
+                    .map_err(|_| bad("SOTUN_TELEGRAM_API_BASE is not a valid URL"))?;
+                let local = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+                if !(url.scheme() == "https" || (url.scheme() == "http" && local)) {
+                    return Err(bad(
+                        "SOTUN_TELEGRAM_API_BASE must be https (plain http is only allowed for localhost)",
+                    ));
+                }
+                if token.contains('/') || token.contains(char::is_whitespace) {
+                    return Err(bad("SOTUN_TELEGRAM_BOT_TOKEN is not a valid bot token"));
+                }
+                Some(TelegramConfig {
+                    api_base,
+                    token,
+                    chat_id,
+                })
+            }
+            (Some(_), None) => {
+                return Err(bad(
+                    "SOTUN_TELEGRAM_CHAT_ID is required with SOTUN_TELEGRAM_BOT_TOKEN",
+                ));
+            }
+            (None, Some(_)) => {
+                return Err(bad(
+                    "SOTUN_TELEGRAM_BOT_TOKEN is required with SOTUN_TELEGRAM_CHAT_ID",
+                ));
+            }
+        };
+        Ok(Self {
+            smtp,
+            webhook,
+            telegram,
+        })
     }
 
     /// The configured channels as notifiers (empty when both are off).
@@ -126,6 +177,13 @@ impl ChannelsConfig {
             out.push(Arc::new(WebhookNotifier::new(
                 w.url.clone(),
                 w.secret.clone(),
+            )?));
+        }
+        if let Some(t) = &self.telegram {
+            out.push(Arc::new(TelegramNotifier::new(
+                &t.api_base,
+                &t.token,
+                t.chat_id.clone(),
             )?));
         }
         Ok(out)
@@ -147,7 +205,7 @@ mod tests {
     #[test]
     fn off_by_default() {
         let c = cfg(&[]).unwrap();
-        assert!(c.smtp.is_none() && c.webhook.is_none());
+        assert!(c.smtp.is_none() && c.webhook.is_none() && c.telegram.is_none());
         // blank values count as unset
         assert!(cfg(&[("SOTUN_SMTP_URL", "  ")]).unwrap().smtp.is_none());
     }
@@ -198,5 +256,30 @@ mod tests {
             .is_err()
         );
         assert!(cfg(&[("SOTUN_SMTP_URL", "imap://h"), ("SOTUN_SMTP_FROM", "a@b.c")]).is_err());
+    }
+
+    #[test]
+    fn telegram_rules() {
+        let ok = |t: &str, base: Option<&str>| {
+            let mut v = vec![
+                ("SOTUN_TELEGRAM_BOT_TOKEN", t),
+                ("SOTUN_TELEGRAM_CHAT_ID", "-100123"),
+            ];
+            if let Some(b) = base {
+                v.push(("SOTUN_TELEGRAM_API_BASE", b));
+            }
+            cfg(&v)
+        };
+        assert!(ok("123:abc", None).unwrap().telegram.is_some());
+        assert!(
+            ok("123:abc", Some("http://127.0.0.1:9/"))
+                .unwrap()
+                .telegram
+                .is_some()
+        );
+        assert!(ok("123:abc", Some("http://example.com")).is_err());
+        assert!(ok("12/3", None).is_err());
+        assert!(cfg(&[("SOTUN_TELEGRAM_BOT_TOKEN", "1:a")]).is_err());
+        assert!(cfg(&[("SOTUN_TELEGRAM_CHAT_ID", "5")]).is_err());
     }
 }

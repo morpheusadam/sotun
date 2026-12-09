@@ -90,7 +90,7 @@ Known limit: the SQLite store does not check that a `ref` to `sotun.user` points
 | 3. Sandboxed WASM plugins | built: before/after hooks on writes and transitions, fuel and timeout limits | [plugins.md](plugins.md), D-M8-wasm-1..10 |
 | 4. App from prompt | built: MCP/REST/CLI tools `sotun.app.*` and `sotun.model.*`, draft and dry-run apply. Sotun itself makes no model call | [AI-AGENTS.md](AI-AGENTS.md), D-M8-ai-app-1..11 |
 | 5. `sotun dev` hot reload | built: definition watcher, migrate on save, web live reload | [writing-an-app.md](writing-an-app.md) section 8, D-M8-dev-1..12 |
-| 6. Batteries | partly built: files (local and S3), full-text search, email and signed-webhook channels. **Not built:** Telegram, SMS and push channels, and OAuth/OIDC login | D-M8-batteries-1..10 |
+| 6. Batteries | partly built: files (local and S3), full-text search, email, signed-webhook and Telegram channels. **Not built:** SMS and push channels, and OAuth/OIDC login | D-M8-batteries-1..10 |
 | 7. Agents defined in YAML | **not built** | - |
 
 What each pillar covers, with its tests:
