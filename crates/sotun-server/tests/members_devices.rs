@@ -2,12 +2,14 @@
 mod common;
 
 use axum::http::{Method, StatusCode};
-use common::{Env, PASSWORD};
+use common::{Harness, PASSWORD};
 use serde_json::{Value, json};
 
 #[tokio::test]
 async fn a_switched_off_member_is_locked_out_and_can_come_back() {
-    let Some(env) = Env::new().await else { return };
+    let Some(env) = Harness::new().await else {
+        return;
+    };
     let owner = env.actor("own").await;
     let bob = env.member(&owner, "bob", &["member"]).await;
 
@@ -16,12 +18,20 @@ async fn a_switched_off_member_is_locked_out_and_can_come_back() {
     assert_eq!(v["items"].as_array().unwrap().len(), 2);
 
     let (s, v) = env
-        .call(&bob, "sotun.member.set_active", json!({ "user_id": owner.user_id, "active": false }))
+        .call(
+            &bob,
+            "sotun.member.set_active",
+            json!({ "user_id": owner.user_id, "active": false }),
+        )
         .await;
     assert_eq!(s, StatusCode::FORBIDDEN, "{v}");
 
     let (s, v) = env
-        .call(&owner, "sotun.member.set_active", json!({ "user_id": owner.user_id, "active": false }))
+        .call(
+            &owner,
+            "sotun.member.set_active",
+            json!({ "user_id": owner.user_id, "active": false }),
+        )
         .await;
     assert_eq!(s, StatusCode::CONFLICT, "{v}");
 
@@ -46,10 +56,20 @@ async fn a_switched_off_member_is_locked_out_and_can_come_back() {
     assert_eq!(s, StatusCode::OK, "{v}");
 
     let (s, v) = env
-        .call(&owner, "sotun.member.set_roles", json!({ "user_id": bob.user_id, "roles": ["admin"] }))
+        .call(
+            &owner,
+            "sotun.member.set_roles",
+            json!({ "user_id": bob.user_id, "roles": ["admin"] }),
+        )
         .await;
     assert_eq!(s, StatusCode::OK, "{v}");
-    let (s, v) = env.call(&owner, "sotun.member.remove", json!({ "user_id": bob.user_id })).await;
+    let (s, v) = env
+        .call(
+            &owner,
+            "sotun.member.remove",
+            json!({ "user_id": bob.user_id }),
+        )
+        .await;
     assert_eq!(s, StatusCode::OK, "{v}");
     let (_, v) = env.call(&owner, "sotun.member.list", json!({})).await;
     assert_eq!(v["items"].as_array().unwrap().len(), 1);
@@ -57,7 +77,9 @@ async fn a_switched_off_member_is_locked_out_and_can_come_back() {
 
 #[tokio::test]
 async fn devices_are_the_callers_own_sessions() {
-    let Some(env) = Env::new().await else { return };
+    let Some(env) = Harness::new().await else {
+        return;
+    };
     let owner = env.actor("dev").await;
 
     // An API token is not a device and may not look.
@@ -85,13 +107,12 @@ async fn devices_are_the_callers_own_sessions() {
         let path = format!("{url}{cap}");
         let env = &env;
         async move {
-            let origin = "http://localhost".to_string();
             let (s, _, v) = env
                 .send(
                     Method::POST,
                     &path,
                     None,
-                    &[("cookie", &cookie), ("origin", &origin)],
+                    &[("cookie", &cookie), ("x-sotun", "1")],
                     Some(input),
                 )
                 .await;
@@ -103,10 +124,18 @@ async fn devices_are_the_callers_own_sessions() {
     assert_eq!(s, StatusCode::OK, "{v}");
     let items = v["items"].as_array().unwrap();
     assert_eq!(items.len(), 2, "{v}");
-    assert_eq!(items.iter().filter(|d| d["current"] == json!(true)).count(), 1);
+    assert_eq!(
+        items.iter().filter(|d| d["current"] == json!(true)).count(),
+        1
+    );
     let other = items.iter().find(|d| d["current"] == json!(false)).unwrap();
 
-    let (s, v) = call(first.clone(), "sotun.device.revoke", json!({ "id": other["id"] })).await;
+    let (s, v) = call(
+        first.clone(),
+        "sotun.device.revoke",
+        json!({ "id": other["id"] }),
+    )
+    .await;
     assert_eq!(s, StatusCode::OK, "{v}");
     let (s, v) = call(second, "sotun.device.list", json!({})).await;
     assert_eq!(s, StatusCode::UNAUTHORIZED, "{v}");

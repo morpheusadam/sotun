@@ -61,9 +61,14 @@ pub(crate) fn register(r: &mut Registrar) {
             "sotun.member.set_active",
             "Switch a member's access on or off",
             Tier::Admin,
-            object(json!({ "user_id": uid, "active": { "type": "boolean" } }), &["user_id", "active"]),
+            object(
+                json!({ "user_id": uid, "active": { "type": "boolean" } }),
+                &["user_id", "active"],
+            ),
         )
-        .describe("An inactive member keeps their roles and history but cannot enter the workspace."),
+        .describe(
+            "An inactive member keeps their roles and history but cannot enter the workspace.",
+        ),
         handler(|ctx: Ctx, input: Value| async move {
             let pool = ctx.resource::<PgPool>()?;
             let active = input["active"]
@@ -105,7 +110,10 @@ pub(crate) fn register(r: &mut Registrar) {
             "sotun.device.revoke",
             "Sign one of your devices out",
             Tier::Post,
-            object(json!({ "id": { "type": "string", "minLength": 1 } }), &["id"]),
+            object(
+                json!({ "id": { "type": "string", "minLength": 1 } }),
+                &["id"],
+            ),
         )
         .describe("End one of the caller's own login sessions (an id from `sotun.device.list`)."),
         handler(|ctx: Ctx, input: Value| async move {
