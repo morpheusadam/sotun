@@ -465,12 +465,30 @@ async fn call_tenant(
     UrlPath((_, id)): UrlPath<(String, String)>,
     headers: HeaderMap,
     body: axum::body::Bytes,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<axum::response::Response> {
+    use axum::response::IntoResponse;
+    let slug = tctx.tenant.slug.to_string();
     let ctx = Ctx::new(&kernel, tctx.principal, Door::Http)
         .with_idempotency_key(idem(&headers))
         .with_session(tctx.auth.session);
     let input = parse_body(&body)?;
-    Ok(Json(kernel.execute(ctx, &id, input).await?))
+    let out = kernel.execute(ctx, &id, input).await?;
+    // D-CAP-DOWNLOAD: a capability that produces bytes stores them as a file and answers
+    // `{"$download": {"file_id": "<uuid>"}}`; the HTTP door then sends the client to the normal
+    // file download (access check, Range, attachment headers), so no capability returns a stream.
+    if let Some(fid) = download_file_id(&out) {
+        let to = format!("/api/v1/t/{slug}/files/{fid}");
+        return Ok(axum::response::Redirect::to(&to).into_response());
+    }
+    Ok(Json(out).into_response())
+}
+
+/// The file id of a `{"$download": {"file_id": "<uuid>"}}` capability result, if it is one.
+fn download_file_id(out: &Value) -> Option<uuid::Uuid> {
+    out.get("$download")?
+        .get("file_id")?
+        .as_str()
+        .and_then(|s| uuid::Uuid::try_parse(s).ok())
 }
 
 /// Connect, build, bind and serve until Ctrl-C / SIGTERM. Does not migrate (see `sotun migrate`).
@@ -568,4 +586,18 @@ pub async fn shutdown() {
     #[cfg(not(unix))]
     let term = std::future::pending::<()>();
     tokio::select! { _ = ctrl_c => {}, _ = term => {} }
+}
+
+#[cfg(test)]
+mod download_tests {
+    use super::download_file_id;
+    use serde_json::json;
+
+    #[test]
+    fn download_marker_is_recognised() {
+        let id = "0190b6b0-0000-7000-8000-000000000001";
+        assert!(download_file_id(&json!({"$download": {"file_id": id}})).is_some());
+        assert!(download_file_id(&json!({"$download": {"file_id": "nope"}})).is_none());
+        assert!(download_file_id(&json!({"file_id": id})).is_none());
+    }
 }

@@ -1,4 +1,6 @@
-import { Checkbox, DateInput, DateTimeInput, DecimalInput, MoneyInput, Select, TextArea, TextInput } from '../components'
+import { useState, type ChangeEvent } from 'react'
+import { tenantStore } from '../app/session'
+import { Button, Checkbox, DateInput, DateTimeInput, DecimalInput, MoneyInput, Select, TextArea, TextInput } from '../components'
 import { useI18n } from '../i18n'
 import { useRefOptions } from '../views/refs'
 import { enumOptions } from '../views/fields'
@@ -188,9 +190,56 @@ function RefWidget({ value, onChange, onBlur, id, disabled, readOnly, invalid, d
   )
 }
 
-/** File uploads arrive with the storage milestone; until then the stored reference is shown read-only. */
-function FileWidget({ value, id, invalid }: WidgetProps) {
-  return <TextInput id={id} dir="ltr" value={str(value)} readOnly invalid={invalid} />
+/** Upload widget: sends the raw bytes to `/files`, then stores the returned file object; the server re-reads it by id on save. */
+function FileWidget({ value, onChange, onBlur, id, disabled, readOnly, invalid }: WidgetProps) {
+  const { t } = useI18n()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const file = value && typeof value === 'object' ? (value as { id?: string; name?: string }) : null
+  const slug = tenantStore.get()
+  const pick = async (e: ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0]
+    e.target.value = ''
+    if (!f || !slug) return
+    setBusy(true)
+    setError(null)
+    try {
+      const res = await fetch(`/api/v1/t/${encodeURIComponent(slug)}/files?name=${encodeURIComponent(f.name)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': f.type || 'application/octet-stream', 'X-Sotun': '1' },
+        credentials: 'same-origin',
+        body: f,
+      })
+      if (!res.ok) throw new Error(String(res.status))
+      onChange(await res.json())
+    } catch {
+      setError(t('field.uploadFailed'))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="sk-file">
+      {file?.id && slug ? (
+        <a href={`/api/v1/t/${encodeURIComponent(slug)}/files/${encodeURIComponent(file.id)}`} dir="ltr">
+          {file.name ?? file.id}
+        </a>
+      ) : (
+        <span className="sk-cell-muted">{t('field.noFile')}</span>
+      )}
+      {!readOnly && (
+        <>
+          <input id={id} type="file" disabled={disabled || busy} aria-invalid={invalid || undefined} onChange={pick} onBlur={onBlur} />
+          {file?.id && !disabled && (
+            <Button size="sm" variant="ghost" onClick={() => onChange(null)}>
+              {t('field.removeFile')}
+            </Button>
+          )}
+        </>
+      )}
+      {error && <span role="alert">{error}</span>}
+    </div>
+  )
 }
 
 export const defaultWidgets: Record<string, Widget> = {
