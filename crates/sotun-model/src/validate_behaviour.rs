@@ -961,6 +961,16 @@ pub(crate) fn check_jobs(app: &AppDef, base: &str, s: &mut Sink) {
         if let Err(e) = Cron::parse(&j.schedule) {
             s.hint(format!("{jp}/schedule"), "job.bad_schedule", e, "five fields in UTC: minute hour day-of-month month day-of-week, e.g. \"0 6 * * 1-5\"");
         }
+        if let Some(o) = &j.utc_offset
+            && let Err(e) = crate::cron::parse_offset(o)
+        {
+            s.hint(
+                format!("{jp}/utc_offset"),
+                "job.bad_offset",
+                e,
+                "e.g. +03:30",
+            );
+        }
         let id = &j.capability;
         if id.split('.').count() != 3 {
             s.hint(

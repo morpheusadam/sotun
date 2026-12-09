@@ -253,6 +253,9 @@ fn inbox() -> String {
 pub struct JobDef {
     /// Five-field cron, UTC (see `cron.rs`).
     pub schedule: String,
+    /// Fixed UTC offset the schedule is read in, e.g. `+03:30` (no daylight saving). Default UTC.
+    #[serde(default)]
+    pub utc_offset: Option<String>,
     /// The capability to run, e.g. `crm.deal.expire_stale`.
     pub capability: String,
     #[serde(default = "empty_object")]

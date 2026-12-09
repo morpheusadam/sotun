@@ -314,6 +314,7 @@ not built.
 A capability run on a schedule, once per tenant, as the system.
 ```yaml
 schedule: "0 6 * * 1-5"        # five-field cron in UTC, or @hourly @daily @weekly @monthly @yearly
+utc_offset: "+03:30"            # optional fixed offset the schedule is read in (default UTC, no daylight saving)
 capability: crm.deal.expire_stale   # any capability, e.g. a workflow transition on a filtered set, or a report
 input: {}
 enabled: true

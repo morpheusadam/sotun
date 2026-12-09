@@ -1,4 +1,4 @@
-//! A small cron parser for scheduled jobs. Five fields, evaluated in UTC:
+//! A small cron parser for scheduled jobs. Five fields, evaluated in UTC (or in a fixed offset, see `with_offset`):
 //! `minute hour day-of-month month day-of-week`.
 //!
 //! Each field takes `*`, `*/n`, `a`, `a-b`, `a-b/n`, `a/n` and comma lists of those. Day-of-week is
@@ -18,9 +18,36 @@ pub struct Cron {
     dow: u8,
     dom_any: bool,
     dow_any: bool,
+    offset: time::UtcOffset,
+}
+
+/// Parse a fixed UTC offset such as `+03:30`, `-05:00` or `Z` (no daylight saving).
+pub fn parse_offset(src: &str) -> Result<time::UtcOffset, String> {
+    let src = src.trim();
+    if src == "Z" || src == "UTC" {
+        return Ok(time::UtcOffset::UTC);
+    }
+    let bad = || format!("`{src}` is not a UTC offset like +03:30 or -05:00");
+    let sign: i8 = match src.chars().next() {
+        Some('+') => 1,
+        Some('-') => -1,
+        _ => return Err(bad()),
+    };
+    let (h, m) = src[1..].split_once(':').ok_or_else(bad)?;
+    let (h, m): (i8, i8) = (h.parse().map_err(|_| bad())?, m.parse().map_err(|_| bad())?);
+    if !(0..=14).contains(&h) || !(0..60).contains(&m) {
+        return Err(bad());
+    }
+    time::UtcOffset::from_hms(sign * h, sign * m, 0).map_err(|_| bad())
 }
 
 impl Cron {
+    /// Evaluate the five fields in this fixed UTC offset instead of UTC.
+    pub fn with_offset(mut self, offset: time::UtcOffset) -> Cron {
+        self.offset = offset;
+        self
+    }
+
     /// Parse a schedule. The error says which field is wrong and why.
     pub fn parse(src: &str) -> Result<Cron, String> {
         let src = src.trim();
@@ -56,6 +83,7 @@ impl Cron {
             dom: dom as u32,
             month: month as u16,
             dow,
+            offset: time::UtcOffset::UTC,
             // like Vixie cron, a field that starts with `*` (also `*/n`) leaves the day to the
             // other field instead of OR-ing the two (COR-5)
             dom_any: parts[2].starts_with('*'),
@@ -63,9 +91,9 @@ impl Cron {
         })
     }
 
-    /// Does the minute of `t` (UTC) match?
+    /// Does the minute of `t` (in the schedule offset, UTC by default) match?
     pub fn matches(&self, t: OffsetDateTime) -> bool {
-        let t = t.to_offset(time::UtcOffset::UTC);
+        let t = t.to_offset(self.offset);
         if self.minute >> t.minute() & 1 == 0
             || self.hour >> t.hour() & 1 == 0
             || self.month >> (t.month() as u8) & 1 == 0
@@ -86,7 +114,7 @@ impl Cron {
     /// The most recent matching minute at or before `now`, looking back at most `lookback_min`
     /// minutes. The result has seconds and nanoseconds cleared.
     pub fn latest_slot(&self, now: OffsetDateTime, lookback_min: u32) -> Option<OffsetDateTime> {
-        let now = now.to_offset(time::UtcOffset::UTC);
+        let now = now.to_offset(self.offset);
         let base = now.replace_second(0).ok()?.replace_nanosecond(0).ok()?;
         (0..=lookback_min as i64)
             .map(|i| base - Duration::minutes(i))
@@ -171,5 +199,18 @@ mod tests {
         let c = Cron::parse("0 3 1 * 1").unwrap();
         assert!(c.matches(jan(1)) && c.matches(jan(5)));
         assert!(!c.matches(jan(6)));
+    }
+
+    #[test]
+    fn fixed_offset_shifts_the_hour() {
+        use super::{Duration, OffsetDateTime, parse_offset};
+        let at = |h: i64, m: i64| OffsetDateTime::UNIX_EPOCH + Duration::minutes(h * 60 + m);
+        let c = Cron::parse("30 9 * * *")
+            .unwrap()
+            .with_offset(parse_offset("+03:30").unwrap());
+        // 09:30 Tehran = 06:00 UTC
+        assert!(c.matches(at(6, 0)));
+        assert!(!c.matches(at(9, 30)));
+        assert!(parse_offset("+25:00").is_err() && parse_offset("tehran").is_err());
     }
 }

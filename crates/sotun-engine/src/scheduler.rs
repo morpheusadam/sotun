@@ -54,12 +54,26 @@ fn entries(apps: &[AppDef]) -> Vec<Entry> {
                 continue;
             }
             match Cron::parse(&def.schedule) {
-                Ok(cron) => out.push(Entry {
-                    app: app.app.clone(),
-                    key: key.clone(),
-                    def: def.clone(),
-                    cron,
-                }),
+                Ok(cron) => {
+                    let cron = match def
+                        .utc_offset
+                        .as_deref()
+                        .map(sotun_model::cron::parse_offset)
+                    {
+                        Some(Ok(o)) => cron.with_offset(o),
+                        Some(Err(e)) => {
+                            tracing::warn!(app = %app.app, job = %key, error = %e, "scheduled job skipped: bad utc_offset");
+                            continue;
+                        }
+                        None => cron,
+                    };
+                    out.push(Entry {
+                        app: app.app.clone(),
+                        key: key.clone(),
+                        def: def.clone(),
+                        cron,
+                    })
+                }
                 Err(e) => {
                     tracing::warn!(app = %app.app, job = %key, error = %e, "scheduled job skipped: bad schedule")
                 }
