@@ -16,6 +16,7 @@
 | 4 | `sotun-store` | `RecordStore` trait + Postgres impl: DDL plan/apply per tenant schema, filter and query compiler, versioned writes (M2). Owner-role DDL lives only here (D-M2-02). |
 | 4 | `sotun-io` | CSV/JSON reading and writing for import/export: parsing, limits, formula-injection guard. No database code (M4). |
 | 4 | `sotun-engine` | `AppPlugin`: app definition -> CRUD capabilities, row scopes and field masks from policies (M2); workflows, computed fields, reports, import/export, notification rules and the job scheduler (M4). |
+| 4 | `sotun-fusion` | Capability map of a foreign repository and `fusion.db` (docs/fusion). Used by `sotun-cli` only. |
 | 5 | `sotun-server`, `sotun-mcp`, `sotun-cli` | Doors. |
 
 ## Request flow

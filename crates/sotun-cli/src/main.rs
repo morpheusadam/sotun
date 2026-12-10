@@ -10,6 +10,8 @@ use std::path::PathBuf;
 
 mod apps_cmd;
 mod doors;
+#[cfg(feature = "fusion")]
+mod fusion_cmd;
 mod remote;
 
 use clap::{Parser, Subcommand};
@@ -133,6 +135,15 @@ enum Cmd {
         tenant: Option<String>,
         #[arg(long)]
         fresh: bool,
+    },
+    /// Map foreign repositories and learn from them (fusion.db, local only).
+    #[cfg(feature = "fusion")]
+    Fusion {
+        /// The learning database. Default: ~/.local/share/sotun/fusion.db.
+        #[arg(long, global = true, env = "SOTUN_FUSION_DB")]
+        db: Option<PathBuf>,
+        #[command(subcommand)]
+        cmd: fusion_cmd::FusionCmd,
     },
     /// Run the MCP server on stdio (every capability on the MCP door becomes a tool).
     /// Local: in-process, as --token's user or the operator. With --server: a bridge to its /mcp.
@@ -364,6 +375,8 @@ async fn run(cli: Cli, json_out: bool) -> Result<serde_json::Value> {
                 },
         } => doors::gen_openapi(output, apps, server_url),
         Cmd::Plan { tenant, fresh } => apps_cmd::plan(tenant.as_deref(), fresh, json_out).await,
+        #[cfg(feature = "fusion")]
+        Cmd::Fusion { db, cmd } => fusion_cmd::run(db, cmd).await,
         Cmd::Mcp { tenant } => {
             match conn.remote()? {
                 Some(r) => doors::mcp_bridge(&r, tenant.as_deref()).await?,

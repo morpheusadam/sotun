@@ -1,0 +1,20 @@
+[package]
+name = "sotun-fusion"
+description = "Fusion: capability maps of foreign repositories and the fusion.db that learns from them."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+sotun-types = { workspace = true, features = ["sqlx"] }
+sqlx = { workspace = true, features = ["sqlite"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+jsonschema = { version = "0.33", default-features = false }
+tokio.workspace = true
+uuid.workspace = true

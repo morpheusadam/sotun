@@ -1,0 +1,259 @@
+//! `fusion.db`: one SQLite file for all projects, since learning must cross projects.
+//! It holds no tenant data.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::time::Duration;
+
+use sha2::{Digest, Sha256};
+use sotun_types::{Error, Result};
+use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions};
+
+use crate::map::CapabilityMap;
+
+/// Each entry upgrades the file by one `user_version`. Never edit an entry that has shipped.
+const MIGRATIONS: &[&str] = &["
+CREATE TABLE repo (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  url TEXT,
+  path TEXT NOT NULL UNIQUE,
+  licence TEXT,
+  licence_class TEXT NOT NULL CHECK (licence_class IN ('permissive','copyleft','unknown'))
+);
+CREATE TABLE map (
+  id INTEGER PRIMARY KEY,
+  repo_id INTEGER NOT NULL REFERENCES repo(id),
+  revision TEXT,
+  hash TEXT NOT NULL,
+  document TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  UNIQUE (repo_id, hash)
+);
+CREATE TABLE concept (
+  id INTEGER PRIMARY KEY,
+  domain TEXT NOT NULL,
+  name TEXT NOT NULL,
+  definition TEXT,
+  UNIQUE (domain, name)
+);
+CREATE TABLE alias (
+  concept_id INTEGER NOT NULL REFERENCES concept(id),
+  term TEXT NOT NULL,
+  language TEXT NOT NULL DEFAULT '',
+  stack TEXT NOT NULL DEFAULT '',
+  weight REAL NOT NULL DEFAULT 1.0,
+  PRIMARY KEY (concept_id, term, language, stack)
+);
+CREATE TABLE mapping (
+  map_id INTEGER NOT NULL REFERENCES map(id),
+  item_id TEXT NOT NULL,
+  concept_id INTEGER NOT NULL REFERENCES concept(id),
+  confidence REAL NOT NULL,
+  status TEXT NOT NULL DEFAULT 'proposed' CHECK (status IN ('proposed','approved','rejected')),
+  PRIMARY KEY (map_id, item_id, concept_id)
+);
+CREATE TABLE recipe (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  stack TEXT NOT NULL,
+  body TEXT NOT NULL,
+  uses INTEGER NOT NULL DEFAULT 0,
+  failures INTEGER NOT NULL DEFAULT 0,
+  UNIQUE (name, version)
+);
+CREATE TABLE run (
+  id INTEGER PRIMARY KEY,
+  repo_id INTEGER NOT NULL REFERENCES repo(id),
+  started_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  finished_at TEXT,
+  outcome TEXT
+);
+CREATE TABLE metric (
+  run_id INTEGER NOT NULL REFERENCES run(id),
+  stage TEXT NOT NULL,
+  millis INTEGER NOT NULL,
+  note TEXT
+);
+"];
+
+const TABLES: [&str; 8] = [
+    "repo", "map", "concept", "alias", "mapping", "recipe", "run", "metric",
+];
+
+#[derive(Debug, Clone)]
+pub struct Store {
+    pool: SqlitePool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedMap {
+    pub id: i64,
+    /// SHA-256 of the stored document, hex.
+    pub hash: String,
+    /// False when this repository already had the identical map.
+    pub created: bool,
+}
+
+impl Store {
+    /// Open the file, creating it and its folder when missing, and apply pending migrations.
+    pub async fn open(path: &Path) -> Result<Self> {
+        if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+            std::fs::create_dir_all(dir).map_err(|e| {
+                tracing::error!(error = %e, "cannot create the fusion database folder");
+                Error::internal().detail("cannot create the folder of fusion.db")
+            })?;
+        }
+        let opts = SqliteConnectOptions::new()
+            .filename(path)
+            .create_if_missing(true)
+            .foreign_keys(true)
+            .journal_mode(SqliteJournalMode::Wal)
+            .busy_timeout(Duration::from_secs(10));
+        let pool = SqlitePoolOptions::new()
+            .max_connections(4)
+            .connect_with(opts)
+            .await?;
+        let store = Self { pool };
+        store.migrate().await?;
+        Ok(store)
+    }
+
+    async fn migrate(&self) -> Result<()> {
+        // IMMEDIATE takes the write lock first, so two processes can not apply the same step.
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let version: i64 = sqlx::query_scalar("PRAGMA user_version")
+            .fetch_one(&mut *tx)
+            .await?;
+        let done = usize::try_from(version).unwrap_or(0);
+        if done > MIGRATIONS.len() {
+            return Err(Error::conflict("fusion.db_too_new")
+                .detail("fusion.db was written by a newer sotun; upgrade this one"));
+        }
+        for step in &MIGRATIONS[done..] {
+            sqlx::raw_sql(*step).execute(&mut *tx).await?;
+        }
+        let set = format!("PRAGMA user_version = {}", MIGRATIONS.len());
+        sqlx::raw_sql(sqlx::AssertSqlSafe(set))
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Row count of every table.
+    pub async fn counts(&self) -> Result<BTreeMap<&'static str, i64>> {
+        let mut out = BTreeMap::new();
+        for table in TABLES {
+            let sql = format!("SELECT count(*) FROM {table}");
+            let n: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+                .fetch_one(&self.pool)
+                .await?;
+            out.insert(table, n);
+        }
+        Ok(out)
+    }
+
+    /// Insert or refresh the repository at `path`; returns its id.
+    pub async fn upsert_repo(&self, repo: &crate::map::Repo, path: &Path) -> Result<i64> {
+        let id = sqlx::query_scalar(
+            "INSERT INTO repo (name, url, path, licence, licence_class) VALUES (?, ?, ?, ?, ?)
+             ON CONFLICT (path) DO UPDATE SET name = excluded.name, url = excluded.url,
+               licence = excluded.licence, licence_class = excluded.licence_class
+             RETURNING id",
+        )
+        .bind(&repo.name)
+        .bind(&repo.url)
+        .bind(path.to_string_lossy().into_owned())
+        .bind(&repo.licence)
+        .bind(repo.licence_class.as_str())
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(id)
+    }
+
+    /// Store a map. Secret config values are dropped first; an identical map is not stored twice.
+    pub async fn save_map(&self, repo_id: i64, map: &CapabilityMap) -> Result<SavedMap> {
+        let mut map = map.clone();
+        map.redact();
+        let document = serde_json::to_string(&map).map_err(|e| {
+            tracing::error!(error = %e, "cannot serialise the capability map");
+            Error::internal()
+        })?;
+        let hash: String = Sha256::digest(document.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let inserted = sqlx::query(
+            "INSERT INTO map (repo_id, revision, hash, document) VALUES (?, ?, ?, ?)
+             ON CONFLICT (repo_id, hash) DO NOTHING",
+        )
+        .bind(repo_id)
+        .bind(&map.repo.revision)
+        .bind(&hash)
+        .bind(&document)
+        .execute(&self.pool)
+        .await?
+        .rows_affected();
+        let id = sqlx::query_scalar("SELECT id FROM map WHERE repo_id = ? AND hash = ?")
+            .bind(repo_id)
+            .bind(&hash)
+            .fetch_one(&self.pool)
+            .await?;
+        Ok(SavedMap {
+            id,
+            hash,
+            created: inserted == 1,
+        })
+    }
+
+    pub async fn load_map(&self, id: i64) -> Result<CapabilityMap> {
+        let document: Option<String> = sqlx::query_scalar("SELECT document FROM map WHERE id = ?")
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await?;
+        let document = document.ok_or_else(|| Error::not_found("fusion.map_not_found"))?;
+        serde_json::from_str(&document).map_err(|e| {
+            tracing::error!(error = %e, map = id, "stored capability map does not parse");
+            Error::internal().detail("a stored capability map does not parse")
+        })
+    }
+
+    pub async fn start_run(&self, repo_id: i64) -> Result<i64> {
+        let id = sqlx::query_scalar("INSERT INTO run (repo_id) VALUES (?) RETURNING id")
+            .bind(repo_id)
+            .fetch_one(&self.pool)
+            .await?;
+        Ok(id)
+    }
+
+    pub async fn add_metric(
+        &self,
+        run_id: i64,
+        stage: &str,
+        millis: u64,
+        note: &str,
+    ) -> Result<()> {
+        sqlx::query("INSERT INTO metric (run_id, stage, millis, note) VALUES (?, ?, ?, ?)")
+            .bind(run_id)
+            .bind(stage)
+            .bind(i64::try_from(millis).unwrap_or(i64::MAX))
+            .bind(note)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn finish_run(&self, run_id: i64, outcome: &str) -> Result<()> {
+        sqlx::query(
+            "UPDATE run SET finished_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), outcome = ?
+             WHERE id = ?",
+        )
+        .bind(outcome)
+        .bind(run_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+}

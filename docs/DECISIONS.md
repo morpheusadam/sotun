@@ -287,3 +287,8 @@ commands. Tests: `crates/sotun-server/tests/host.rs`.
 - D-KRN-03: bubblewrap cannot filter by host name, so a host list in `permissions.net` means no network in the sandbox plus the broker capability `sotun.net.fetch`; only `net: host` shares the network.
 - D-KRN-04: loading and managing modules needs `Principal::operator` (host code), never a workspace admin or an API token. A module calling into the kernel gets the intersection of the caller rights and its grants.
 - D-KRN-05: kernel state (modules, lockfile, journal) is in files under `SOTUN_HOME`, not PostgreSQL, so it works while the database is down.
+
+## D-FUS-04..05 (2026-12-10): Fusion F2 (crate, capability map, store)
+
+- D-FUS-04: `sotun fusion` is the `fusion` feature of `sotun-cli`, on by default; `sotun-server` does not depend on `sotun-fusion` (`--no-default-features --features plugins` builds without it).
+- D-FUS-05: a stored map never holds the value of a secret config key (`CapabilityMap::redact` runs inside `Store::save_map`, and the schema refuses it). Identical maps of a repository are stored once (SHA-256 of the document). `fusion.db` is upgraded by `PRAGMA user_version`; a newer file is refused.
