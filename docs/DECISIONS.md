@@ -272,3 +272,10 @@ An app's `lib.rs` shrinks to building one `AppHost`; its `main.rs` keeps only cl
 commands. Tests: `crates/sotun-server/tests/host.rs`.
 | D-NOTIFY-TARGET | 2026-12-10 | Each workspace stores its Telegram chat id in `sotun.notify_targets` (RLS), set by an admin with `sotun.notify.set_telegram`. `SOTUN_TELEGRAM_CHAT_ID` is optional and only used while there is one workspace; a workspace without a chat is skipped. Known limit: an admin may name any chat the server's bot is already in. | Several teams share one bot without reading each other's messages. |
 | D-NOTIFY-MEMBERS | 2026-12-10 | A rule's `to` accepts `members` and `others` for `inbox` and `email`. | A team chat message has to reach the team, not only its author. |
+
+## D-FUSION-01..04 (2026-12-10): Fusion basics (docs/fusion/DESIGN.md)
+
+- D-FUSION-01: tree-sitter (MIT) is the parser; no SCIP/LSIF (needs each repo's toolchain), no Semgrep (separate runtime, restricted rules).
+- D-FUSION-02: new crate `sotun-fusion` behind a CLI feature (grammars need a C compiler); one global SQLite `fusion.db`.
+- D-FUSION-03: samples: django-hordak + django-accounting (Django accounting), KianmehrGold (gold), express-typescript-boilerplate (Node/TS), TradingAgents + the trading set; all in `~/server/fusion-samples/`.
+- D-FUSION-04: `generate` needs an approved plan and permissive sources; copyleft repos are only analysed and run as external processes.
