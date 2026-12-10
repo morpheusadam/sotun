@@ -279,3 +279,11 @@ commands. Tests: `crates/sotun-server/tests/host.rs`.
 - D-FUSION-02: new crate `sotun-fusion` behind a CLI feature (grammars need a C compiler); one global SQLite `fusion.db`.
 - D-FUSION-03: samples: django-hordak + django-accounting (Django accounting), KianmehrGold (gold), express-typescript-boilerplate (Node/TS), TradingAgents + the trading set; all in `~/server/fusion-samples/`.
 - D-FUSION-04: `generate` needs an approved plan and permissive sources; copyleft repos are only analysed and run as external processes.
+
+## D-KRN-01..05 (2026-12-10): Sotun kernel spec (docs/kernel/SPEC.md)
+
+- D-KRN-01: *module* (runtime loaded, `sotun-module.yaml`) is distinct from *plugin* (compiled in). Module capabilities live in a second, lockable table in `Kernel`; the static registry stays frozen and a module can never shadow it.
+- D-KRN-02: ABI `sotun:module/v1` is JSON messages (stdio lines for process and container, `sotun_alloc`/`sotun_handle` for core wasm). The wasm component model is not used yet: it needs another wasmtime feature set and per-language tooling, while the goal is to wrap any repository.
+- D-KRN-03: bubblewrap cannot filter by host name, so a host list in `permissions.net` means no network in the sandbox plus the broker capability `sotun.net.fetch`; only `net: host` shares the network.
+- D-KRN-04: loading and managing modules needs `Principal::operator` (host code), never a workspace admin or an API token. A module calling into the kernel gets the intersection of the caller rights and its grants.
+- D-KRN-05: kernel state (modules, lockfile, journal) is in files under `SOTUN_HOME`, not PostgreSQL, so it works while the database is down.
