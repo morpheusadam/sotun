@@ -7,3 +7,4 @@ export * from "./tabs";
 export * from "./text";
 export * from "./views";
 export * from "./words";
+export * from "./xlsx";
