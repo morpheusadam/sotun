@@ -213,6 +213,61 @@ pub async fn login(
     Ok((clear, user))
 }
 
+/// Change the password of a signed-in user. The current password is checked again; every other
+/// login session of the user ends (`keep` is the public session id of the caller's own, which
+/// stays). API tokens are separate credentials and are not touched.
+pub async fn change_password(
+    pool: &PgPool,
+    user_id: Uuid,
+    current: &str,
+    new: &str,
+    keep: Option<&str>,
+) -> Result<()> {
+    password::validate(new)?;
+    let phc: Option<String> = sqlx::query_scalar(
+        "select password_hash from sotun.users where id = $1 and disabled_at is null",
+    )
+    .bind(user_id)
+    .fetch_optional(pool)
+    .await?
+    .flatten();
+    let phc = phc.unwrap_or_else(|| password::dummy_hash().to_string());
+    let current = current.to_string();
+    let ok = {
+        let _permit = crate::limit::argon_permit().await?;
+        tokio::task::spawn_blocking(move || password::verify(&current, &phc))
+            .await
+            .unwrap_or(false)
+    };
+    if !ok {
+        return Err(Error::validation(vec![sotun_types::FieldError::new(
+            "/current_password",
+            WRONG_PASSWORD_CODE,
+            "the current password is not right",
+        )]));
+    }
+    let hash = hash_blocking(new.to_string()).await?;
+    let mut tx = pool.begin().await?;
+    sqlx::query("update sotun.users set password_hash = $2 where id = $1")
+        .bind(user_id)
+        .bind(hash)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "delete from sotun.sessions where user_id = $1 and encode(id_hash, 'hex') is distinct from $2",
+    )
+    .bind(user_id)
+    .bind(keep)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    crate::cache::invalidate(pool);
+    Ok(())
+}
+
+/// Field error code of a wrong current password in [`change_password`].
+pub const WRONG_PASSWORD_CODE: &str = "auth.wrong_password";
+
 pub async fn open_session(
     pool: &PgPool,
     user_id: Uuid,

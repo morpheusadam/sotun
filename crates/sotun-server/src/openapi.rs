@@ -347,6 +347,10 @@ fn platform_paths(paths: &mut Map<String, Value>) {
         json!({ "post": op("End the session", "auth", None, "`{ ok }`", false, false) }),
     );
     put(
+        "/api/v1/auth/password",
+        json!({ "post": op("Change the own password (login session only; ends the other sessions)", "auth", Some(s(json!({ "current_password": { "type": "string" }, "new_password": { "type": "string", "minLength": 10 } }), &["current_password", "new_password"])), "`{ ok }`", false, false) }),
+    );
+    put(
         "/api/v1/auth/me",
         json!({ "get": op("The signed-in user and their workspaces", "auth", None, "User", false, false) }),
     );
@@ -438,6 +442,7 @@ pub fn build(kernel: &Kernel, server_url: Option<&str>) -> Value {
         ("/api/v1/auth/login", "post", "login"),
         ("/api/v1/auth/logout", "post", "logout"),
         ("/api/v1/auth/me", "get", "me"),
+        ("/api/v1/auth/password", "post", "changePassword"),
         ("/api/v1/tenants", "get", "listTenants"),
         ("/api/v1/tenants", "post", "createTenant"),
         ("/api/v1/t/{slug}/meta", "get", "getMeta"),

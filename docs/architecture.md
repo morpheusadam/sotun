@@ -54,7 +54,7 @@ registers both) and open a scoped transaction with `sotun_db::begin(&pool, &ctx.
 | Route | Crate |
 |---|---|
 | `GET /healthz`, `GET /api/openapi.json` | server |
-| `POST /api/v1/auth/{signup,login,logout}`, `GET /api/v1/auth/me`, `GET/POST /api/v1/auth/tokens`, `DELETE /api/v1/auth/tokens/{id}` | auth |
+| `POST /api/v1/auth/{signup,login,logout}`, `GET /api/v1/auth/me`, `POST /api/v1/auth/password`, `GET/POST /api/v1/auth/tokens`, `DELETE /api/v1/auth/tokens/{id}` | auth |
 | `GET/POST /api/v1/tenants`, `GET /api/v1/t/{slug}`, `GET /api/v1/t/{slug}/members`, `PATCH/DELETE /api/v1/t/{slug}/members/{user_id}`, `POST /api/v1/t/{slug}/invites`, `POST /api/v1/invites/accept` | tenancy |
 | `GET /api/v1/t/{slug}/notifications?unread=`, `POST /api/v1/t/{slug}/notifications/{id}/read` | notify |
 | `GET /api/v1/t/{slug}/events?kinds=a,b` (SSE) | realtime |

@@ -26,6 +26,7 @@ where
         .route("/api/v1/auth/login", post(login))
         .route("/api/v1/auth/logout", post(logout))
         .route("/api/v1/auth/me", get(me))
+        .route("/api/v1/auth/password", post(change_password))
         .route("/api/v1/auth/tokens", get(list_tokens).post(create_token))
         .route("/api/v1/auth/tokens/{id}", delete(revoke_token))
 }
@@ -134,6 +135,48 @@ async fn logout(
 
 async fn me(user: AuthUser) -> Json<AuthUser> {
     Json(user)
+}
+
+#[derive(Deserialize)]
+struct PasswordIn {
+    current_password: String,
+    new_password: String,
+}
+
+/// Plain REST on purpose, not a capability: passwords must never reach idempotency records,
+/// audit input or agent transcripts. Needs a login session and is limited like sign-in, so a
+/// stolen session cannot be used to guess the password.
+async fn change_password(
+    State(pool): State<PgPool>,
+    ClientIp(ip): ClientIp,
+    user: AuthUser,
+    Json(i): Json<PasswordIn>,
+) -> ApiResult<Json<Value>> {
+    require_session(&user)?;
+    let attempt = limit::login_begin(&user.user.email, ip.as_deref())?;
+    match service::change_password(
+        &pool,
+        user.user.id,
+        &i.current_password,
+        &i.new_password,
+        user.session.as_deref(),
+    )
+    .await
+    {
+        Ok(()) => attempt.success(),
+        Err(e) => {
+            // only a wrong current password counts as a failed guess
+            let guess = e
+                .errors
+                .iter()
+                .any(|f| f.code == service::WRONG_PASSWORD_CODE);
+            if !guess {
+                attempt.release();
+            }
+            return Err(e.into());
+        }
+    }
+    Ok(Json(json!({ "ok": true })))
 }
 
 #[derive(Deserialize)]
