@@ -107,6 +107,24 @@ user services run as the same account, so file modes cannot hide the owner crede
 server there; the process still never reads it, but use the system install or the containers when you
 need that separation as a hard boundary.
 
+
+### Your own product, several instances, no root
+
+An app built on `sotun_server::host::AppHost` installs with the same script:
+
+```sh
+packaging/user-pg.sh --name shop --port 55433          # private PostgreSQL cluster, roles, dump timer
+packaging/install.sh --user --name shop --binary target/release/shop-server --apps apps --web web/dist
+```
+
+`--name` renames the folders and units (`~/.config/shop`, `shop.service`, `shop-provisioner.service`);
+`--apps` replaces the installed definitions on every run. `user-pg.sh` writes the two database URLs to
+`~/.config/NAME/db.env`; copy them into `sotun.env` and `provisioner.env`. Back up
+`~/.local/share/NAME/dumps`, `~/.local/share/NAME/data` and `~/.config/NAME`, never the cluster folder.
+
+`packaging/user-tailnet.sh install | login HOST | serve PORT` gives a private HTTPS address through
+Tailscale without root; the server keeps listening on 127.0.0.1.
+
 `DESTDIR=/tmp/stage sudo -E packaging/install.sh` stages a system install into a folder, for
 packaging or a dry run.
 
