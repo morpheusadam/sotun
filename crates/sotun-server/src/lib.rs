@@ -419,7 +419,7 @@ async fn healthz(State(pool): State<PgPool>) -> ApiResult<Json<Value>> {
 }
 
 async fn capabilities(State(kernel): State<Kernel>) -> Json<Value> {
-    let items: Vec<&CapabilityDescriptor> = kernel.capabilities(Door::Http);
+    let items = kernel.capabilities_snapshot(Door::Http);
     Json(json!({ "items": items, "apps": kernel.manifests() }))
 }
 
@@ -505,7 +505,7 @@ pub async fn serve(cfg: Config) -> Result<()> {
     let pool = sotun_db::connect(&cfg.database_url, limits.db_pool_max).await?;
     let kernel = build_kernel(&cfg, &pool)?;
     tracing::info!(
-        capabilities = kernel.capabilities(Door::Internal).len(),
+        capabilities = kernel.capabilities_snapshot(Door::Internal).len(),
         apps = kernel.manifests().len(),
         "kernel built"
     );

@@ -17,9 +17,16 @@
 //! Authorization: every `execute` passes through the [`Authorizer`] resource (default deny when
 //! none is installed, see [`KernelBuilder::build`]).
 
+pub mod abi;
+mod dynamic;
 mod events;
 mod extensions;
+pub mod manifest;
+pub mod module;
 mod resources;
+pub mod traits;
+
+pub use dynamic::guard;
 
 pub use events::{Event, EventBus, EventHandler, event_handler};
 pub use extensions::{ExtensionMode, ExtensionRegistry};
@@ -383,6 +390,7 @@ impl KernelBuilder {
                 resources: self.resources,
                 authorizer,
                 manifests,
+                modules: Default::default(),
             }),
         })
     }
@@ -403,6 +411,7 @@ struct Inner {
     resources: Resources,
     authorizer: Arc<dyn Authorizer>,
     manifests: Vec<Manifest>,
+    modules: dynamic::DynamicTable,
 }
 
 /// Cheap to clone handle.
@@ -422,24 +431,84 @@ impl Kernel {
 
     /// Run a capability: door check, tenant check, authorization, then the handler.
     pub async fn execute(&self, ctx: Ctx, id: &str, input: Value) -> Result<Value> {
-        let (desc, h) = self.inner.caps.get(id).ok_or_else(|| {
-            Error::not_found("kernel.unknown_capability").detail(format!("no capability `{id}`"))
-        })?;
-        Self::admit(&ctx, id, desc)?;
-        self.inner.authorizer.authorize(&ctx, desc)?;
-        let span =
-            tracing::info_span!("cap", id = %id, door = ctx.door.as_str(), rid = %ctx.request_id);
-        tracing::Instrument::instrument(h(ctx, input), span).await
+        if let Some((desc, h)) = self.inner.caps.get(id) {
+            self.gate(&ctx, id, desc)?;
+            let span = Self::span(&ctx, id);
+            return tracing::Instrument::instrument(h(ctx, input), span).await;
+        }
+        let entry = self
+            .inner
+            .modules
+            .get(id)
+            .ok_or_else(|| Self::unknown(id))?;
+        self.gate(&ctx, id, &entry.0)?;
+        let span = Self::span(&ctx, id);
+        tracing::Instrument::instrument(guard(&entry.1, ctx, input), span).await
+    }
+
+    fn gate(&self, ctx: &Ctx, id: &str, desc: &CapabilityDescriptor) -> Result<()> {
+        Self::admit(ctx, id, desc)?;
+        self.inner.authorizer.authorize(ctx, desc)
+    }
+
+    fn span(ctx: &Ctx, id: &str) -> tracing::Span {
+        tracing::info_span!("cap", id = %id, door = ctx.door.as_str(), rid = %ctx.request_id)
+    }
+
+    fn unknown(id: &str) -> Error {
+        Error::not_found("kernel.unknown_capability").detail(format!("no capability `{id}`"))
+    }
+
+    /// Add or replace the capabilities of a runtime module, all or nothing. A module can never
+    /// take the owner prefix of a built-in plugin.
+    pub fn set_module(
+        &self,
+        owner: &str,
+        caps: Vec<(CapabilityDescriptor, HandlerFn)>,
+    ) -> Result<()> {
+        let reserved: Vec<&str> = self.inner.manifests.iter().map(|m| m.id.as_str()).collect();
+        self.inner.modules.set(owner, &reserved, caps)
+    }
+
+    pub fn remove_module(&self, owner: &str) {
+        self.inner.modules.remove(owner)
+    }
+
+    /// Built-in and module capabilities visible on a door, sorted by id. Doors that must show
+    /// modules loaded after boot use this one.
+    pub fn capabilities_snapshot(&self, door: Door) -> Vec<CapabilityDescriptor> {
+        let mut all: Vec<CapabilityDescriptor> =
+            self.capabilities(door).into_iter().cloned().collect();
+        all.extend(
+            self.inner
+                .modules
+                .descriptors()
+                .into_iter()
+                .filter(|d| d.exposed_on(door)),
+        );
+        all.sort_by(|a, b| a.id.cmp(&b.id));
+        all
+    }
+
+    /// One descriptor, built-in or module.
+    pub fn describe(&self, id: &str) -> Option<CapabilityDescriptor> {
+        self.capability(id)
+            .cloned()
+            .or_else(|| self.inner.modules.get(id).map(|e| e.0.clone()))
     }
 
     /// The door and authorization checks of [`Kernel::execute`] without running the handler:
     /// may this caller run `id` at all? Row scopes and field masks stay with the handler.
     pub fn check_access(&self, ctx: &Ctx, id: &str) -> Result<()> {
-        let (desc, _) = self.inner.caps.get(id).ok_or_else(|| {
-            Error::not_found("kernel.unknown_capability").detail(format!("no capability `{id}`"))
-        })?;
-        Self::admit(ctx, id, desc)?;
-        self.inner.authorizer.authorize(ctx, desc)
+        if let Some((desc, _)) = self.inner.caps.get(id) {
+            return self.gate(ctx, id, desc);
+        }
+        let entry = self
+            .inner
+            .modules
+            .get(id)
+            .ok_or_else(|| Self::unknown(id))?;
+        self.gate(ctx, id, &entry.0)
     }
 
     /// The gates in front of the authorizer, shared by [`Kernel::execute`] and

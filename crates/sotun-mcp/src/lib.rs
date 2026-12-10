@@ -23,8 +23,6 @@ mod rpc;
 mod stdio;
 mod tools;
 
-use std::sync::Arc;
-
 use serde_json::{Value, json};
 use sotun_kernel::Kernel;
 use sotun_types::{Error, Principal};
@@ -62,13 +60,11 @@ impl Caller {
 #[derive(Clone)]
 pub struct McpServer {
     kernel: Kernel,
-    tools: Arc<tools::ToolIndex>,
 }
 
 impl McpServer {
     pub fn new(kernel: Kernel) -> Self {
-        let tools = Arc::new(tools::ToolIndex::build(&kernel));
-        Self { kernel, tools }
+        Self { kernel }
     }
 
     pub fn kernel(&self) -> &Kernel {
@@ -77,7 +73,7 @@ impl McpServer {
 
     /// Number of tools this server lists.
     pub fn tool_count(&self) -> usize {
-        self.tools.len()
+        tools::ToolIndex::build(&self.kernel).len()
     }
 }
 

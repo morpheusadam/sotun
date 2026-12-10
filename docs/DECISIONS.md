@@ -292,3 +292,11 @@ commands. Tests: `crates/sotun-server/tests/host.rs`.
 
 - D-FUS-04: `sotun fusion` is the `fusion` feature of `sotun-cli`, on by default; `sotun-server` does not depend on `sotun-fusion` (`--no-default-features --features plugins` builds without it).
 - D-FUS-05: a stored map never holds the value of a secret config key (`CapabilityMap::redact` runs inside `Store::save_map`, and the schema refuses it). Identical maps of a repository are stored once (SHA-256 of the document). `fusion.db` is upgraded by `PRAGMA user_version`; a newer file is refused.
+
+## D-KRN-06 (2026-12-10): module loader (K2)
+
+- The process tier is **not confined** until K4: environment is cleared and kernel calls are denied, but the child runs as the host user. Load only trusted modules before K4.
+- The wasm tier links only `sotun_v1.log`; `emit` and `call` stay unlinked until module principals exist (K6), so a guest that imports them fails to load.
+- Modules run from the folder given to `load`; install/copy into `SOTUN_HOME` is later work. The `container` tier is refused with `manifest.tier_unavailable`.
+- Handler errors from a module surface as `module.error`: a module cannot forge host error codes.
+- Public API: `Kernel::capabilities_snapshot` and `describe` return owned descriptors for doors, because the capability set now changes at runtime.

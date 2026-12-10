@@ -182,7 +182,7 @@ fn model_paths(
 ) {
     let get = |verb: &str| {
         kernel
-            .capabilities(Door::Http)
+            .capabilities_snapshot(Door::Http)
             .into_iter()
             .find(|c| c.id == format!("{app}.{model}.{verb}"))
     };
@@ -247,15 +247,15 @@ fn model_paths(
     if list.is_some() {
         collection.insert("get".into(), json!({
             "operationId": format!("{app}.{model}.list.rest"), "summary": format!("List {title}"), "tags": tag, "parameters": list_params,
-            "responses": merge(json!({ "200": { "description": "`{ items, next_cursor }`", "content": { "application/json": { "schema": out(list.as_ref().copied()) } } } }), error_responses(true, false)),
+            "responses": merge(json!({ "200": { "description": "`{ items, next_cursor }`", "content": { "application/json": { "schema": out(list.as_ref()) } } } }), error_responses(true, false)),
             "security": sec, "x-sotun-capability": format!("{app}.{model}.list"),
         }));
     }
     if create.is_some() {
         collection.insert("post".into(), json!({
             "operationId": format!("{app}.{model}.create.rest"), "summary": format!("Create {title}"), "tags": tag, "parameters": [slug_param(), idem_param()],
-            "requestBody": { "required": true, "description": "The field values as one JSON object.", "content": { "application/json": { "schema": prop(create.as_ref().copied(), "fields") } } },
-            "responses": merge(json!({ "201": { "description": "The created record.", "headers": record_headers(), "content": { "application/json": { "schema": out(create.as_ref().copied()) } } } }), error_responses(true, true)),
+            "requestBody": { "required": true, "description": "The field values as one JSON object.", "content": { "application/json": { "schema": prop(create.as_ref(), "fields") } } },
+            "responses": merge(json!({ "201": { "description": "The created record.", "headers": record_headers(), "content": { "application/json": { "schema": out(create.as_ref()) } } } }), error_responses(true, true)),
             "security": sec, "x-sotun-capability": format!("{app}.{model}.create"),
         }));
     }
@@ -264,15 +264,15 @@ fn model_paths(
     if getc.is_some() {
         item.insert("get".into(), json!({
             "operationId": format!("{app}.{model}.get.rest"), "summary": format!("Get {title}"), "tags": tag, "parameters": [slug_param(), id_param()],
-            "responses": merge(json!({ "200": { "description": "The record.", "headers": record_headers(), "content": { "application/json": { "schema": out(getc.as_ref().copied()) } } } }), error_responses(true, false)),
+            "responses": merge(json!({ "200": { "description": "The record.", "headers": record_headers(), "content": { "application/json": { "schema": out(getc.as_ref()) } } } }), error_responses(true, false)),
             "security": sec, "x-sotun-capability": format!("{app}.{model}.get"),
         }));
     }
     if update.is_some() {
         item.insert("patch".into(), json!({
             "operationId": format!("{app}.{model}.update.rest"), "summary": format!("Update {title}"), "tags": tag, "parameters": [slug_param(), id_param(), if_match(), idem_param()],
-            "requestBody": { "required": true, "description": "Only the fields to change, as one JSON object.", "content": { "application/json": { "schema": prop(update.as_ref().copied(), "fields") } } },
-            "responses": merge(json!({ "200": { "description": "The updated record.", "headers": record_headers(), "content": { "application/json": { "schema": out(update.as_ref().copied()) } } } }), error_responses(true, true)),
+            "requestBody": { "required": true, "description": "Only the fields to change, as one JSON object.", "content": { "application/json": { "schema": prop(update.as_ref(), "fields") } } },
+            "responses": merge(json!({ "200": { "description": "The updated record.", "headers": record_headers(), "content": { "application/json": { "schema": out(update.as_ref()) } } } }), error_responses(true, true)),
             "security": sec, "x-sotun-capability": format!("{app}.{model}.update"),
         }));
     }
@@ -280,7 +280,7 @@ fn model_paths(
         item.insert("delete".into(), json!({
             "operationId": format!("{app}.{model}.delete.rest"), "summary": format!("Delete {title}"), "description": "Archives the record (soft delete) unless the model has `archive: false`.", "tags": tag,
             "parameters": [slug_param(), id_param(), json!({ "name": "If-Match", "in": "header", "required": false, "description": "The `version` you read (or use `?version=`).", "schema": { "type": "string" } }), json!({ "name": "version", "in": "query", "required": false, "schema": { "type": "integer", "minimum": 1 } }), idem_param()],
-            "responses": merge(json!({ "200": { "description": "The delete result.", "content": { "application/json": { "schema": out(delete.as_ref().copied()) } } } }), error_responses(true, true)),
+            "responses": merge(json!({ "200": { "description": "The delete result.", "content": { "application/json": { "schema": out(delete.as_ref()) } } } }), error_responses(true, true)),
             "security": sec, "x-sotun-capability": format!("{app}.{model}.delete"),
         }));
     }
@@ -290,7 +290,7 @@ fn model_paths(
     if restore.is_some() {
         paths.insert(format!("{base}/{{id}}/restore"), json!({ "post": {
             "operationId": format!("{app}.{model}.restore.rest"), "summary": format!("Restore {title}"), "tags": tag, "parameters": [slug_param(), id_param(), idem_param()],
-            "responses": merge(json!({ "200": { "description": "The restored record.", "headers": record_headers(), "content": { "application/json": { "schema": out(restore.as_ref().copied()) } } } }), error_responses(true, true)),
+            "responses": merge(json!({ "200": { "description": "The restored record.", "headers": record_headers(), "content": { "application/json": { "schema": out(restore.as_ref()) } } } }), error_responses(true, true)),
             "security": sec, "x-sotun-capability": format!("{app}.{model}.restore"),
         } }));
     }
@@ -449,7 +449,7 @@ pub fn build(kernel: &Kernel, server_url: Option<&str>) -> Value {
         }
     }
 
-    let mut caps = kernel.capabilities(Door::Http);
+    let mut caps = kernel.capabilities_snapshot(Door::Http);
     caps.sort_by(|a, b| a.id.cmp(&b.id));
     let mut tags: std::collections::BTreeSet<String> =
         ["platform", "auth", "tenancy", "notify", "realtime", "mcp"]

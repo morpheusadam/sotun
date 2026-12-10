@@ -62,6 +62,8 @@ dotenvy = "0.15"
 # workspace crates (layering rules: docs/framework-rules.md)
 sotun-types = { path = "crates/sotun-types", default-features = false }
 sotun-kernel = { path = "crates/sotun-kernel" }
+sotun-sandbox = { path = "crates/sotun-sandbox" }
+sotun-supervisor = { path = "crates/sotun-supervisor" }
 sotun-core = { path = "crates/sotun-core" }
 sotun-db = { path = "crates/sotun-db" }
 sotun-auth = { path = "crates/sotun-auth" }

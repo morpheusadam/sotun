@@ -2965,6 +2965,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "sotun-sandbox"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "serde_json",
+ "sotun-kernel",
+ "tokio",
+ "tracing",
+ "wasmtime",
+]
+
+[[package]]
 name = "sotun-server"
 version = "0.1.0"
 dependencies = [
@@ -3013,6 +3025,23 @@ dependencies = [
  "sotun-types",
  "sqlx",
  "time",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "sotun-supervisor"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "semver",
+ "serde",
+ "serde_json",
+ "serde_path_to_error",
+ "serde_yaml",
+ "sotun-kernel",
+ "sotun-sandbox",
  "tokio",
  "tracing",
  "uuid",

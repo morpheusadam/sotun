@@ -36,7 +36,7 @@ impl ToolIndex {
     pub(crate) fn build(kernel: &Kernel) -> Self {
         let mut entries = vec![];
         let mut by_name = HashMap::new();
-        for c in kernel.capabilities(Door::Mcp) {
+        for c in kernel.capabilities_snapshot(Door::Mcp) {
             let name = tool_name(&c.id);
             if by_name.contains_key(&name) {
                 tracing::warn!(tool = %name, id = %c.id, "two capabilities map to the same MCP tool name; the second is skipped");
@@ -47,7 +47,10 @@ impl ToolIndex {
         }
         if let Ok(aliases) = kernel.resource::<McpAliases>() {
             for (name, id) in &aliases.0 {
-                let exposed = kernel.capabilities(Door::Mcp).iter().any(|c| &c.id == id);
+                let exposed = kernel
+                    .capabilities_snapshot(Door::Mcp)
+                    .iter()
+                    .any(|c| &c.id == id);
                 if exposed && !by_name.contains_key(name) {
                     by_name.insert(name.clone(), id.clone());
                     entries.push((name.clone(), id.clone()));
@@ -93,10 +96,12 @@ fn tool_json(name: &str, c: &CapabilityDescriptor) -> Value {
 
 impl McpServer {
     pub(crate) fn tools_list_page(&self, cursor: Option<usize>) -> Result<Value, RpcError> {
-        let (slice, next) = page(&self.tools.entries, cursor)?;
+        // Built per request: modules are loaded and unloaded while the server runs.
+        let index = ToolIndex::build(&self.kernel);
+        let (slice, next) = page(&index.entries, cursor)?;
         let tools: Vec<Value> = slice
             .iter()
-            .filter_map(|(name, id)| self.kernel.capability(id).map(|c| tool_json(name, c)))
+            .filter_map(|(name, id)| self.kernel.describe(id).map(|c| tool_json(name, &c)))
             .collect();
         let mut r = json!({ "tools": tools });
         if let Some(n) = next {
@@ -114,7 +119,8 @@ impl McpServer {
             .get("name")
             .and_then(Value::as_str)
             .ok_or_else(|| RpcError::invalid_params("`name` (tool name) is required"))?;
-        let id = self.tools.by_name.get(name).ok_or_else(|| {
+        let index = ToolIndex::build(&self.kernel);
+        let id = index.by_name.get(name).ok_or_else(|| {
             RpcError::invalid_params(format!("unknown tool: {name}"))
                 .data(json!({ "hint": "list tools with tools/list" }))
         })?;

@@ -290,7 +290,10 @@ async fn run(cli: Cli, json_out: bool) -> Result<serde_json::Value> {
                 let cfg = Config::from_env()?;
                 let pool = sotun_db::connect(&cfg.database_url, 2).await?;
                 let kernel = sotun_server::build_kernel(&cfg, &pool)?;
-                Ok(serde_json::to_value(kernel.capabilities(Door::Internal)).unwrap_or_default())
+                Ok(
+                    serde_json::to_value(kernel.capabilities_snapshot(Door::Internal))
+                        .unwrap_or_default(),
+                )
             }
         },
         Cmd::Call {
