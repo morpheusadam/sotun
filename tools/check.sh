@@ -39,4 +39,9 @@ if [ "${SOTUN_CHECK_WEB:-1}" = 1 ] && [ -d web ]; then
   (cd web && pnpm install --frozen-lockfile --silent && pnpm test && pnpm build)
 fi
 
+if [ "${SOTUN_CHECK_WEB:-1}" = 1 ] && [ -d js/kit ]; then
+  step "js/kit"
+  (cd js/kit && pnpm install --frozen-lockfile --silent && pnpm typecheck && pnpm test)
+fi
+
 printf '\ncheck.sh: all green in %ss\n' "$(( $(date +%s) - t0 ))"

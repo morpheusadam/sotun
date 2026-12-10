@@ -1,0 +1,10 @@
+[package]
+name = "sotun-money"
+description = "Exact rounding and splitting of money in integer minor units"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rust_decimal = { workspace = true }

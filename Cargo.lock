@@ -2919,6 +2919,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "sotun-money"
+version = "0.1.0"
+dependencies = [
+ "rust_decimal",
+]
+
+[[package]]
 name = "sotun-notify"
 version = "0.1.0"
 dependencies = [
