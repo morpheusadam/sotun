@@ -6,6 +6,7 @@ export * from "./csv";
 export * from "./keys";
 export * from "./period";
 export * from "./photo";
+export * from "./calc";
 export * from "./scale";
 export * from "./sms";
 export * from "./tabs";
