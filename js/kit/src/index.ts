@@ -5,7 +5,7 @@ export * from "./keys";
 export * from "./period";
 export * from "./photo";
 export * from "./scale";
-export * from "./scale";
+export * from "./sms";
 export * from "./tabs";
 export * from "./text";
 export * from "./views";
