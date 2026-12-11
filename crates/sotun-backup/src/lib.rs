@@ -10,6 +10,8 @@
 //!
 //! [`import_schema`] puts such a file back, replacing what the schema holds.
 
+pub mod keep;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde_json::value::RawValue;

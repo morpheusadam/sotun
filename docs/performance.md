@@ -133,6 +133,7 @@ one series queue on its row from the number to the commit (WAL flush included).
 | `SOTUN_DB_POOL_MAX` | 20 | Maximum connections the server opens to PostgreSQL. |
 | `SOTUN_REQUEST_TIMEOUT_SECS` | 60 | A request that takes longer is answered with `408`. |
 | `SOTUN_BODY_LIMIT_BYTES` | 8388608 (8 MiB) | Largest request body. A bigger one is refused with `400 request.invalid_json` (not 413: the shared JSON extractor reports every body failure the same way). |
+| `SOTUN_LARGE_BODY_LIMIT_BYTES` | 67108864 (64 MiB) | Limit for the tenant capabilities an app lists in `Limits::large_body_capabilities` (a restore). |
 | `SOTUN_AUTH_CACHE_TTL_MS` | 30000 | How long a cached credential or workspace answer may be reused (D-PERF-4). `0` turns the cache off. |
 | DB acquire timeout | 5 s, fixed | Waiting for a free connection longer than this fails the request. |
 | Statement timeout | 15 s, fixed | Applied to every transaction by the store. |

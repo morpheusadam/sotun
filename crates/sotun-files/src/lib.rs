@@ -19,6 +19,7 @@
 mod attach;
 pub mod config;
 mod http;
+mod pack;
 mod plugin;
 pub mod s3;
 mod service;
@@ -28,6 +29,7 @@ mod tls;
 
 pub use config::{Backend, FilesConfig, S3Config};
 pub use http::router;
+pub use pack::FILE_TABLE;
 pub use plugin::FilesPlugin;
 pub use s3::S3Store;
 pub use service::{FileMeta, FileService};

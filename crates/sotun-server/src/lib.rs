@@ -339,6 +339,11 @@ fn wasm_backend() -> Result<sotun_wasm::Backend> {
 /// `docs/deployment.md`). Invalid or zero values fall back to the default.
 #[derive(Debug, Clone, Copy)]
 pub struct Limits {
+    /// Tenant capabilities that may take a body up to `large_body_limit_bytes` (a restore). Set by
+    /// the app, not the environment.
+    pub large_body_capabilities: &'static [&'static str],
+    /// `SOTUN_LARGE_BODY_LIMIT_BYTES`: the limit for those capabilities (default 64 MiB).
+    pub large_body_limit_bytes: usize,
     /// `SOTUN_DB_POOL_MAX`: maximum connections of the runtime pool (default 20).
     pub db_pool_max: u32,
     /// `SOTUN_REQUEST_TIMEOUT_SECS`: time to produce a response (default 60); streams (SSE) are not cut.
@@ -360,6 +365,8 @@ impl Limits {
             db_pool_max: num("SOTUN_DB_POOL_MAX", 20),
             request_timeout_secs: num("SOTUN_REQUEST_TIMEOUT_SECS", 60),
             body_limit_bytes: num("SOTUN_BODY_LIMIT_BYTES", 8 * 1024 * 1024),
+            large_body_capabilities: &[],
+            large_body_limit_bytes: num("SOTUN_LARGE_BODY_LIMIT_BYTES", 64 * 1024 * 1024),
         }
     }
 }
@@ -381,7 +388,15 @@ pub fn router_with_web(state: AppState, limits: Limits, web: &Path) -> Router {
         .route("/api/v1/capabilities", get(capabilities))
         .route("/api/openapi.json", get(openapi_json))
         .route("/api/v1/cap/{id}", post(call_global))
-        .route("/api/v1/t/{slug}/cap/{id}", post(call_tenant))
+        .route(
+            "/api/v1/t/{slug}/cap/{id}",
+            // a member is known before the body is read, so only members can send a large one
+            post(call_tenant)
+                .layer::<_, std::convert::Infallible>(axum::Extension(limits))
+                .layer(axum::extract::DefaultBodyLimit::max(
+                    limits.body_limit_bytes.max(limits.large_body_limit_bytes),
+                )),
+        )
         .merge(sotun_auth::router())
         .merge(sotun_tenancy::router())
         .merge(sotun_notify::router())
@@ -464,12 +479,18 @@ async fn call_global(
 
 async fn call_tenant(
     State(kernel): State<Kernel>,
+    axum::Extension(limits): axum::Extension<Limits>,
     tctx: TenantCtx,
     UrlPath((_, id)): UrlPath<(String, String)>,
     headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> ApiResult<axum::response::Response> {
     use axum::response::IntoResponse;
+    if body.len() > limits.body_limit_bytes
+        && !limits.large_body_capabilities.contains(&id.as_str())
+    {
+        return Err(sotun_types::Error::new(413, "request.too_large").into());
+    }
     let slug = tctx.tenant.slug.to_string();
     let ctx = Ctx::new(&kernel, tctx.principal, Door::Http)
         .with_idempotency_key(idem(&headers))
