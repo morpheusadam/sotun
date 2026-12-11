@@ -35,6 +35,7 @@ title: { en: Lead, fa: سرنخ }
 title_plural: { en: Leads, fa: سرنخ‌ها }
 display: name                 # field used as the record label (default: first string field)
 audit: true                   # audit every change (default true)
+audit_values: false           # also keep old and new values of changed fields (default false)
 archive: true                 # soft delete via archived_at (default true)
 sync: false                   # local-first sync: log writes for pull/push (default false)
 sort: [-created_at]           # default list order; -field = descending

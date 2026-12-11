@@ -300,3 +300,4 @@ commands. Tests: `crates/sotun-server/tests/host.rs`.
 - Modules run from the folder given to `load`; install/copy into `SOTUN_HOME` is later work. The `container` tier is refused with `manifest.tier_unavailable`.
 - Handler errors from a module surface as `module.error`: a module cannot forge host error codes.
 - Public API: `Kernel::capabilities_snapshot` and `describe` return owned descriptors for doors, because the capability set now changes at runtime.
+| D-AUDIT-VALUES | 2026-12-11 | A model may set `audit_values: true`: update audit rows then also hold `{field: [old, new]}` (strings clipped to 500 chars; file and JSON fields never). Default stays names only (D-M2-13) | Business apps (accounting) need who changed what from what; the log is tenant-scoped and admin-only |

@@ -207,6 +207,53 @@ impl std::ops::Deref for StoreHandle {
 }
 
 /// The patch of [`RecordStore::increment`], from the locked record.
+/// Longest value copied into an audit row, in characters.
+const AUDIT_VALUE_MAX: usize = 500;
+
+/// Fields whose old and new values go into the update audit row: empty unless the model opted in
+/// with `audit_values`.
+pub(crate) fn audit_value_names<'a>(
+    model: &sotun_model::ModelDef,
+    names: &'a [String],
+) -> Vec<&'a str> {
+    use sotun_model::FieldType;
+    if !(model.audit && model.audit_values) {
+        return vec![];
+    }
+    names
+        .iter()
+        .filter(|n| {
+            model.fields.get(n.as_str()).is_some_and(|f| {
+                !matches!(
+                    f.ty,
+                    FieldType::File | FieldType::Json | FieldType::One2many
+                )
+            })
+        })
+        .map(String::as_str)
+        .collect()
+}
+
+/// `{ field: [old, new] }` for the fields whose value really changed.
+pub(crate) fn audit_changes(names: &[&str], before: &Record, after: &Record) -> Option<Value> {
+    let clip = |v: Option<&Value>| match v {
+        Some(Value::String(s)) if s.chars().count() > AUDIT_VALUE_MAX => {
+            Value::String(s.chars().take(AUDIT_VALUE_MAX).chain(['…']).collect())
+        }
+        Some(v) => v.clone(),
+        None => Value::Null,
+    };
+    let changed: serde_json::Map<String, Value> = names
+        .iter()
+        .filter(|n| before.get(**n) != after.get(**n))
+        .map(|n| {
+            let pair = vec![clip(before.get(*n)), clip(after.get(*n))];
+            ((*n).to_string(), Value::Array(pair))
+        })
+        .collect();
+    (!changed.is_empty()).then_some(Value::Object(changed))
+}
+
 fn counter_patch(
     model: &sotun_model::ModelDef,
     current: &Record,

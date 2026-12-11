@@ -1040,6 +1040,7 @@ impl SqliteStore {
         verb: &str,
         id: Uuid,
         names: &[String],
+        changes: Option<Value>,
     ) -> Result<()> {
         if !model.audit {
             return Ok(());
@@ -1056,7 +1057,13 @@ impl SqliteStore {
         .bind(format!("{}.{}:{id}", m.app, m.model))
         .bind(a.door.as_str())
         .bind(a.request_id.clone())
-        .bind(json!({ "fields": names }).to_string())
+        .bind(
+            match changes {
+                Some(c) => json!({ "fields": names, "changes": c }),
+                None => json!({ "fields": names }),
+            }
+            .to_string(),
+        )
         .execute(&mut *conn)
         .await
         .db()?;
@@ -1128,8 +1135,19 @@ impl SqliteStore {
             .read_one(conn, tenant, m, id, a, &fields)
             .await?
             .ok_or_else(out_of_scope)?;
-        self.audit(conn, tenant, p, m, model, a, "create", id, &prep.names)
-            .await?;
+        self.audit(
+            conn,
+            tenant,
+            p,
+            m,
+            model,
+            a,
+            "create",
+            id,
+            &prep.names,
+            None,
+        )
+        .await?;
         Ok(rec)
     }
 
@@ -1217,6 +1235,12 @@ impl SqliteStore {
             q(&table),
             sets.join(", ")
         );
+        let valued = crate::audit_value_names(model, &prep.names);
+        let before = if valued.is_empty() {
+            None
+        } else {
+            self.read_one(conn, tenant, m, id, a, &valued).await?
+        };
         let mut parents = link::rollup_parents(conn, &self.catalog, &tenant_s, m, id).await?;
         let done = bound!(sql, binds)
             .execute(&mut *conn)
@@ -1238,8 +1262,26 @@ impl SqliteStore {
             .read_one(conn, tenant, m, id, a, &fields)
             .await?
             .ok_or_else(out_of_scope)?;
-        self.audit(conn, tenant, p, m, model, a, "update", id, &prep.names)
-            .await?;
+        let changes = match &before {
+            Some(before) => self
+                .read_one(conn, tenant, m, id, a, &valued)
+                .await?
+                .and_then(|after| crate::audit_changes(&valued, before, &after)),
+            None => None,
+        };
+        self.audit(
+            conn,
+            tenant,
+            p,
+            m,
+            model,
+            a,
+            "update",
+            id,
+            &prep.names,
+            changes,
+        )
+        .await?;
         Ok(rec)
     }
 
@@ -1301,7 +1343,7 @@ impl SqliteStore {
                 .await);
         }
         link::settle(conn, &self.catalog, &tenant_s, &who, m, parents).await?;
-        self.audit(conn, tenant, p, m, model, a, "delete", id, &[])
+        self.audit(conn, tenant, p, m, model, a, "delete", id, &[], None)
             .await?;
         Ok(before)
     }
@@ -1353,7 +1395,7 @@ impl SqliteStore {
             .read_one(conn, tenant, m, id, a, &fields)
             .await?
             .ok_or_else(out_of_scope)?;
-        self.audit(conn, tenant, p, m, model, a, "restore", id, &[])
+        self.audit(conn, tenant, p, m, model, a, "restore", id, &[], None)
             .await?;
         Ok(rec)
     }

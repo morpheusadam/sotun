@@ -104,6 +104,11 @@ pub struct ModelDef {
     /// Keep an audit trail of changes (default true).
     #[serde(default = "yes")]
     pub audit: bool,
+    /// Also keep the old and new value of every changed field on update rows (default false:
+    /// field names only). Values may be personal data, so a model opts in. File and JSON fields
+    /// are never copied.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub audit_values: bool,
     /// Soft delete via `archived_at` (default true).
     #[serde(default = "yes")]
     pub archive: bool,

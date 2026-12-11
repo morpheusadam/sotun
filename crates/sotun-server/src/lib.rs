@@ -127,7 +127,7 @@ impl Plugin for SystemPlugin {
             }),
         )
         .describe(
-            "Who changed what and when, newest first: action, target (`crm.lead:<id>`), door, user, request id and the names of the changed fields (never their values). Workspace admins only.",
+            "Who changed what and when, newest first: action, target (`crm.lead:<id>`), door, user, request id and the names of the changed fields; models with `audit_values: true` also give `data.changes` = `{field: [old, new]}`. Workspace admins only.",
         );
         audit.tier = sotun_kernel::Tier::Admin;
         r.capability(

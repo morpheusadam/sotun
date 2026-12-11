@@ -880,6 +880,7 @@ async fn write_m2m(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn audit(
     tx: &mut Tx,
     m: &ModelRef,
@@ -888,6 +889,7 @@ async fn audit(
     verb: &str,
     id: Uuid,
     names: &[String],
+    changes: Option<Value>,
 ) -> Result<()> {
     if !model.audit {
         return Ok(());
@@ -899,7 +901,10 @@ async fn audit(
         a.door,
         &action,
         Some(&target),
-        json!({ "fields": names }),
+        match changes {
+            Some(c) => json!({ "fields": names, "changes": c }),
+            None => json!({ "fields": names }),
+        },
         a.request_id.as_deref(),
     )
     .await
@@ -1062,7 +1067,7 @@ impl PgStore {
         let rec = read_one(&mut tx, &shape, id, a, &fields)
             .await?
             .ok_or_else(out_of_scope)?;
-        audit(&mut tx, m, model, a, "create", id, &prep.names).await?;
+        audit(&mut tx, m, model, a, "create", id, &prep.names, None).await?;
         record_change(&mut tx, m, model, id, ChangeOp::Create, &prep.names, a).await?;
         self.record_touched(&mut tx, &schema, touched).await?;
         tx.commit().await?;
@@ -1136,6 +1141,14 @@ impl PgStore {
             shape.table(),
             sets.join(", ")
         );
+        let valued = crate::audit_value_names(model, &prep.names);
+        let before = if valued.is_empty() {
+            None
+        } else {
+            // the lock keeps the old values true until this write commits
+            lock_in_scope(tx, &shape, id, a).await?;
+            read_one(tx, &shape, id, a, &valued).await?
+        };
         let mut parents = link::rollup_parents(self, tx, &shape, m, id).await?;
         let done = apply(sqlx::query(AssertSqlSafe(sql)), &binds)
             .execute(tx.conn())
@@ -1153,7 +1166,13 @@ impl PgStore {
         let rec = read_one(tx, &shape, id, a, &fields)
             .await?
             .ok_or_else(out_of_scope)?;
-        audit(tx, m, model, a, "update", id, &prep.names).await?;
+        let changes = match &before {
+            Some(before) => read_one(tx, &shape, id, a, &valued)
+                .await?
+                .and_then(|after| crate::audit_changes(&valued, before, &after)),
+            None => None,
+        };
+        audit(tx, m, model, a, "update", id, &prep.names, changes).await?;
         record_change(tx, m, model, id, ChangeOp::Update, &prep.names, a).await?;
         self.record_touched(tx, schema, touched).await?;
         Ok(rec)
@@ -1236,7 +1255,7 @@ impl PgStore {
             .await);
         }
         let touched = link::settle(self, &mut tx, &schema, m, parents).await?;
-        audit(&mut tx, m, model, a, "delete", id, &[]).await?;
+        audit(&mut tx, m, model, a, "delete", id, &[], None).await?;
         record_change(&mut tx, m, model, id, ChangeOp::Delete, &[], a).await?;
         self.record_touched(&mut tx, &schema, touched).await?;
         tx.commit().await?;
@@ -1284,7 +1303,7 @@ impl PgStore {
         let rec = read_one(&mut tx, &shape, id, a, &fields)
             .await?
             .ok_or_else(out_of_scope)?;
-        audit(&mut tx, m, model, a, "restore", id, &[]).await?;
+        audit(&mut tx, m, model, a, "restore", id, &[], None).await?;
         record_change(&mut tx, m, model, id, ChangeOp::Restore, &[], a).await?;
         self.record_touched(&mut tx, &schema, touched).await?;
         tx.commit().await?;

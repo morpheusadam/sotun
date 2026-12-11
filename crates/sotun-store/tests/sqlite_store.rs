@@ -1183,3 +1183,31 @@ async fn increment_counts_once_per_caller() {
         .expect_err("not an int");
     assert_eq!(e.status, 422, "{e:?}");
 }
+
+#[tokio::test]
+async fn an_opted_in_model_keeps_old_and_new_values() {
+    let mut app = common::shop();
+    app.models.get_mut("customer").unwrap().audit_values = true;
+    let st = SqliteStore::open("sqlite::memory:", vec![app])
+        .await
+        .expect("open memory db");
+    let p = who(Uuid::now_v7());
+    let c = new_customer(&st, &p, "Jo").await;
+    st.update(
+        &p,
+        &customer(),
+        id_of(&c),
+        1,
+        &rec(json!({ "name": "Joe" })),
+        &acc(),
+    )
+    .await
+    .unwrap();
+    let n = sqlx_count(
+        &st,
+        r#"select count(*) from sotun_audit where json_extract(detail, "$.changes.name[0]") = "Jo"
+           and json_extract(detail, "$.changes.name[1]") = "Joe""#,
+    )
+    .await;
+    assert_eq!(n, 1);
+}
