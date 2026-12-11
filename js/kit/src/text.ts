@@ -22,3 +22,9 @@ export function matchesText(text: string, query: string): boolean {
     .split(" ")
     .every((word) => hay.includes(word));
 }
+
+/** The query as a document serial number to look up, or "" when it is not one (no digit, or words). */
+export function serialQuery(query: string): string {
+  const q = foldText(query);
+  return /\d/.test(q) && !q.includes(" ") ? q : "";
+}

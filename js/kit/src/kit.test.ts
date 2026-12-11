@@ -4,7 +4,7 @@ import { matchBinding } from "./keys";
 import { addDaysIso, periodStart } from "./period";
 import { openTab, setTabValue } from "./tabs";
 import { foldText, matchesText } from "./text";
-import { createViewStore } from "./views";
+import { createViewStore, devicePref } from "./views";
 
 describe("text", () => {
   it("folds Arabic letters, Persian digits and the half space", () => {
@@ -61,5 +61,14 @@ describe("views", () => {
     store.toggleSaved({ report: "a", search: { from: "1", to: "2" } });
     store.toggleSaved({ report: "a", search: { to: "2", from: "1" } });
     expect(store.read()).toEqual({ favourites: ["a"], recent: ["c", "b"], saved: [] });
+  });
+});
+
+describe("devicePref", () => {
+  it("falls back when nothing readable is stored", () => {
+    const pref = devicePref<string[]>("kit.test.pref");
+    expect(pref.read(["a"])).toEqual(["a"]);
+    pref.write(["b"]);
+    expect(pref.read([])).toEqual(globalThis.localStorage ? ["b"] : []);
   });
 });

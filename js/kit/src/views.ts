@@ -64,3 +64,24 @@ export function createViewStore(storageKey: string, recentMax = 8) {
     },
   };
 }
+
+/** One remembered value of this device (column choice, form defaults) in localStorage. */
+export function devicePref<T>(storageKey: string) {
+  return {
+    read(fallback: T): T {
+      try {
+        const raw = globalThis.localStorage?.getItem(storageKey);
+        return raw ? (JSON.parse(raw) as T) : fallback;
+      } catch {
+        return fallback;
+      }
+    },
+    write(value: T): void {
+      try {
+        globalThis.localStorage?.setItem(storageKey, JSON.stringify(value));
+      } catch {
+        /* private mode: not kept */
+      }
+    },
+  };
+}
