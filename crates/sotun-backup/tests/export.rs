@@ -1,10 +1,10 @@
-//! Needs a PostgreSQL database in `SOTUN_TEST_DATABASE_URL`; skips without it.
+//! Needs a PostgreSQL database in `SOTUN_TEST_OWNER_DATABASE_URL`; skips without it.
 
 use sqlx::Connection;
 
 #[tokio::test]
 async fn exports_every_table_with_exact_numbers() {
-    let Ok(url) = std::env::var("SOTUN_TEST_DATABASE_URL") else {
+    let Ok(url) = std::env::var("SOTUN_TEST_OWNER_DATABASE_URL") else {
         return;
     };
     let mut c = sqlx::PgConnection::connect(&url).await.expect("connect");
@@ -35,7 +35,7 @@ async fn exports_every_table_with_exact_numbers() {
 /// Cycles, self references, exact numbers, overrides and refusal of a foreign file.
 #[tokio::test]
 async fn restores_what_was_exported() {
-    let Ok(url) = std::env::var("SOTUN_TEST_DATABASE_URL") else {
+    let Ok(url) = std::env::var("SOTUN_TEST_OWNER_DATABASE_URL") else {
         return;
     };
     let mut c = sqlx::PgConnection::connect(&url).await.expect("connect");
