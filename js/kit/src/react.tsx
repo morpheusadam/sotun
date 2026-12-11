@@ -1,5 +1,6 @@
 import { type ReactNode, useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
+import { createCodeDetector, watchCodes } from "./codescan";
 import { type PhotoUpload, toJpeg } from "./photo";
 import { scale, type ScaleState } from "./scale";
 
@@ -91,5 +92,22 @@ export function useCamera(on: boolean) {
     [video],
   );
 
-  return { attach: setVideo, ready, failed, capture };
+  return { attach: setVideo, video, ready, failed, capture };
+}
+
+/**
+ * Read barcodes and QR codes with the camera while `on` is true. Pass `attach` as the `ref` of a
+ * `<video autoPlay muted playsInline>`. `supported` is false where the browser has no `BarcodeDetector`.
+ */
+export function useCodeScan(on: boolean, onCode: (code: string) => void) {
+  const supported = typeof globalThis !== "undefined" && "BarcodeDetector" in globalThis;
+  const camera = useCamera(on && supported);
+  const { video, ready } = camera;
+  useEffect(() => {
+    if (!on || !video || !ready) return;
+    const detector = createCodeDetector();
+    if (!detector) return;
+    return watchCodes({ detector, source: () => (video.videoWidth ? video : null), onCode });
+  }, [on, video, ready, onCode]);
+  return { attach: camera.attach, ready, failed: camera.failed, supported };
 }
