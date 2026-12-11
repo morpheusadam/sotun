@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { toCsv } from "./csv";
-import { matchBinding } from "./keys";
+import { bindingFromEvent, matchBinding, sameBinding } from "./keys";
 import { addDaysIso, periodStart } from "./period";
 import { openTab, setTabValue } from "./tabs";
 import { foldText, matchesText } from "./text";
@@ -70,5 +70,25 @@ describe("devicePref", () => {
     expect(pref.read(["a"])).toEqual(["a"]);
     pref.write(["b"]);
     expect(pref.read([])).toEqual(globalThis.localStorage ? ["b"] : []);
+  });
+});
+
+describe("bindingFromEvent", () => {
+  const ev = (code: string, o: Partial<Record<"ctrlKey" | "metaKey" | "altKey" | "shiftKey", boolean>> = {}) => ({
+    code,
+    ctrlKey: false,
+    metaKey: false,
+    altKey: false,
+    shiftKey: false,
+    ...o,
+  });
+  it("labels a press and ignores bare modifiers", () => {
+    expect(bindingFromEvent(ev("KeyK", { ctrlKey: true }))).toEqual({ code: "KeyK", mod: true, label: "Ctrl K" });
+    expect(bindingFromEvent(ev("F4"))).toEqual({ code: "F4", label: "F4" });
+    expect(bindingFromEvent(ev("ShiftLeft", { shiftKey: true }))).toBeNull();
+  });
+  it("compares bindings by key and modifiers", () => {
+    expect(sameBinding({ code: "F4", label: "F4" }, { code: "F4", label: "x" })).toBe(true);
+    expect(sameBinding({ code: "KeyK", mod: true, label: "" }, { code: "KeyK", label: "" })).toBe(false);
   });
 });

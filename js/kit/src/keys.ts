@@ -28,3 +28,28 @@ export function isTypingTarget(target: EventTarget | null): boolean {
   if (typeof HTMLElement === "undefined" || !(target instanceof HTMLElement)) return false;
   return target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName);
 }
+
+const MODIFIER_CODES = new Set(["ControlLeft", "ControlRight", "AltLeft", "AltRight", "ShiftLeft", "ShiftRight", "MetaLeft", "MetaRight"]);
+
+function codeLabel(code: string): string {
+  if (code.startsWith("Key")) return code.slice(3);
+  if (code.startsWith("Digit")) return code.slice(5);
+  return code === "Slash" ? "/" : code;
+}
+
+/** Builds a binding from a key press, for "press the new shortcut" screens. A bare modifier gives null. */
+export function bindingFromEvent(event: KeyEventLike): KeyBinding | null {
+  if (MODIFIER_CODES.has(event.code)) return null;
+  const mod = event.ctrlKey || event.metaKey;
+  const parts = [mod ? "Ctrl" : "", event.altKey ? "Alt" : "", event.shiftKey ? "Shift" : "", codeLabel(event.code)];
+  const binding: KeyBinding = { code: event.code, label: parts.filter(Boolean).join(" ") };
+  if (mod) binding.mod = true;
+  if (event.altKey) binding.alt = true;
+  if (event.shiftKey) binding.shift = true;
+  return binding;
+}
+
+/** True when two bindings fire on the same key press. */
+export function sameBinding(a: KeyBinding, b: KeyBinding): boolean {
+  return a.code === b.code && Boolean(a.mod) === Boolean(b.mod) && Boolean(a.alt) === Boolean(b.alt) && Boolean(a.shift) === Boolean(b.shift);
+}
