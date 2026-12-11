@@ -1,5 +1,6 @@
 import { type ReactNode, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
+import { scale, type ScaleState } from "./scale";
 
 /** compact < 600 (phone), medium 600-839 (tablet portrait), expanded 840-1199, large >= 1200. */
 export type FormFactor = "compact" | "medium" | "expanded" | "large";
@@ -40,4 +41,10 @@ export function PrintPortal({ children, className }: { children: ReactNode; clas
     </div>,
     document.body,
   );
+}
+
+/** Live state of the tabs scale. Data/ DrainagePlumbing/ Drainova/ Drains/ Extractford/ PCWindows/ Portal/ Sarbast/ Trade/ YouTube/ _System/
+/** Live state of the tab's scale. */
+export function useScale(): ScaleState {
+  return useSyncExternalStore(scale.subscribe, scale.getState, scale.getState);
 }

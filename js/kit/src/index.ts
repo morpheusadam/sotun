@@ -3,6 +3,8 @@ export * from "./barcode";
 export * from "./csv";
 export * from "./keys";
 export * from "./period";
+export * from "./scale";
+export * from "./scale";
 export * from "./tabs";
 export * from "./text";
 export * from "./views";
