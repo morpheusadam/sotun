@@ -6,6 +6,8 @@ use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
 use common::{Actor, Harness};
 use serde_json::{Value, json};
+use sotun_files::{FileService, FilesConfig};
+use sotun_kernel::{Ctx, Door};
 use tower::ServiceExt;
 
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
@@ -584,4 +586,54 @@ async fn signed_links_work_without_login_and_die_with_the_membership() {
     assert_eq!(s, StatusCode::OK, "{v}");
     let (s, _) = open(url).await;
     assert_eq!(s, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_file_field_is_attached_read_back_and_discarded() {
+    let Some(h) = harness!() else { return };
+    let a = h.actor("fileattach").await;
+    let files = FileService::from_config(FilesConfig::from_env(&h.cfg.data_dir).unwrap()).unwrap();
+    let principal = sotun_types::Principal {
+        user_id: Some(a.user_id),
+        tenant_id: Some(a.tenant_id),
+        roles: vec!["owner".into()],
+        ..Default::default()
+    };
+    let ctx = Ctx::new(&h.state.kernel, principal, Door::Internal);
+
+    let input = json!({ "name": "p.png", "content_type": "image/png", "data_base64": "iVBORw0KGgoAAAANSUhEUg==" });
+    let field = files.attach(&h.pool, &ctx, &input).await.unwrap();
+    let url = files
+        .data_url(&h.pool, &ctx, &field)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        url.starts_with("data:image/png;base64,iVBORw0KGgo"),
+        "{url}"
+    );
+
+    let bad = json!({ "name": "p.png", "content_type": "image/png", "data_base64": "!!" });
+    assert_eq!(
+        files.attach(&h.pool, &ctx, &bad).await.unwrap_err().status,
+        422
+    );
+    assert!(
+        files
+            .data_url(&h.pool, &ctx, &Value::Null)
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    files.discard(&h.pool, &ctx, &field).await.unwrap();
+    assert!(
+        files
+            .data_url(&h.pool, &ctx, &field)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    // discarding twice is fine
+    files.discard(&h.pool, &ctx, &field).await.unwrap();
 }

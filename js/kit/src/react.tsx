@@ -1,5 +1,6 @@
-import { type ReactNode, useSyncExternalStore } from "react";
+import { type ReactNode, useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
+import { type PhotoUpload, toJpeg } from "./photo";
 import { scale, type ScaleState } from "./scale";
 
 /** compact < 600 (phone), medium 600-839 (tablet portrait), expanded 840-1199, large >= 1200. */
@@ -47,4 +48,48 @@ export function PrintPortal({ children, className }: { children: ReactNode; clas
 /** Live state of the tab's scale. */
 export function useScale(): ScaleState {
   return useSyncExternalStore(scale.subscribe, scale.getState, scale.getState);
+}
+
+/**
+ * A live camera for taking one picture. Pass `attach` as the `ref` to a `<video autoPlay muted playsInline>`;
+ * the camera is on only while `on` is true. `failed` covers no camera and a refused permission.
+ */
+export function useCamera(on: boolean) {
+  const [video, setVideo] = useState<HTMLVideoElement | null>(null);
+  const [ready, setReady] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    if (!on || !video) return;
+    let stream: MediaStream | null = null;
+    let closed = false;
+    const loaded = () => setReady(true);
+    video.addEventListener("loadeddata", loaded);
+    const media = navigator.mediaDevices;
+    if (!media?.getUserMedia) setFailed(true);
+    else
+      media.getUserMedia({ video: { facingMode: "environment" }, audio: false }).then(
+        (s) => {
+          stream = s;
+          if (closed) s.getTracks().forEach((t) => t.stop());
+          else video.srcObject = s;
+        },
+        () => !closed && setFailed(true),
+      );
+    return () => {
+      closed = true;
+      video.removeEventListener("loadeddata", loaded);
+      stream?.getTracks().forEach((t) => t.stop());
+      setReady(false);
+      setFailed(false);
+    };
+  }, [on, video]);
+
+  const capture = useCallback(
+    (name = "camera.jpg"): PhotoUpload | null =>
+      video && video.videoWidth ? toJpeg(video, video.videoWidth, video.videoHeight, name) : null,
+    [video],
+  );
+
+  return { attach: setVideo, ready, failed, capture };
 }

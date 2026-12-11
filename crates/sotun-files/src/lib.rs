@@ -16,6 +16,7 @@
 //! A model `file` field holds the JSON object that `upload` returns (id, name, content type,
 //! size, sha256). The engine stores it as opaque JSON.
 
+mod attach;
 pub mod config;
 mod http;
 mod plugin;
