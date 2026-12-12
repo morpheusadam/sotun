@@ -336,6 +336,46 @@ pub async fn remove_member(pool: &PgPool, p: &Principal, user_id: Uuid) -> Resul
     Ok(())
 }
 
+/// An admin sets a new password for a member. Refused for oneself (use the password change), for
+/// an owner (unless the caller manages owners) and for a person who also belongs to another
+/// workspace: the account is shared, so another workspace's admin must not take it over.
+pub async fn reset_member_password(
+    pool: &PgPool,
+    p: &Principal,
+    user_id: Uuid,
+    new: &str,
+) -> Result<()> {
+    if Some(user_id) == p.user_id {
+        return Err(Error::conflict("tenant.use_password_change"));
+    }
+    let tenant = p
+        .tenant_id
+        .ok_or_else(|| Error::forbidden("tenant.required"))?;
+    let mut tx = sotun_db::begin(pool, p).await?;
+    if !can_manage_owners(p) && is_owner(&mut tx, user_id).await? {
+        return Err(Error::forbidden("tenant.owner_required"));
+    }
+    let member: Option<(Uuid,)> = sqlx::query_as(
+        "select user_id from sotun.memberships where tenant_id = sotun.tid() and user_id = $1",
+    )
+    .bind(user_id)
+    .fetch_optional(tx.conn())
+    .await?;
+    tx.commit().await?;
+    if member.is_none() {
+        return Err(Error::not_found("tenant.member_not_found"));
+    }
+    let others: i64 = sqlx::query_scalar("select sotun.other_memberships($1, $2)")
+        .bind(user_id)
+        .bind(tenant)
+        .fetch_one(pool)
+        .await?;
+    if others > 0 {
+        return Err(Error::forbidden("tenant.shared_account"));
+    }
+    sotun_auth::service::set_password(pool, user_id, new).await
+}
+
 /// Switch a member off (or back on) without removing them. Nobody can switch themselves off, only
 /// an owner touches an owner, and the last active owner stays on.
 pub async fn set_active(pool: &PgPool, p: &Principal, user_id: Uuid, active: bool) -> Result<()> {

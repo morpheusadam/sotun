@@ -213,6 +213,31 @@ pub async fn login(
     Ok((clear, user))
 }
 
+/// Set a new password without the old one (a workspace admin resets a member). Every login
+/// session of the user ends; API tokens are separate credentials and are not touched.
+pub async fn set_password(pool: &PgPool, user_id: Uuid, new: &str) -> Result<()> {
+    password::validate(new)?;
+    let hash = hash_blocking(new.to_string()).await?;
+    let mut tx = pool.begin().await?;
+    let n = sqlx::query(
+        "update sotun.users set password_hash = $2 where id = $1 and disabled_at is null",
+    )
+    .bind(user_id)
+    .bind(hash)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    if n == 0 {
+        return Err(Error::not_found("auth.user_not_found"));
+    }
+    sqlx::query("delete from sotun.sessions where user_id = $1")
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
 /// Change the password of a signed-in user. The current password is checked again; every other
 /// login session of the user ends (`keep` is the public session id of the caller's own, which
 /// stays). API tokens are separate credentials and are not touched.

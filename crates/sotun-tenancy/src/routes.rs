@@ -26,6 +26,10 @@ where
             "/api/v1/t/{slug}/members/{user_id}",
             patch(set_roles).delete(remove),
         )
+        .route(
+            "/api/v1/t/{slug}/members/{user_id}/password",
+            post(reset_password),
+        )
         .route("/api/v1/t/{slug}/invites", post(invite))
         .route("/api/v1/invites/accept", post(accept))
 }
@@ -97,6 +101,23 @@ async fn set_roles(
 ) -> ApiResult<Json<Value>> {
     ctx.require_admin()?;
     service::set_roles(&pool, &ctx.principal, user_id, i.roles).await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+struct PasswordIn {
+    new_password: String,
+}
+
+/// Plain REST like the self-service change: a password never goes through a capability.
+async fn reset_password(
+    State(pool): State<PgPool>,
+    ctx: TenantCtx,
+    Path((_, user_id)): Path<(String, Uuid)>,
+    Json(i): Json<PasswordIn>,
+) -> ApiResult<Json<Value>> {
+    ctx.require_admin()?;
+    service::reset_member_password(&pool, &ctx.principal, user_id, &i.new_password).await?;
     Ok(Json(json!({ "ok": true })))
 }
 
