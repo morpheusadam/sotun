@@ -13,6 +13,12 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 tracing.workspace = true
+tree-sitter = "0.27.2"
+tree-sitter-python = "0.25.0"
+tree-sitter-javascript = "0.25.0"
+tree-sitter-typescript = "0.23.2"
+tree-sitter-php = "0.25.2"
+regex = "1.13.2"
 
 [dev-dependencies]
 jsonschema = { version = "0.33", default-features = false }

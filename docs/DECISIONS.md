@@ -301,3 +301,4 @@ commands. Tests: `crates/sotun-server/tests/host.rs`.
 - Handler errors from a module surface as `module.error`: a module cannot forge host error codes.
 - Public API: `Kernel::capabilities_snapshot` and `describe` return owned descriptors for doors, because the capability set now changes at runtime.
 | D-AUDIT-VALUES | 2026-12-11 | A model may set `audit_values: true`: update audit rows then also hold `{field: [old, new]}` (strings clipped to 500 chars; file and JSON fields never). Default stays names only (D-M2-13) | Business apps (accounting) need who changed what from what; the log is tenant-scoped and admin-only |
+| D-FUSION-ANALYZERS | 2026-12-12 | Fusion analyzers: tree-sitter for Python/JS/TS/PHP behind one `Analyzer` trait; SQL, Prisma and manifests read as text; secret config values are dropped; no cross-file resolution in F3 (handlers stay names). |

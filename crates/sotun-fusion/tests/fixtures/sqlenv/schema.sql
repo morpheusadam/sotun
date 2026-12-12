@@ -1,0 +1,7 @@
+CREATE TABLE IF NOT EXISTS accounts (
+  id INTEGER PRIMARY KEY,
+  code VARCHAR(20) NOT NULL UNIQUE,
+  parent_id INTEGER REFERENCES accounts(id),
+  balance NUMERIC(12,2) DEFAULT 0,
+  PRIMARY KEY (id)
+);

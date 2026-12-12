@@ -2,6 +2,7 @@
 //!
 //! This crate reads files only; it never runs repository code.
 
+pub mod analyze;
 pub mod map;
 pub mod store;
 
@@ -20,10 +21,7 @@ pub async fn init(db: &Path) -> Result<Value> {
     Ok(json!({ "db": db, "rows": store.counts().await? }))
 }
 
-/// Map a repository folder and store the map.
-///
-/// The analyzers are not written yet: the map holds the repository name only, and the answer says so
-/// with `"analyzed": false`.
+/// Map a repository folder with the analyzers and store the map.
 pub async fn analyze(db: &Path, path: &Path) -> Result<Value> {
     let started = Instant::now();
     let root = path
@@ -37,14 +35,24 @@ pub async fn analyze(db: &Path, path: &Path) -> Result<Value> {
     let name = root
         .file_name()
         .map_or_else(|| "repo".into(), |n| n.to_string_lossy().into_owned());
-    let map = CapabilityMap::new(name);
+    let (map, stats) = analyze::analyze_repo(&root, &name);
 
     let store = Store::open(db).await?;
     let repo_id = store.upsert_repo(&map.repo, &root).await?;
     let run_id = store.start_run(repo_id).await?;
     let saved = store.save_map(repo_id, &map).await?;
     let millis = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-    store.add_metric(run_id, "analyze", millis, "stub").await?;
+    let counts = json!({
+        "entities": map.entities.len(),
+        "relations": map.relations.len(),
+        "endpoints": map.endpoints.len(),
+        "commands": map.commands.len(),
+        "config": map.config.len(),
+        "dependencies": map.dependencies.len(),
+    });
+    store
+        .add_metric(run_id, "analyze", millis, &counts.to_string())
+        .await?;
     store.finish_run(run_id, "ok").await?;
 
     Ok(json!({
@@ -53,7 +61,11 @@ pub async fn analyze(db: &Path, path: &Path) -> Result<Value> {
         "map_id": saved.id,
         "hash": saved.hash,
         "new_map": saved.created,
-        "analyzed": false,
-        "note": "analyzers are not implemented yet; only the repository was recorded",
+        "analyzed": true,
+        "files": stats.files,
+        "languages": map.repo.languages,
+        "stack": map.repo.stack,
+        "counts": counts,
+        "millis": millis,
     }))
 }

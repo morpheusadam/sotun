@@ -186,17 +186,34 @@ async fn the_store_keeps_a_map_once_and_never_a_secret() {
 }
 
 #[tokio::test]
-async fn analyze_records_the_repo_and_says_it_did_not_analyze() {
+async fn analyze_an_empty_repo_records_it_with_zero_counts() {
     let db = temp_db();
     let repo = db.parent().unwrap().join("books");
     std::fs::create_dir_all(&repo).unwrap();
     let out = sotun_fusion::analyze(&db, &repo).await.unwrap();
     assert_eq!(out["repo"], "books");
-    assert_eq!(out["analyzed"], false);
+    assert_eq!(out["analyzed"], true);
+    assert_eq!(out["counts"]["entities"], 0);
     let rows = sotun_fusion::init(&db).await.unwrap()["rows"].clone();
     assert_eq!((&rows["run"], &rows["metric"]), (&json!(1), &json!(1)));
 
     let missing = sotun_fusion::analyze(&db, &repo.join("nope")).await;
     assert_eq!(missing.unwrap_err().code, "fusion.not_a_directory");
+    std::fs::remove_dir_all(db.parent().unwrap()).unwrap();
+}
+
+#[tokio::test]
+async fn analyze_a_fixture_repo_stores_the_map_and_counts() {
+    let db = temp_db();
+    let repo = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/django");
+    let out = sotun_fusion::analyze(&db, &repo).await.unwrap();
+    assert_eq!(out["counts"]["entities"], 2);
+    assert_eq!(out["counts"]["endpoints"], 2);
+    let store = Store::open(&db).await.unwrap();
+    let map = store
+        .load_map(out["map_id"].as_i64().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(map.entities.len(), 2);
     std::fs::remove_dir_all(db.parent().unwrap()).unwrap();
 }
