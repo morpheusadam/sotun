@@ -9,6 +9,7 @@
 
 pub mod config;
 pub mod email;
+pub mod fetch;
 pub mod telegram;
 mod tls;
 pub mod webhook;
