@@ -3,7 +3,9 @@
 //! This crate reads files only; it never runs repository code.
 
 pub mod analyze;
+pub mod detect;
 pub mod map;
+pub mod runner;
 pub mod store;
 
 use std::path::Path;
@@ -68,4 +70,79 @@ pub async fn analyze(db: &Path, path: &Path) -> Result<Value> {
         "counts": counts,
         "millis": millis,
     }))
+}
+
+fn repo_root(path: &Path) -> Result<std::path::PathBuf> {
+    path.canonicalize()
+        .ok()
+        .filter(|p| p.is_dir())
+        .ok_or_else(|| {
+            Error::bad_request("fusion.not_a_directory")
+                .detail(format!("{} is not a folder", path.display()))
+        })
+}
+
+/// Which stacks a repository uses and whether this machine can run them.
+pub fn detect_stack(path: &Path) -> Result<Value> {
+    let root = repo_root(path)?;
+    Ok(json!({ "repo": root, "stacks": detect::detect(&root) }))
+}
+
+/// Copy the repository into the sandbox and build its environment; the time goes to fusion.db.
+pub async fn prepare(db: &Path, path: &Path) -> Result<Value> {
+    let root = repo_root(path)?;
+    let sandbox = runner::sandbox_root(db);
+    let (store, repo_id) = open_repo(db, &root).await?;
+    let run_id = store.start_run(repo_id).await?;
+    let prepared = runner::prepare(&root, &sandbox)?;
+    store
+        .add_metric(
+            run_id,
+            "prepare",
+            prepared.millis,
+            &json!({ "ok": prepared.ok }).to_string(),
+        )
+        .await?;
+    store
+        .finish_run(run_id, if prepared.ok { "ok" } else { "failed" })
+        .await?;
+    Ok(json!(prepared))
+}
+
+/// Run a command inside the repository sandbox with limits; the result goes to fusion.db.
+pub async fn run(
+    db: &Path,
+    path: &Path,
+    argv: &[String],
+    limits: &runner::Limits,
+) -> Result<Value> {
+    let root = repo_root(path)?;
+    let sandbox = runner::sandbox_root(db);
+    let (store, repo_id) = open_repo(db, &root).await?;
+    let run_id = store.start_run(repo_id).await?;
+    let report = runner::run(&root, &sandbox, argv, limits)?;
+    let note = json!({ "cmd": argv, "exit": report.exit, "timed_out": report.timed_out });
+    store
+        .add_metric(run_id, "run", report.millis, &note.to_string())
+        .await?;
+    store
+        .finish_run(
+            run_id,
+            if report.exit == Some(0) {
+                "ok"
+            } else {
+                "failed"
+            },
+        )
+        .await?;
+    Ok(json!(report))
+}
+
+async fn open_repo(db: &Path, root: &Path) -> Result<(Store, i64)> {
+    let name = root
+        .file_name()
+        .map_or_else(|| "repo".into(), |n| n.to_string_lossy().into_owned());
+    let store = Store::open(db).await?;
+    let repo_id = store.ensure_repo(&name, root).await?;
+    Ok((store, repo_id))
 }

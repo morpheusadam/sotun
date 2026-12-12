@@ -12,6 +12,31 @@ pub enum FusionCmd {
     Init,
     /// Map a repository folder into fusion.db (analyzers not implemented yet: records the repo).
     Analyze { path: PathBuf },
+    /// Detect the stacks of a repository (python, node, php, go, docker) and what can run here.
+    Detect { path: PathBuf },
+    /// Copy a repository into the sandbox and build its environment (uv / pnpm).
+    Prepare { path: PathBuf },
+    /// Run a command in the repository sandbox: `sotun fusion run <repo> -- <cmd> [args]`.
+    Run {
+        path: PathBuf,
+        /// Seconds before the command is stopped.
+        #[arg(long, default_value_t = 120)]
+        timeout: u64,
+        /// Data-segment limit in MiB (0 = none).
+        #[arg(long, default_value_t = 4096)]
+        memory_mb: u64,
+        /// Keep the host network (default: none).
+        #[arg(long)]
+        net: bool,
+        /// Set fake provider keys so LLM repos start without a paid service.
+        #[arg(long)]
+        fake_provider: bool,
+        /// `host:port/path` to poll after start; records the HTTP answer (needs --net).
+        #[arg(long)]
+        probe: Option<String>,
+        #[arg(last = true, required = true)]
+        cmd: Vec<String>,
+    },
 }
 
 pub async fn run(db: Option<PathBuf>, cmd: FusionCmd) -> Result<serde_json::Value> {
@@ -19,6 +44,27 @@ pub async fn run(db: Option<PathBuf>, cmd: FusionCmd) -> Result<serde_json::Valu
     match cmd {
         FusionCmd::Init => sotun_fusion::init(&db).await,
         FusionCmd::Analyze { path } => sotun_fusion::analyze(&db, &path).await,
+        FusionCmd::Detect { path } => sotun_fusion::detect_stack(&path),
+        FusionCmd::Prepare { path } => sotun_fusion::prepare(&db, &path).await,
+        FusionCmd::Run {
+            path,
+            timeout,
+            memory_mb,
+            net,
+            fake_provider,
+            probe,
+            cmd,
+        } => {
+            let limits = sotun_fusion::runner::Limits {
+                timeout_secs: timeout,
+                memory_mb,
+                net,
+                fake_provider,
+                probe,
+                ..Default::default()
+            };
+            sotun_fusion::run(&db, &path, &cmd, &limits).await
+        }
     }
 }
 

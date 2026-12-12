@@ -173,6 +173,19 @@ impl Store {
         Ok(id)
     }
 
+    /// Id of the repo at `path`; a new row is created when it was never seen (nothing else changes).
+    pub async fn ensure_repo(&self, name: &str, path: &Path) -> Result<i64> {
+        let id = sqlx::query_scalar(
+            "INSERT INTO repo (name, path, licence_class) VALUES (?, ?, 'unknown')
+             ON CONFLICT (path) DO UPDATE SET path = excluded.path RETURNING id",
+        )
+        .bind(name)
+        .bind(path.to_string_lossy().into_owned())
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(id)
+    }
+
     /// Store a map. Secret config values are dropped first; an identical map is not stored twice.
     pub async fn save_map(&self, repo_id: i64, map: &CapabilityMap) -> Result<SavedMap> {
         let mut map = map.clone();
