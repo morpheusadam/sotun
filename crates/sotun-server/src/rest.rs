@@ -25,7 +25,7 @@ use axum::routing::{get, post};
 use serde_json::{Map, Value, json};
 use sotun_core::{ApiResult, Json};
 use sotun_kernel::{Ctx, Kernel};
-use sotun_tenancy::TenantCtx;
+use sotun_tenancy::OptTenantCtx;
 use sotun_types::{Door, Error, FieldError, Result};
 
 use crate::{AppState, idem, parse_body};
@@ -56,14 +56,14 @@ fn record_id(p: &HashMap<String, String>) -> Value {
 
 async fn call(
     kernel: &Kernel,
-    t: TenantCtx,
+    t: OptTenantCtx,
     headers: &HeaderMap,
     id: &str,
     input: Value,
 ) -> Result<Value> {
     let ctx = Ctx::new(kernel, t.principal, Door::Http)
         .with_idempotency_key(idem(headers))
-        .with_session(t.auth.session);
+        .with_session(t.session);
     kernel.execute(ctx, id, input).await
 }
 
@@ -114,7 +114,7 @@ fn body_object(body: &[u8]) -> Result<Value> {
 
 async fn list(
     State(kernel): State<Kernel>,
-    t: TenantCtx,
+    t: OptTenantCtx,
     Path(p): Params,
     Query(q): Query<HashMap<String, String>>,
     headers: HeaderMap,
@@ -147,7 +147,7 @@ async fn list(
 
 async fn create(
     State(kernel): State<Kernel>,
-    t: TenantCtx,
+    t: OptTenantCtx,
     Path(p): Params,
     headers: HeaderMap,
     body: axum::body::Bytes,
@@ -166,7 +166,7 @@ async fn create(
 
 async fn read(
     State(kernel): State<Kernel>,
-    t: TenantCtx,
+    t: OptTenantCtx,
     Path(p): Params,
     headers: HeaderMap,
 ) -> ApiResult<(HeaderMap, Json<Value>)> {
@@ -183,7 +183,7 @@ async fn read(
 
 async fn update(
     State(kernel): State<Kernel>,
-    t: TenantCtx,
+    t: OptTenantCtx,
     Path(p): Params,
     Query(q): Query<HashMap<String, String>>,
     headers: HeaderMap,
@@ -204,7 +204,7 @@ async fn update(
 
 async fn remove(
     State(kernel): State<Kernel>,
-    t: TenantCtx,
+    t: OptTenantCtx,
     Path(p): Params,
     Query(q): Query<HashMap<String, String>>,
     headers: HeaderMap,
@@ -224,7 +224,7 @@ async fn remove(
 
 async fn restore(
     State(kernel): State<Kernel>,
-    t: TenantCtx,
+    t: OptTenantCtx,
     Path(p): Params,
     headers: HeaderMap,
 ) -> ApiResult<(HeaderMap, Json<Value>)> {

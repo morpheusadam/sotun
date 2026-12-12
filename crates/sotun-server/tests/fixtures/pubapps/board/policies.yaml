@@ -1,0 +1,5 @@
+permit:
+  - roles: [anyone]
+    capabilities: ["board.note.list", "board.note.get"]
+  - roles: [member]
+    capabilities: ["board.note.*"]

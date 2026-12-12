@@ -1,0 +1,10 @@
+# Test fixture (G11): one public-read model, to prove the anonymous REST door.
+app: board
+version: 0.1.0
+title: { en: Board }
+models:
+  note:
+    title: { en: Note }
+    display: title
+    fields:
+      title: { type: string, required: true, max: 100 }

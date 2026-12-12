@@ -493,3 +493,101 @@ pub async fn accept_invite(pool: &PgPool, user_id: Uuid, token: &str) -> Result<
     tx.commit().await?;
     Ok(t)
 }
+
+// ---------------------------------------------------------------- anonymous door (G11)
+
+fn public_set() -> &'static std::sync::RwLock<std::collections::HashSet<String>> {
+    static SET: std::sync::OnceLock<std::sync::RwLock<std::collections::HashSet<String>>> =
+        std::sync::OnceLock::new();
+    SET.get_or_init(|| {
+        let from_env = std::env::var("SOTUN_PUBLIC_TENANTS").unwrap_or_default();
+        std::sync::RwLock::new(parse_public(&from_env))
+    })
+}
+
+fn parse_public(s: &str) -> std::collections::HashSet<String> {
+    s.split(",")
+        .map(|x| x.trim().to_lowercase())
+        .filter(|x| !x.is_empty())
+        .collect()
+}
+
+/// Replace the list of workspaces that accept anonymous callers on the REST door (comma
+/// separated slugs; the server reads `SOTUN_PUBLIC_TENANTS` at first use). Off by default.
+pub fn set_public_tenants(slugs: &str) {
+    if let Ok(mut g) = public_set().write() {
+        *g = parse_public(slugs);
+    }
+}
+
+fn is_public(slug: &str) -> bool {
+    public_set()
+        .read()
+        .map(|g| g.contains(&slug.to_lowercase()))
+        .unwrap_or(false)
+}
+
+/// Like [`TenantCtx`] but, for workspaces listed as public, also accepts a request with NO
+/// credential: the principal then has no user and no roles, so only policies that permit
+/// `anyone` pass. A credential that is sent but wrong is still 401. Used by the REST door only.
+#[derive(Debug, Clone)]
+pub struct OptTenantCtx {
+    pub tenant: Tenant,
+    pub principal: Principal,
+    pub session: Option<String>,
+    pub anonymous: bool,
+}
+
+impl<S> FromRequestParts<S> for OptTenantCtx
+where
+    S: Send + Sync,
+    PgPool: FromRef<S>,
+{
+    type Rejection = ApiError;
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &S,
+    ) -> std::result::Result<Self, Self::Rejection> {
+        let maybe = sotun_auth::MaybeUser::from_request_parts(parts, state).await?;
+        if let Some(u) = maybe.0 {
+            parts.extensions.insert(u);
+            let t = TenantCtx::from_request_parts(parts, state).await?;
+            return Ok(Self {
+                session: t.auth.session.clone(),
+                tenant: t.tenant,
+                principal: t.principal,
+                anonymous: false,
+            });
+        }
+        let Path(params) = Path::<HashMap<String, String>>::from_request_parts(parts, state)
+            .await
+            .map_err(|_| Error::bad_request("tenant.slug_missing"))?;
+        let slug = params
+            .get("slug")
+            .ok_or_else(|| Error::bad_request("tenant.slug_missing"))?;
+        if !is_public(slug) {
+            return Err(Error::unauthorized().into());
+        }
+        let pool = PgPool::from_ref(state);
+        let row: Option<(Uuid, String, String)> =
+            sqlx::query_as("select id, slug, name from sotun.public_tenant($1)")
+                .bind(slug.to_lowercase())
+                .fetch_optional(&pool)
+                .await
+                .map_err(Error::from)?;
+        let (id, slug, name) = row.ok_or_else(|| Error::not_found("tenant.not_found"))?;
+        Ok(Self {
+            principal: Principal {
+                user_id: None,
+                tenant_id: Some(id),
+                roles: vec![],
+                operator: false,
+                pinned_tenant: None,
+                credential: sotun_types::CredentialKind::Session,
+            },
+            tenant: Tenant { id, slug, name },
+            session: None,
+            anonymous: true,
+        })
+    }
+}

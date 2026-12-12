@@ -30,7 +30,6 @@ use sotun_authz::PolicySet;
 use sotun_core::{ApiResult, Config, Json, RunEnv};
 use sotun_kernel::{CapabilityDescriptor, Ctx, Kernel, Manifest, Plugin, Registrar, handler};
 use sotun_store::{PgStore, StoreHandle};
-use sotun_tenancy::TenantCtx;
 use sotun_types::{Door, Error, FieldError, Principal, Result};
 use sqlx::PgPool;
 
@@ -480,7 +479,7 @@ async fn call_global(
 async fn call_tenant(
     State(kernel): State<Kernel>,
     axum::Extension(limits): axum::Extension<Limits>,
-    tctx: TenantCtx,
+    tctx: sotun_tenancy::OptTenantCtx,
     UrlPath((_, id)): UrlPath<(String, String)>,
     headers: HeaderMap,
     body: axum::body::Bytes,
@@ -494,7 +493,7 @@ async fn call_tenant(
     let slug = tctx.tenant.slug.to_string();
     let ctx = Ctx::new(&kernel, tctx.principal, Door::Http)
         .with_idempotency_key(idem(&headers))
-        .with_session(tctx.auth.session);
+        .with_session(tctx.session);
     let input = parse_body(&body)?;
     let out = kernel.execute(ctx, &id, input).await?;
     // D-CAP-DOWNLOAD: a capability that produces bytes stores them as a file and answers

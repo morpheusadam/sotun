@@ -1,4 +1,5 @@
 # Status
+2026-12-12 (D-PUBLIC-DOOR, branch dpapp/public-door): anonymous REST/capability door, opt-in per workspace with SOTUN_PUBLIC_TENANTS=slug1,slug2 (off by default). No credential -> principal without user/roles, so only policies permitting `anyone` pass; a wrong credential stays 401; unknown slug 404. Migration 0140 (definer lookup sotun.public_tenant + one read policy). Test: tests/public_door.rs.
 
 2026-12-09: files stream both ways, with HTTP `Range`, inline audio/video and a media upload limit (D-FILES-RANGE, D-FILES-STREAM; portal gaps G1, G2).
 

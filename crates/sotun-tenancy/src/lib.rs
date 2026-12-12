@@ -11,4 +11,4 @@ mod routes;
 pub mod service;
 
 pub use routes::router;
-pub use service::{Member, Tenant, TenantCtx};
+pub use service::{Member, OptTenantCtx, Tenant, TenantCtx, set_public_tenants};
