@@ -91,6 +91,20 @@ fn recipients(nd: &NotificationDef, rec: &Record) -> Vec<Uuid> {
 }
 
 /// Add the active members of the workspace for the `members` / `others` words of a rule.
+/// Fixed e-mail addresses in `to` (only on the `email` channel; a model field of that name wins).
+fn fixed_addresses(nd: &NotificationDef, model: &ModelDef) -> Vec<String> {
+    if nd.channel != "email" {
+        return vec![];
+    }
+    let mut out: Vec<String> = vec![];
+    for t in &nd.to {
+        if t.contains('@') && !model.fields.contains_key(t) && !out.contains(t) {
+            out.push(t.clone());
+        }
+    }
+    out
+}
+
 async fn add_members(
     pool: &PgPool,
     tenant: Uuid,
@@ -206,7 +220,8 @@ async fn run(
     }
     let mut to = recipients(nd, &rec);
     add_members(&pool, tenant, nd, model, &rec, &mut to).await?;
-    if to.is_empty() {
+    let addresses = fixed_addresses(nd, model);
+    if to.is_empty() && addresses.is_empty() {
         return Ok(());
     }
     let title = render(nd.title.get("en"), &rec);
@@ -222,6 +237,14 @@ async fn run(
             && let Err(e) = deliver(&pool, tenant, nd, user, &title, &body, &data).await
         {
             tracing::warn!(rule = key, user = %user, error = %e, "notification not delivered");
+        }
+    }
+    for address in addresses {
+        let mut d = data.clone();
+        d["address"] = Value::String(address);
+        let payload = json!({ "channel": nd.channel, "tenant_id": tenant, "title": title, "body": body, "data": d });
+        if let Err(e) = sotun_jobs::enqueue(&pool, Some(tenant), "notify.deliver", payload, None).await {
+            tracing::warn!(rule = key, error = %e, "notification not queued for a fixed address");
         }
     }
     Ok(())

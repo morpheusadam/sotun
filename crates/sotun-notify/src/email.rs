@@ -109,6 +109,10 @@ impl EmailNotifier {
     }
 
     async fn recipients(&self, n: &Notification) -> Result<Vec<String>> {
+        // A rule with a fixed address (`to: [info@example.com]`) carries it in the job data.
+        if let Some(a) = n.data.get("address").and_then(|v| v.as_str()) {
+            return Ok(vec![a.to_string()]);
+        }
         let mut tx = sotun_db::begin_scoped(&self.pool, None, Some(n.tenant_id)).await?;
         let rows: Vec<(String,)> = sqlx::query_as(
             "select u.email from sotun.memberships m join sotun.users u on u.id = m.user_id

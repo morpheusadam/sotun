@@ -892,6 +892,10 @@ fn check_notification(app: &AppDef, np: &str, n: &NotificationDef, s: &mut Sink)
         if t == "created_by" || t == "updated_by" || is_uuid(t) {
             continue;
         }
+        // A fixed e-mail address (`info@example.com`): only the `email` channel can deliver it.
+        if is_fixed_address(t) && n.channel == "email" {
+            continue;
+        }
         if (t == "members" || t == "others")
             && !m.fields.contains_key(t)
             && matches!(n.channel.as_str(), "inbox" | "email")
@@ -1014,4 +1018,15 @@ pub(crate) fn check_jobs(app: &AppDef, base: &str, s: &mut Sink) {
             );
         }
     }
+}
+
+/// `local@domain` without whitespace or control characters: a fixed recipient address of a notification rule.
+fn is_fixed_address(t: &str) -> bool {
+    let Some((local, domain)) = t.split_once('@') else {
+        return false;
+    };
+    !local.is_empty()
+        && domain.contains('.')
+        && !domain.contains('@')
+        && !t.chars().any(|c| c.is_whitespace() || c.is_control())
 }

@@ -69,6 +69,21 @@ async fn email_goes_to_the_named_member_only() {
 }
 
 #[tokio::test]
+async fn email_with_a_fixed_address_goes_only_to_that_address() {
+    let Some(h) = harness!() else { return };
+    let owner = h.actor("mailfix").await;
+    let _member = h.member(&owner, "mailfixm", &["member"]).await;
+    let rec = Arc::new(Recorder::default());
+    let n = EmailNotifier::new(h.pool.clone(), rec.clone());
+    let mut msg = note(owner.tenant_id, None, "email");
+    msg.data = json!({"address": "info@example.com"});
+    n.send(&msg).await.unwrap();
+    let sent = rec.0.lock().unwrap().clone();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].to, vec!["info@example.com".to_string()]);
+}
+
+#[tokio::test]
 async fn email_without_a_user_goes_to_every_member_of_that_tenant_only() {
     let Some(h) = harness!() else { return };
     let owner = h.actor("mailall").await;
