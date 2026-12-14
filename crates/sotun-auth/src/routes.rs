@@ -73,6 +73,7 @@ async fn signup(
     headers: HeaderMap,
     Json(i): Json<SignupIn>,
 ) -> ApiResult<Response> {
+    crate::signup_policy::SignupPolicy::from_env().check(&i.email)?;
     limit::signup_guard(ip.as_deref())?;
     let user = service::signup(&pool, &i.email, &i.password, &i.display_name).await?;
     let token = service::open_session(&pool, user.id, ip, user_agent(&headers)).await?;

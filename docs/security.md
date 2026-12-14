@@ -216,7 +216,7 @@ The container image runs as a non-root user; the compose file adds `read_only: t
 | No TLS in the binary. | Terminate TLS in Caddy, nginx or a cloud load balancer. Set `SOTUN_ENV=prod` and `SOTUN_PUBLIC_URL=https://...`. |
 | Rate limits are per process and in memory (a restart resets them; several instances do not share them). | Also rate-limit `/api/v1/auth/login` and `/api/v1/auth/signup` in the proxy (for example 10 per minute per IP). |
 | No account lockout, no two-factor sign-in. | Use strong passwords; prefer API tokens for automation; put the instance behind a VPN or SSO proxy if it is internal. |
-| Open sign-up. `POST /api/v1/auth/signup` is public. | Block or restrict it in the proxy once your users exist. |
+| Open sign-up by default. `POST /api/v1/auth/signup` is public. | Set `SOTUN_SIGNUP=closed`, or `SOTUN_SIGNUP_DOMAINS=a.com,b.org` for an e-mail domain allowlist (D-SIGNUP-POLICY); or restrict it in the proxy. |
 | No encryption of data at rest. | Use disk or volume encryption; encrypt backups. |
 | Secrets live in the environment. | Keep `/etc/sotun/sotun.env` at mode 0600, owned by root or the service user. Never commit `.env`. |
 

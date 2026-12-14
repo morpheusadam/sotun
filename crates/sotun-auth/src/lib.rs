@@ -14,6 +14,7 @@ pub mod limit;
 pub mod password;
 mod routes;
 pub mod service;
+pub mod signup_policy;
 
 pub use routes::router;
 pub use service::{AuthUser, AuthVia, MaybeUser, SESSION_COOKIE, User};
