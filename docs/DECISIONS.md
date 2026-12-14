@@ -303,3 +303,6 @@ commands. Tests: `crates/sotun-server/tests/host.rs`.
 | D-AUDIT-VALUES | 2026-12-11 | A model may set `audit_values: true`: update audit rows then also hold `{field: [old, new]}` (strings clipped to 500 chars; file and JSON fields never). Default stays names only (D-M2-13) | Business apps (accounting) need who changed what from what; the log is tenant-scoped and admin-only |
 | D-FUSION-ANALYZERS | 2026-12-12 | Fusion analyzers: tree-sitter for Python/JS/TS/PHP behind one `Analyzer` trait; SQL, Prisma and manifests read as text; secret config values are dropped; no cross-file resolution in F3 (handlers stay names). |
 | D-FUSION-RUNNER | 2026-12-12 | Fusion runner: sandbox = a copy of the repo under `<db dir>/sandbox`; runs use `prlimit` + `timeout` + `unshare -rn` (no network by default, no root needed); installs use `uv` / `pnpm --ignore-scripts` with network; PHP/Go/Docker unsupported when absent; LLM repos get fake keys, live deferred. |
+
+## D-OAS-IDS (14 Dec 2026)
+Operation ids were dotted capability ids; generators mangle them. We camelCase them in a final pass of openapi::build and keep the raw id in x-sotun-operation-id. Alternative (rename capabilities) rejected: ids are public API for MCP.

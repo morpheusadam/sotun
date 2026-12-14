@@ -520,8 +520,80 @@ pub fn build(kernel: &Kernel, server_url: Option<&str>) -> Value {
         },
         "security": [{ "bearerAuth": [] }, { "cookieAuth": [] }],
     });
+    kotlin_friendly_ids(&mut doc);
     if let Some(u) = server_url {
         doc["servers"] = json!([{ "url": u.trim_end_matches('/') }]);
     }
     doc
+}
+
+/// lowerCamelCase an operation id so typed-client generators (Kotlin, Swift, TS) get valid, readable
+/// method names: `dp.van.list.rest` becomes `dpVanListRest`. The original id stays in
+/// `x-sotun-operation-id`; collisions get a numeric suffix so ids stay unique (D-OAS-IDS, DP App G6).
+fn camel_id(raw: &str) -> String {
+    let mut out = String::new();
+    let mut up = false;
+    for ch in raw.chars() {
+        if ch.is_ascii_alphanumeric() {
+            if out.is_empty() {
+                out.push(ch.to_ascii_lowercase());
+            } else if up {
+                out.push(ch.to_ascii_uppercase());
+            } else {
+                out.push(ch);
+            }
+            up = false;
+        } else {
+            up = true;
+        }
+    }
+    if out.is_empty() || out.starts_with(|c: char| c.is_ascii_digit()) {
+        out.insert_str(0, "op");
+    }
+    out
+}
+
+fn kotlin_friendly_ids(doc: &mut Value) {
+    let mut seen = std::collections::HashSet::new();
+    let Some(paths) = doc.get_mut("paths").and_then(Value::as_object_mut) else {
+        return;
+    };
+    for item in paths.values_mut() {
+        let Some(item) = item.as_object_mut() else {
+            continue;
+        };
+        for op in item.values_mut() {
+            let Some(raw) = op
+                .get("operationId")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+            else {
+                continue;
+            };
+            let base = camel_id(&raw);
+            let mut id = base.clone();
+            let mut n = 2;
+            while !seen.insert(id.clone()) {
+                id = format!("{base}{n}");
+                n += 1;
+            }
+            op["x-sotun-operation-id"] = json!(raw);
+            op["operationId"] = json!(id);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::camel_id;
+    #[test]
+    fn ids_are_camel_case() {
+        assert_eq!(camel_id("dp.van.list.rest"), "dpVanListRest");
+        assert_eq!(camel_id("listTenants"), "listTenants");
+        assert_eq!(
+            camel_id("sotun.system.health-check"),
+            "sotunSystemHealthCheck"
+        );
+        assert_eq!(camel_id("9x"), "op9x");
+    }
 }
