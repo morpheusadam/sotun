@@ -243,9 +243,7 @@ async fn run(
         let mut d = data.clone();
         d["address"] = Value::String(address);
         let payload = json!({ "channel": nd.channel, "tenant_id": tenant, "title": title, "body": body, "data": d });
-        if let Err(e) =
-            sotun_jobs::enqueue(&pool, Some(tenant), "notify.deliver", payload, None).await
-        {
+        if let Err(e) = sotun_jobs::enqueue(&pool, Some(tenant), "notify.deliver", payload, None).await {
             tracing::warn!(rule = key, error = %e, "notification not queued for a fixed address");
         }
     }

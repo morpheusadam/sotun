@@ -1,9 +1,9 @@
 //! `get_json`: one outbound HTTPS GET that returns parsed JSON (price feeds, rate feeds).
 //!
 //! Safe defaults: https only, 10 s timeout, no redirects, answer capped in size.
+use std::time::Duration;
 use serde_json::Value;
 use sotun_types::{Error, Result};
-use std::time::Duration;
 
 /// GET `url` and parse the body as JSON. `max_bytes` caps the answer.
 pub async fn get_json(url: &str, max_bytes: usize) -> Result<Value> {
@@ -19,17 +19,18 @@ pub async fn get_json(url: &str, max_bytes: usize) -> Result<Value> {
         .user_agent("sotun-fetch/1")
         .build()
         .map_err(|_| Error::internal().detail("cannot build the HTTP client"))?;
-    let resp = client.get(parsed).send().await.map_err(|_| {
-        Error::bad_request("fetch.unreachable").detail("the feed could not be reached")
-    })?;
+    let resp = client
+        .get(parsed)
+        .send()
+        .await
+        .map_err(|_| Error::bad_request("fetch.unreachable").detail("the feed could not be reached"))?;
     if !resp.status().is_success() {
-        return Err(
-            Error::bad_request("fetch.status").detail(format!("feed answered {}", resp.status()))
-        );
+        return Err(Error::bad_request("fetch.status").detail(format!("feed answered {}", resp.status())));
     }
-    let bytes = resp.bytes().await.map_err(|_| {
-        Error::bad_request("fetch.unreachable").detail("the feed answer was cut off")
-    })?;
+    let bytes = resp
+        .bytes()
+        .await
+        .map_err(|_| Error::bad_request("fetch.unreachable").detail("the feed answer was cut off"))?;
     if bytes.len() > max_bytes {
         return Err(Error::bad_request("fetch.too_big").detail("the feed answer is too large"));
     }
