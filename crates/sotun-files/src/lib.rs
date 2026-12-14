@@ -25,6 +25,7 @@ pub mod s3;
 mod service;
 mod signed;
 pub mod store;
+mod thumb;
 mod tls;
 
 pub use config::{Backend, FilesConfig, S3Config};

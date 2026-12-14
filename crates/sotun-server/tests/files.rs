@@ -637,3 +637,67 @@ async fn a_file_field_is_attached_read_back_and_discarded() {
     // discarding twice is fine
     files.discard(&h.pool, &ctx, &field).await.unwrap();
 }
+
+/// A real PNG of the given size.
+fn real_png(w: u32, h: u32) -> Vec<u8> {
+    let mut out = std::io::Cursor::new(Vec::new());
+    image::RgbImage::new(w, h)
+        .write_to(&mut out, image::ImageFormat::Png)
+        .unwrap();
+    out.into_inner()
+}
+#[tokio::test]
+async fn thumbnails_are_scaled_jpegs_with_their_own_etag() {
+    let Some(h) = harness!() else { return };
+    let a = h.actor("filethumb").await;
+    let (s, meta) = upload(&h, &a, "big.png", "image/png", &real_png(640, 320)).await;
+    assert_eq!(s, StatusCode::CREATED, "{meta}");
+    let id = meta["id"].as_str().unwrap();
+    let get = |q: &str| {
+        let path = Harness::url(&a, &format!("files/{id}{q}"));
+        let (h, a) = (&h, &a);
+        async move { raw(h, Method::GET, &path, &a.token, None, vec![]).await }
+    };
+    let (s, hd, body) = get("?thumb=100").await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(hd["content-type"], "image/jpeg");
+    let img = image::load_from_memory(&body).unwrap();
+    assert_eq!((img.width(), img.height()), (100, 50));
+    let etag = hd["etag"].to_str().unwrap().to_string();
+    assert!(etag.ends_with("-t100\""), "{etag}");
+    // same version again: 304
+    let path = Harness::url(&a, &format!("files/{id}?thumb=100"));
+    let resp = h
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(path)
+                .header("authorization", format!("Bearer {}", a.token))
+                .header(header::IF_NONE_MATCH, &etag)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NOT_MODIFIED);
+    // junk value: stable error code, no bytes
+    let (s, _, _) = get("?thumb=abc").await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    // the original is untouched
+    let (_, hd, body) = get("").await;
+    assert_eq!(hd["content-type"], "image/png");
+    assert_eq!(body, real_png(640, 320));
+    // a stranger still cannot get a thumbnail of it
+    let b = h.actor("filethumb2").await;
+    let (s, _, _) = raw(
+        &h,
+        Method::GET,
+        &Harness::url(&b, &format!("files/{id}?thumb=100")),
+        &b.token,
+        None,
+        vec![],
+    )
+    .await;
+    assert_ne!(s, StatusCode::OK);
+}

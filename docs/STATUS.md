@@ -268,3 +268,4 @@ Next: M2-M7 in parallel, see ROADMAP.md.
 2026-12-14 (D-PUSH, DP App G5): push device registry (migration 0160, REST push/devices) + `push` notify channel, providers local and fcm-stub (SOTUN_PUSH), tests in crates/sotun-server/tests/push.rs; sotun-notify+server+db tests 212 passed, 0 failed.
 
 2026-12-14 (D-SIGNUP-POLICY, DP App G10): `SOTUN_SIGNUP=open|closed` and `SOTUN_SIGNUP_DOMAINS` restrict sign-up per deployment (crates/sotun-auth/src/signup_policy.rs, 3 unit tests, 403 signup.closed / signup.domain_not_allowed).
+2026-12-14 (D-FILES-THUMB, DP App G8): `?thumb=<px>` on file download returns a scaled JPEG (jpeg/png/webp sources, 16..1024 px, own ETag, decode limits); upload cap was already `SOTUN_FILES_MAX_BYTES`. 4 unit tests + 1 integration test.

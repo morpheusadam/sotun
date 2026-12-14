@@ -360,6 +360,48 @@ async fn send_file(
                 .into_response());
         }
     };
+    // `?thumb=<px>`: a scaled JPEG of a raster image (decoded off the async threads)
+    if let Some(v) = q.get("thumb") {
+        let edge = crate::thumb::edge_from(v)
+            .ok_or_else(|| Error::unprocessable("files.thumb_invalid"))?;
+        if crate::thumb::thumbable(ct) {
+            let thumb_tag = format!("\"{}-t{edge}\"", file.sha256);
+            if text(header::IF_NONE_MATCH)
+                .is_some_and(|v| v.split(',').any(|t| t.trim() == thumb_tag))
+            {
+                let mut res = StatusCode::NOT_MODIFIED.into_response();
+                if let Ok(v) = HeaderValue::from_str(&thumb_tag) {
+                    res.headers_mut().insert(header::ETAG, v);
+                }
+                return Ok(res);
+            }
+            let (_, bytes) = svc.download(&pool, &ctx, id).await?;
+            let made = tokio::task::spawn_blocking(move || crate::thumb::make(&bytes, edge))
+                .await
+                .map_err(|_| Error::internal())?
+                .map_err(|_| Error::unprocessable("files.thumb_undecodable"))?;
+            let mut res = Body::from(made.clone()).into_response();
+            let h = res.headers_mut();
+            h.insert(header::CONTENT_TYPE, HeaderValue::from_static("image/jpeg"));
+            h.insert(header::CONTENT_LENGTH, HeaderValue::from(made.len()));
+            if let Ok(v) = HeaderValue::from_str(&thumb_tag) {
+                h.insert(header::ETAG, v);
+            }
+            h.insert(
+                header::X_CONTENT_TYPE_OPTIONS,
+                HeaderValue::from_static("nosniff"),
+            );
+            h.insert(
+                header::CONTENT_SECURITY_POLICY,
+                HeaderValue::from_static("sandbox; default-src 'none'; img-src 'self'"),
+            );
+            h.insert(
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("private, no-store"),
+            );
+            return Ok(res);
+        }
+    }
     let inline = q.contains_key("inline") && inline_ok(ct);
     let disp = format!(
         "{}; filename=\"{}\"; filename*=UTF-8''{}",
