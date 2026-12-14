@@ -144,7 +144,11 @@ async fn logout(
 
 #[derive(Deserialize)]
 struct DeleteAccountIn {
+    #[serde(default)]
     password: String,
+    /// Passwordless accounts confirm with a fresh e-mail one-time code.
+    #[serde(default)]
+    code: Option<String>,
 }
 /// Mobile token rotation: Bearer in, new token out (the old one is dead at once).
 async fn refresh(
@@ -173,7 +177,7 @@ async fn delete_account(
 ) -> ApiResult<Response> {
     require_session(&user)?;
     let attempt = limit::login_begin_shared(&pool, &user.user.email, ip.as_deref()).await?;
-    match service::delete_account(&pool, user.user.id, &i.password).await {
+    match service::delete_account(&pool, user.user.id, &i.password, i.code.as_deref()).await {
         Ok(()) => attempt.success(),
         Err(e) => {
             let guess = e

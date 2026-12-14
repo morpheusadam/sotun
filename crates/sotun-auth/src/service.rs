@@ -353,14 +353,19 @@ pub async fn refresh_session(
 /// Self-service account deletion (Play / GDPR). The password is re-checked. The user row is kept
 /// but anonymised and disabled, so `created_by` references in workspace data stay valid while no
 /// personal data remains in the identity tables; sessions, API tokens and memberships are removed.
-pub async fn delete_account(pool: &PgPool, user_id: Uuid, pw: &str) -> Result<()> {
-    let row: Option<(Option<String>, bool)> = sqlx::query_as(
-        "select password_hash, is_operator from sotun.users where id = $1 and disabled_at is null",
+pub async fn delete_account(
+    pool: &PgPool,
+    user_id: Uuid,
+    pw: &str,
+    code: Option<&str>,
+) -> Result<()> {
+    let row: Option<(Option<String>, bool, String)> = sqlx::query_as(
+        "select password_hash, is_operator, lower(email) from sotun.users where id = $1 and disabled_at is null",
     )
     .bind(user_id)
     .fetch_optional(pool)
     .await?;
-    let Some((phc, is_operator)) = row else {
+    let Some((phc, is_operator, email)) = row else {
         return Err(Error::not_found("auth.user_not_found"));
     };
     if is_operator {
@@ -374,7 +379,18 @@ pub async fn delete_account(pool: &PgPool, user_id: Uuid, pw: &str) -> Result<()
                 .await
                 .unwrap_or(false)
         }
-        None => false,
+        // passwordless account (email-code / Google sign-in): a fresh emailed code confirms
+        None => {
+            let Some(code) = code.filter(|c| !c.trim().is_empty()) else {
+                return Err(Error::validation(vec![sotun_types::FieldError::new(
+                    "/code",
+                    "auth.code_required",
+                    "enter the code we emailed you",
+                )]));
+            };
+            crate::codes::consume(pool, &email, code).await?;
+            true
+        }
     };
     if !ok {
         return Err(Error::validation(vec![sotun_types::FieldError::new(

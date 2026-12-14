@@ -128,3 +128,75 @@ async fn too_many_wrong_codes_burn_the_code() {
     let (st, _) = post(&h, ip, "/api/v1/auth/code/verify", body).await;
     assert!(st == StatusCode::UNAUTHORIZED || st == StatusCode::TOO_MANY_REQUESTS);
 }
+
+#[tokio::test]
+async fn passwordless_account_deletes_with_a_fresh_code() {
+    let Some(h) = Harness::new().await else {
+        return;
+    };
+    install_mailer();
+    let email = format!("del-{}@example.com", uniq());
+    let ip = "10.77.2.1";
+    let req = json!({ "email": email });
+    post(&h, ip, "/api/v1/auth/code/request", req.clone()).await;
+    let code = sent().lock().unwrap().get(&email).cloned().expect("mailed");
+    let (st, v) = post(
+        &h,
+        ip,
+        "/api/v1/auth/code/verify",
+        json!({ "email": email, "code": code }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    let token = v["token"].as_str().unwrap().to_string();
+
+    // no code, no deletion
+    let (st, _) = post_bearer(&h, ip, &token, json!({ "password": "" })).await;
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
+    // wrong code refused
+    let (st, _) = post_bearer(&h, ip, &token, json!({ "password": "", "code": "123456" })).await;
+    assert!(st == StatusCode::UNAUTHORIZED || st == StatusCode::UNPROCESSABLE_ENTITY);
+
+    // fresh code (wait out the 30 s resend gate by clearing it in the DB)
+    sqlx::query("delete from sotun.login_codes where email = $1")
+        .bind(&email)
+        .execute(&h.pool)
+        .await
+        .unwrap();
+    post(&h, ip, "/api/v1/auth/code/request", req).await;
+    let code = sent().lock().unwrap().get(&email).cloned().expect("mailed");
+    let (st, v) = post_bearer(&h, ip, &token, json!({ "password": "", "code": code })).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    let (st, _) = post_bearer(&h, ip, &token, json!({ "password": "", "code": code })).await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED);
+}
+
+async fn post_bearer(h: &Harness, ip: &str, token: &str, body: Value) -> (StatusCode, Value) {
+    let kernel = build_kernel(&h.cfg, &h.pool).expect("kernel");
+    let mcp = sotun_mcp::McpServer::new(kernel.clone());
+    let app = router(AppState {
+        pool: h.pool.clone(),
+        cfg: h.cfg.clone(),
+        kernel,
+        mcp,
+    });
+    let mut req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/v1/auth/account/delete")
+        .header("content-type", "application/json")
+        .header("authorization", format!("Bearer {token}"))
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    req.extensions_mut().insert(ConnectInfo(
+        format!("{ip}:4000")
+            .parse::<std::net::SocketAddr>()
+            .unwrap(),
+    ));
+    let resp = app.oneshot(req).await.expect("infallible");
+    let (parts, b) = resp.into_parts();
+    let bytes = axum::body::to_bytes(b, 1 << 20).await.unwrap();
+    (
+        parts.status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}

@@ -79,22 +79,14 @@ pub async fn request(pool: &PgPool, email: &str, app_name: &str) -> Result<()> {
     );
     mailer(email, subject, body).await
 }
-
-/// Check a code; on success open a session (account created on first use).
-pub async fn verify(
-    pool: &PgPool,
-    email: &str,
-    code: &str,
-    ip: Option<String>,
-    ua: Option<String>,
-) -> Result<(String, User)> {
-    let email = service::normalize_email(email)?;
+/// Check and burn the one-time code of the email (attempt counter, expiry, single use).
+pub(crate) async fn consume(pool: &PgPool, email: &str, code: &str) -> Result<()> {
     let bad = || Error::unauthorized().detail("wrong or expired code");
     let row: Option<(Vec<u8>, i32, OffsetDateTime)> = sqlx::query_as(
         "update sotun.login_codes set attempts = attempts + 1 where email = $1
          returning code_hash, attempts, expires_at",
     )
-    .bind(&email)
+    .bind(email)
     .fetch_optional(pool)
     .await?;
     let Some((h, attempts, exp)) = row else {
@@ -102,12 +94,12 @@ pub async fn verify(
     };
     if attempts > MAX_ATTEMPTS || exp < OffsetDateTime::now_utc() {
         sqlx::query("delete from sotun.login_codes where email = $1")
-            .bind(&email)
+            .bind(email)
             .execute(pool)
             .await?;
         return Err(bad());
     }
-    let given = hash(&email, code.trim());
+    let given = hash(email, code.trim());
     let same = h.len() == 32
         && h.iter()
             .zip(given.iter())
@@ -118,12 +110,25 @@ pub async fn verify(
     }
     // single use: only the request that deletes the row wins
     let gone = sqlx::query("delete from sotun.login_codes where email = $1")
-        .bind(&email)
+        .bind(email)
         .execute(pool)
         .await?;
     if gone.rows_affected() == 0 {
         return Err(bad());
     }
+    Ok(())
+}
+
+/// Check a code; on success open a session (account created on first use).
+pub async fn verify(
+    pool: &PgPool,
+    email: &str,
+    code: &str,
+    ip: Option<String>,
+    ua: Option<String>,
+) -> Result<(String, User)> {
+    let email = service::normalize_email(email)?;
+    consume(pool, &email, code).await?;
     let user = match find_user(pool, &email).await? {
         Some(u) => u,
         None => {
