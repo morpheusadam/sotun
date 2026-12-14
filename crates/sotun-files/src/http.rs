@@ -128,6 +128,14 @@ async fn upload(
         &Ctx::new(&kernel, t.principal.clone(), Door::Http),
         "files.file.upload",
     )?;
+    let pool = kernel.resource::<PgPool>()?;
+    svc.member_guard(
+        &pool,
+        &Ctx::new(&kernel, t.principal.clone(), Door::Http),
+        ct,
+        declared,
+    )
+    .await?;
     let staged = collect(
         body,
         svc.staging_dir(),

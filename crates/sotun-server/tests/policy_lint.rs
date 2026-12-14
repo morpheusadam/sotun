@@ -90,3 +90,29 @@ fn the_shipped_apps_load() {
         );
     }
 }
+
+#[test]
+fn an_app_may_grant_file_upload_and_nothing_else_of_files() {
+    let root = apps_dir(
+        "shopx",
+        "permit:
+  - roles: [member]
+    capabilities: [\"files.file.upload\"]
+",
+    );
+    load_apps(&root).expect("files.file.upload is grantable by an app");
+    let e = rejected(
+        "permit:
+  - roles: [member]
+    capabilities: [\"files.file.download\"]
+",
+    );
+    assert_foreign(&e, "files.file.download");
+    let e = rejected(
+        "permit:
+  - roles: [member]
+    capabilities: [\"files.*\"]
+",
+    );
+    assert_foreign(&e, "files.*");
+}
