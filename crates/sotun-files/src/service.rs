@@ -13,6 +13,11 @@ use crate::config::{Backend, FilesConfig};
 use crate::s3::{S3Store, sha256_hex};
 use crate::store::{ByteStream, FileStore, LocalDiskStore};
 
+/// Photo size limit and quotas for non-admin uploaders (see `member_guard`).
+const MEMBER_MAX: u64 = 10 * 1024 * 1024;
+const MEMBER_PER_DAY: i64 = 30;
+const GUEST_PER_HOUR: i64 = 200;
+
 #[derive(Debug, Clone)]
 struct Row {
     id: Uuid,
@@ -41,6 +46,7 @@ impl<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow> for Row {
 
 /// What clients see (and what a model `file` field stores).
 #[derive(Debug, Clone)]
+
 pub struct FileMeta {
     pub id: Uuid,
     pub name: String,
@@ -198,6 +204,56 @@ impl FileService {
         Ok(ct)
     }
 
+    /// Limits for a caller who is not a workspace admin but was granted `files.file.upload` by an
+    /// app policy (DP App: customers and guests attach a photo to a booking). Images only, at most
+    /// `MEMBER_MAX` bytes each, and a per-uploader quota (a signed-in user per day, anonymous
+    /// callers of the workspace per hour). `size` 0 means not known yet. Admins are not limited.
+    pub(crate) async fn member_guard(
+        &self,
+        pool: &PgPool,
+        ctx: &Ctx,
+        declared: &str,
+        size: u64,
+    ) -> Result<()> {
+        if ctx.principal.is_tenant_admin() {
+            return Ok(());
+        }
+        let ct = media_type(declared);
+        if !matches!(
+            ct.as_str(),
+            "image/jpeg" | "image/png" | "image/webp" | "image/heic" | "image/heif"
+        ) {
+            return Err(Error::new(415, "file.member_images_only")
+                .detail("this account may upload photos (jpeg, png, webp, heic) only"));
+        }
+        if size > MEMBER_MAX {
+            return Err(Error::new(413, "file.too_large")
+                .detail(format!("the limit is {MEMBER_MAX} bytes")));
+        }
+        let signed_in = ctx.principal.user_id.is_some();
+        let (window, cap) = if signed_in {
+            ("1 day", MEMBER_PER_DAY)
+        } else {
+            ("1 hour", GUEST_PER_HOUR)
+        };
+        let mut tx = sotun_db::begin(pool, &ctx.principal).await?;
+        let used: i64 = sqlx::query_scalar(
+            "select count(*) from sotun.files
+             where created_by is not distinct from sotun.uid()
+               and created_at > now() - $1::interval",
+        )
+        .bind(window)
+        .fetch_one(tx.conn())
+        .await?;
+        tx.commit().await?;
+        if used >= cap {
+            return Err(
+                Error::new(429, "file.upload_quota").detail("too many uploads, try again later")
+            );
+        }
+        Ok(())
+    }
+
     fn tenant(ctx: &Ctx) -> Result<Uuid> {
         ctx.principal
             .tenant_id
@@ -262,7 +318,9 @@ impl FileService {
         sha: String,
     ) -> Result<FileMeta> {
         let name = clean_name(name);
+        let guard = self.member_guard(pool, ctx, &ct, size as u64).await;
         let rec = async {
+            guard?;
             let mut tx = sotun_db::begin(pool, &ctx.principal).await?;
             let row: Row = sqlx::query_as(
                 "insert into sotun.files (id, tenant_id, storage_key, name, content_type, size, sha256, created_by)

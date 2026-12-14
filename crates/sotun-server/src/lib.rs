@@ -249,7 +249,9 @@ pub(crate) fn lint_app_policies(app: &str, set: &PolicySet, file: &str) -> Resul
     for (kind, rules) in [("permit", &set.permit), ("forbid", &set.forbid)] {
         for (i, r) in rules.iter().enumerate() {
             for pat in &r.capabilities {
-                if pat.split('.').next() != Some(app) {
+                // The one platform capability an app may grant: attaching a photo to its own records
+                // (non-admins stay limited to small images and a quota, see sotun-files `member_guard`).
+                if pat != "files.file.upload" && pat.split('.').next() != Some(app) {
                     errs.push(
                         FieldError::new(
                             format!("{file}/{kind}/{i}/capabilities"),

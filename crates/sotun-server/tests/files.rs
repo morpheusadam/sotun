@@ -701,3 +701,68 @@ async fn thumbnails_are_scaled_jpegs_with_their_own_etag() {
     .await;
     assert_ne!(s, StatusCode::OK);
 }
+
+/// DP App item 14a: an app policy may let non-admins upload, but only small photos and a quota.
+#[tokio::test]
+async fn app_granted_upload_is_limited_to_photos_and_a_quota() {
+    let root = std::env::temp_dir().join(format!("sotun-fu-{}", uuid::Uuid::new_v4().simple()));
+    let dir = root.join("shopx");
+    std::fs::create_dir_all(dir.join("models")).unwrap();
+    std::fs::write(
+        dir.join("app.yaml"),
+        "app: shopx
+version: 0.1.0
+title: shopx
+",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("models/item.yaml"),
+        "title: Item
+title_plural: Items
+display: name
+fields:
+  name: { type: string }
+",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("policies.yaml"),
+        "permit:
+  - roles: [member]
+    capabilities: [\"files.file.upload\"]
+",
+    )
+    .unwrap();
+    let Some(h) = Harness::with_apps(root).await else {
+        return;
+    };
+    let a = h.actor("fileq").await;
+    let m = h.member(&a, "fileqm", &["member"]).await;
+    // a granted member may upload a photo ...
+    let (s, meta) = upload(&h, &m, "p.png", "image/png", PNG).await;
+    assert_eq!(s, StatusCode::CREATED, "{meta}");
+    // ... but not a document, and not a download or a list
+    let (s, v) = upload(&h, &m, "r.pdf", "application/pdf", b"%PDF-1.4 hello").await;
+    assert_eq!(s, StatusCode::UNSUPPORTED_MEDIA_TYPE, "{v}");
+    let (s, _, _) = raw(
+        &h,
+        Method::GET,
+        &Harness::url(&m, "files"),
+        &m.token,
+        None,
+        vec![],
+    )
+    .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    // the admin is not limited by the photo rule
+    let (s, v) = upload(&h, &a, "r.pdf", "application/pdf", b"%PDF-1.4 hello").await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    // the per-user daily quota (30) stops the 31st photo
+    for i in 0..29 {
+        let (s, v) = upload(&h, &m, "p.png", "image/png", PNG).await;
+        assert_eq!(s, StatusCode::CREATED, "photo {i}: {v}");
+    }
+    let (s, v) = upload(&h, &m, "p.png", "image/png", PNG).await;
+    assert_eq!(s, StatusCode::TOO_MANY_REQUESTS, "{v}");
+}
