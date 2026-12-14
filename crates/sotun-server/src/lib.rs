@@ -480,6 +480,7 @@ async fn call_tenant(
     State(kernel): State<Kernel>,
     axum::Extension(limits): axum::Extension<Limits>,
     tctx: sotun_tenancy::OptTenantCtx,
+    sotun_auth::limit::ClientIp(ip): sotun_auth::limit::ClientIp,
     UrlPath((_, id)): UrlPath<(String, String)>,
     headers: HeaderMap,
     body: axum::body::Bytes,
@@ -492,6 +493,10 @@ async fn call_tenant(
     }
     let slug = tctx.tenant.slug.to_string();
     let anonymous = tctx.principal.user_id.is_none();
+    // D-ANON-LIMIT: credential-less writes (not list/get) are rate limited per client address.
+    if anonymous && !(id.ends_with(".list") || id.ends_with(".get")) {
+        sotun_auth::limit::anon_write_guard(ip.as_deref())?;
+    }
     let ctx = Ctx::new(&kernel, tctx.principal, Door::Http)
         .with_idempotency_key(idem(&headers))
         .with_session(tctx.session);

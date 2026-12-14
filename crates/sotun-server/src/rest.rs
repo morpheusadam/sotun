@@ -29,6 +29,7 @@ use sotun_tenancy::OptTenantCtx;
 use sotun_types::{Door, Error, FieldError, Result};
 
 use crate::{AppState, idem, parse_body};
+use sotun_auth::limit::{ClientIp, anon_write_guard};
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -148,10 +149,14 @@ async fn list(
 async fn create(
     State(kernel): State<Kernel>,
     t: OptTenantCtx,
+    ClientIp(ip): ClientIp,
     Path(p): Params,
     headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> ApiResult<(StatusCode, HeaderMap, Json<Value>)> {
+    if t.anonymous {
+        anon_write_guard(ip.as_deref())?;
+    }
     let fields = body_object(&body)?;
     let rec = call(
         &kernel,
@@ -184,11 +189,15 @@ async fn read(
 async fn update(
     State(kernel): State<Kernel>,
     t: OptTenantCtx,
+    ClientIp(ip): ClientIp,
     Path(p): Params,
     Query(q): Query<HashMap<String, String>>,
     headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> ApiResult<(HeaderMap, Json<Value>)> {
+    if t.anonymous {
+        anon_write_guard(ip.as_deref())?;
+    }
     let fields = body_object(&body)?;
     let version = version_from(&headers, &q)?;
     let rec = call(
@@ -205,10 +214,14 @@ async fn update(
 async fn remove(
     State(kernel): State<Kernel>,
     t: OptTenantCtx,
+    ClientIp(ip): ClientIp,
     Path(p): Params,
     Query(q): Query<HashMap<String, String>>,
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
+    if t.anonymous {
+        anon_write_guard(ip.as_deref())?;
+    }
     let version = version_from(&headers, &q)?;
     Ok(Json(
         call(
@@ -225,9 +238,13 @@ async fn remove(
 async fn restore(
     State(kernel): State<Kernel>,
     t: OptTenantCtx,
+    ClientIp(ip): ClientIp,
     Path(p): Params,
     headers: HeaderMap,
 ) -> ApiResult<(HeaderMap, Json<Value>)> {
+    if t.anonymous {
+        anon_write_guard(ip.as_deref())?;
+    }
     let rec = call(
         &kernel,
         t,

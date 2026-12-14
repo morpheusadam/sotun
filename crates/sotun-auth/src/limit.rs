@@ -136,6 +136,7 @@ static LOGIN_ACCT: OnceLock<Limiter> = OnceLock::new();
 static LOGIN_EMAIL: OnceLock<Limiter> = OnceLock::new();
 static LOGIN_IP: OnceLock<Limiter> = OnceLock::new();
 static SIGNUP_IP: OnceLock<Limiter> = OnceLock::new();
+static ANON_WRITE: OnceLock<Limiter> = OnceLock::new();
 
 /// 10 failed logins per (account, client address) per 10 minutes: the block an attacker earns
 /// applies to the attacker's address only.
@@ -252,6 +253,27 @@ impl LoginAttempt {
         login_acct().release(&self.acct);
         self.give_back();
     }
+}
+
+/// Anonymous writes per client address per hour (default 30, `SOTUN_ANON_WRITES_PER_HOUR`
+/// overrides; read once). Protects public doors such as a guest booking form from floods.
+fn anon_write() -> &'static Limiter {
+    ANON_WRITE.get_or_init(|| {
+        let n = std::env::var("SOTUN_ANON_WRITES_PER_HOUR")
+            .ok()
+            .and_then(|v| v.trim().parse::<usize>().ok())
+            .unwrap_or(30);
+        Limiter::new(n, Duration::from_secs(3600))
+    })
+}
+
+/// Count one credential-less write (D-ANON-LIMIT, DP App G14); `429` past the hourly cap.
+/// Unknown address shares one `unknown` bucket.
+pub fn anon_write_guard(ip: Option<&str>) -> Result<(), Error> {
+    let key = ip.map(ip_key);
+    anon_write()
+        .check_and_record(key.as_deref().unwrap_or(UNKNOWN_KEY))
+        .map_err(too_many)
 }
 
 /// Count a sign-up attempt; refuse past the hourly cap. An unknown address (no `ConnectInfo`)
