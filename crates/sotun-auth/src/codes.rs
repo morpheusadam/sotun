@@ -128,14 +128,14 @@ pub async fn verify(
         Some(u) => u,
         None => {
             crate::signup_policy::SignupPolicy::from_env().check(&email)?;
-            create_user(pool, &email).await?
+            create_user(pool, &email, None).await?
         }
     };
     let clear = service::open_session(pool, user.id, ip, ua).await?;
     Ok((clear, user))
 }
 
-async fn find_user(pool: &PgPool, email: &str) -> Result<Option<User>> {
+pub(crate) async fn find_user(pool: &PgPool, email: &str) -> Result<Option<User>> {
     let r: Option<(Uuid, Option<OffsetDateTime>)> =
         sqlx::query_as("select id, disabled_at from sotun.users where lower(email) = $1")
             .bind(email)
@@ -148,8 +148,10 @@ async fn find_user(pool: &PgPool, email: &str) -> Result<Option<User>> {
     }
 }
 
-async fn create_user(pool: &PgPool, email: &str) -> Result<User> {
-    let name = email.split('@').next().unwrap_or("").to_string();
+pub(crate) async fn create_user(pool: &PgPool, email: &str, name: Option<&str>) -> Result<User> {
+    let name = name
+        .map(str::to_string)
+        .unwrap_or_else(|| email.split('@').next().unwrap_or("").to_string());
     Ok(sqlx::query_as::<_, User>(
         "insert into sotun.users (id, email, display_name, password_hash, is_operator)
          values ($1, $2, $3, null, false)

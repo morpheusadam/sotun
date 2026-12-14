@@ -27,6 +27,7 @@ where
         .route("/api/v1/auth/login", post(login))
         .route("/api/v1/auth/code/request", post(code_request))
         .route("/api/v1/auth/code/verify", post(code_verify))
+        .route("/api/v1/auth/google", post(google_sign_in))
         .route("/api/v1/auth/logout", post(logout))
         .route("/api/v1/auth/refresh", post(refresh))
         .route("/api/v1/auth/account/delete", post(delete_account))
@@ -358,6 +359,28 @@ async fn code_verify(
         }
     };
     attempt.success();
+    Ok(with_session(
+        &cfg,
+        &token,
+        json!({ "user": user, "token": token }),
+    ))
+}
+
+#[derive(Deserialize)]
+struct GoogleIn {
+    id_token: String,
+}
+
+async fn google_sign_in(
+    State(pool): State<PgPool>,
+    State(cfg): State<Config>,
+    ClientIp(ip): ClientIp,
+    headers: HeaderMap,
+    Json(i): Json<GoogleIn>,
+) -> ApiResult<Response> {
+    limit::code_guard(ip.as_deref())?;
+    let (token, user) =
+        crate::google::sign_in(&pool, &i.id_token, ip, user_agent(&headers)).await?;
     Ok(with_session(
         &cfg,
         &token,
