@@ -10,6 +10,7 @@
 pub mod config;
 pub mod email;
 pub mod fetch;
+pub mod push;
 pub mod telegram;
 mod tls;
 pub mod webhook;
@@ -109,6 +110,7 @@ where
     Router::new()
         .route("/api/v1/t/{slug}/notifications", get(list))
         .route("/api/v1/t/{slug}/notifications/{id}/read", post(mark_read))
+        .merge(push::router())
 }
 
 #[derive(Deserialize)]

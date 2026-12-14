@@ -44,6 +44,8 @@ pub struct ChannelsConfig {
     pub smtp: Option<SmtpConfig>,
     pub webhook: Option<WebhookConfig>,
     pub telegram: Option<TelegramConfig>,
+    /// Push provider from SOTUN_PUSH (local or fcm), see crate::push.
+    pub push: Option<Arc<dyn crate::push::PushProvider>>,
 }
 
 fn bad(msg: impl Into<String>) -> Error {
@@ -151,10 +153,12 @@ impl ChannelsConfig {
                 ));
             }
         };
+        let push = crate::push::provider_from(get("SOTUN_PUSH").as_deref())?;
         Ok(Self {
             smtp,
             webhook,
             telegram,
+            push,
         })
     }
 
@@ -179,6 +183,12 @@ impl ChannelsConfig {
                 TelegramNotifier::new(&t.api_base, &t.token, t.chat_id.clone())?
                     .with_targets(pool.clone()),
             ));
+        }
+        if let Some(p) = &self.push {
+            out.push(Arc::new(crate::push::PushNotifier::new(
+                pool.clone(),
+                p.clone(),
+            )));
         }
         Ok(out)
     }
