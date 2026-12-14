@@ -189,8 +189,23 @@ async fn delete_account(
     }
     Ok(res)
 }
-async fn me(user: AuthUser) -> Json<AuthUser> {
-    Json(user)
+/// The signed-in user plus their active tenant memberships (), so a client can pick the right area (admin, driver, customer) after login.
+async fn me(State(pool): State<PgPool>, user: AuthUser) -> ApiResult<Json<Value>> {
+    let mut tx = sotun_db::begin_scoped(&pool, Some(user.user.id), None).await?;
+    let rows: Vec<(Uuid, String, String, Vec<String>)> = sqlx::query_as(
+        "select t.id, t.slug, t.name, m.roles from sotun.memberships m join sotun.tenants t on t.id = m.tenant_id
+         where m.user_id = sotun.uid() and m.disabled_at is null order by t.name",
+    )
+    .fetch_all(tx.conn())
+    .await?;
+    tx.commit().await?;
+    let mut v = serde_json::to_value(&user).unwrap_or(Value::Null);
+    v["memberships"] = Value::Array(
+        rows.into_iter()
+            .map(|(id, slug, name, roles)| json!({"tenant_id": id, "slug": slug, "name": name, "roles": roles}))
+            .collect(),
+    );
+    Ok(Json(v))
 }
 
 #[derive(Deserialize)]

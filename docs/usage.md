@@ -22,7 +22,7 @@ Everything an app defines is a **capability** with an id `<app>.<model>.<verb>`,
   `stn_...` once. Optional pin to one workspace. Revoke with `DELETE /api/v1/auth/tokens/{id}`.
 - **Cookie writes need a header**: a request authenticated by the cookie that uses POST, PATCH or
   DELETE must also send `X-Sotun: 1` (CSRF guard). Bearer requests do not need it.
-- `GET /api/v1/auth/me` tells you who you are.
+- `GET /api/v1/auth/me` tells you who you are, plus `memberships` (tenant_id, slug, name, roles per active workspace) so a client can show the right area after login (D-ME-ROLES, DP App G15).
 
 ## REST
 
