@@ -49,6 +49,31 @@ async fn anonymous_door_is_opt_in_and_policies_still_apply() {
     let (s, _, body) = h.send(Method::POST, &cap, None, &[], Some(json!({}))).await;
     assert_eq!(s, StatusCode::OK, "{body}");
 
+    // D-LIST-ETAG: anonymous list answers carry an ETag; revalidating gives an empty 304
+    let (s, hd, _) = h.send(Method::POST, &cap, None, &[], Some(json!({}))).await;
+    assert_eq!(s, StatusCode::OK);
+    let etag = hd
+        .get("etag")
+        .expect("etag header")
+        .to_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(hd.get("cache-control").unwrap(), "no-cache");
+    let (s, _, _) = h
+        .send(
+            Method::POST,
+            &cap,
+            None,
+            &[("if-none-match", &etag)],
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::NOT_MODIFIED);
+    // a signed-in caller never gets the cache headers
+    let (_, hd, _) = h
+        .send(Method::POST, &cap, Some(&a.token), &[], Some(json!({})))
+        .await;
+    assert!(hd.get("etag").is_none());
     // a wrong credential is still 401, never downgraded to anonymous
     let (s, _, _) = h
         .send(Method::GET, &url, Some("stn_wrong"), &[], None)

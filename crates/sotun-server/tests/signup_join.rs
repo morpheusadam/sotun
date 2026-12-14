@@ -29,7 +29,9 @@ async fn signup_joins_default_workspace_with_role() {
         .await;
     assert_eq!(s, StatusCode::OK, "{body}");
     let uid: uuid::Uuid = body["user"]["id"].as_str().unwrap().parse().unwrap();
-    let mut tx = sotun_db::begin_scoped(&h.pool, Some(uid), None).await.unwrap();
+    let mut tx = sotun_db::begin_scoped(&h.pool, Some(uid), None)
+        .await
+        .unwrap();
     let (roles,): (Vec<String>,) =
         sqlx::query_as("select roles from sotun.memberships where user_id = $1")
             .bind(uid)
@@ -55,7 +57,9 @@ async fn signup_joins_default_workspace_with_role() {
         .await;
     assert_eq!(s, StatusCode::OK, "{body}");
     let uid2: uuid::Uuid = body["user"]["id"].as_str().unwrap().parse().unwrap();
-    let mut tx = sotun_db::begin_scoped(&h.pool, Some(uid2), None).await.unwrap();
+    let mut tx = sotun_db::begin_scoped(&h.pool, Some(uid2), None)
+        .await
+        .unwrap();
     let (n,): (i64,) = sqlx::query_as("select count(*) from sotun.memberships where user_id = $1")
         .bind(uid2)
         .fetch_one(tx.conn())

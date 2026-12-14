@@ -491,6 +491,7 @@ async fn call_tenant(
         return Err(sotun_types::Error::new(413, "request.too_large").into());
     }
     let slug = tctx.tenant.slug.to_string();
+    let anonymous = tctx.principal.user_id.is_none();
     let ctx = Ctx::new(&kernel, tctx.principal, Door::Http)
         .with_idempotency_key(idem(&headers))
         .with_session(tctx.session);
@@ -502,6 +503,39 @@ async fn call_tenant(
     if let Some(fid) = download_file_id(&out) {
         let to = format!("/api/v1/t/{slug}/files/{fid}");
         return Ok(axum::response::Redirect::to(&to).into_response());
+    }
+    // D-LIST-ETAG: an anonymous read of a `*.list` capability (public catalogs such as vans)
+    // gets a strong ETag over the body and `Cache-Control: no-cache`, so a mobile client can
+    // revalidate with `If-None-Match` and receive an empty 304 instead of the whole list.
+    if anonymous && id.ends_with(".list") {
+        use sha2::{Digest, Sha256};
+        let bytes = serde_json::to_vec(&out).unwrap_or_default();
+        let digest = Sha256::digest(&bytes);
+        let hex: String = digest[..16].iter().map(|b| format!("{b:02x}")).collect();
+        let etag = format!("\"{hex}\"");
+        let matches = headers
+            .get(axum::http::header::IF_NONE_MATCH)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| {
+                v.split(',')
+                    .any(|t| t.trim().trim_start_matches("W/") == etag)
+            });
+        let mut resp = if matches {
+            axum::http::StatusCode::NOT_MODIFIED.into_response()
+        } else {
+            (
+                [(axum::http::header::CONTENT_TYPE, "application/json")],
+                bytes,
+            )
+                .into_response()
+        };
+        resp.headers_mut()
+            .insert(axum::http::header::ETAG, etag.parse().unwrap());
+        resp.headers_mut().insert(
+            axum::http::header::CACHE_CONTROL,
+            "no-cache".parse().unwrap(),
+        );
+        return Ok(resp);
     }
     Ok(Json(out).into_response())
 }
