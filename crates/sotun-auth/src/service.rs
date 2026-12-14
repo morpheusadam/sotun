@@ -311,6 +311,103 @@ pub async fn open_session(
     Ok(clear)
 }
 
+/// Swap a live session for a new one (rotation): the old value stops working, the new one gets a
+/// fresh `SESSION_DAYS` lifetime. A mobile client calls this before expiry so it never re-asks
+/// for the password. An expired or unknown session cannot be refreshed.
+pub async fn refresh_session(
+    pool: &PgPool,
+    old_value: &str,
+    ip: Option<String>,
+    ua: Option<String>,
+) -> Result<(String, User)> {
+    let Some(old) = hash_secret(old_value) else {
+        return Err(Error::unauthorized().detail("invalid session"));
+    };
+    let mut tx = pool.begin().await?;
+    let uid: Option<Uuid> = sqlx::query_scalar(
+        "delete from sotun.sessions s using sotun.users u
+         where s.id_hash = $1 and s.expires_at > now() and u.id = s.user_id and u.disabled_at is null
+         returning s.user_id",
+    )
+    .bind(&old[..])
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(user_id) = uid else {
+        return Err(Error::unauthorized().detail("session expired or unknown"));
+    };
+    let (clear, hash) = new_secret();
+    sqlx::query("insert into sotun.sessions (id_hash, user_id, expires_at, ip, user_agent) values ($1, $2, $3, $4, $5)")
+        .bind(&hash[..])
+        .bind(user_id)
+        .bind(OffsetDateTime::now_utc() + Duration::days(SESSION_DAYS))
+        .bind(ip)
+        .bind(ua)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    crate::cache::invalidate(pool);
+    let user = load_user(pool, user_id).await?;
+    Ok((clear, user))
+}
+
+/// Self-service account deletion (Play / GDPR). The password is re-checked. The user row is kept
+/// but anonymised and disabled, so `created_by` references in workspace data stay valid while no
+/// personal data remains in the identity tables; sessions, API tokens and memberships are removed.
+pub async fn delete_account(pool: &PgPool, user_id: Uuid, pw: &str) -> Result<()> {
+    let row: Option<(Option<String>, bool)> = sqlx::query_as(
+        "select password_hash, is_operator from sotun.users where id = $1 and disabled_at is null",
+    )
+    .bind(user_id)
+    .fetch_optional(pool)
+    .await?;
+    let Some((phc, is_operator)) = row else {
+        return Err(Error::not_found("auth.user_not_found"));
+    };
+    if is_operator {
+        return Err(Error::forbidden("auth.operator_cannot_delete"));
+    }
+    let ok = match phc {
+        Some(phc) => {
+            let pw = pw.to_string();
+            let _permit = crate::limit::argon_permit().await?;
+            tokio::task::spawn_blocking(move || password::verify(&pw, &phc))
+                .await
+                .unwrap_or(false)
+        }
+        None => false,
+    };
+    if !ok {
+        return Err(Error::validation(vec![sotun_types::FieldError::new(
+            "/password",
+            WRONG_PASSWORD_CODE,
+            "the password is not right",
+        )]));
+    }
+    let mut tx = pool.begin().await?;
+    sqlx::query(
+        "update sotun.users set email = 'deleted-' || id::text || '@deleted.invalid', display_name = '',
+         password_hash = null, disabled_at = now(), updated_at = now() where id = $1",
+    )
+    .bind(user_id)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("delete from sotun.sessions where user_id = $1")
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("delete from sotun.api_tokens where user_id = $1")
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("delete from sotun.memberships where user_id = $1")
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    crate::cache::invalidate(pool);
+    Ok(())
+}
+
 pub async fn logout(pool: &PgPool, session_value: &str) -> Result<()> {
     if let Some(h) = hash_secret(session_value) {
         sqlx::query("delete from sotun.sessions where id_hash = $1")

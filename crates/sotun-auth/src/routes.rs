@@ -25,6 +25,8 @@ where
         .route("/api/v1/auth/signup", post(signup))
         .route("/api/v1/auth/login", post(login))
         .route("/api/v1/auth/logout", post(logout))
+        .route("/api/v1/auth/refresh", post(refresh))
+        .route("/api/v1/auth/account/delete", post(delete_account))
         .route("/api/v1/auth/me", get(me))
         .route("/api/v1/auth/password", post(change_password))
         .route("/api/v1/auth/tokens", get(list_tokens).post(create_token))
@@ -133,6 +135,56 @@ async fn logout(
     Ok(res)
 }
 
+#[derive(Deserialize)]
+struct DeleteAccountIn {
+    password: String,
+}
+/// Mobile token rotation: Bearer in, new token out (the old one is dead at once).
+async fn refresh(
+    State(pool): State<PgPool>,
+    State(cfg): State<Config>,
+    ClientIp(ip): ClientIp,
+    headers: HeaderMap,
+) -> ApiResult<Response> {
+    let value = sotun_core::secret::bearer(&headers)
+        .or_else(|| cookie_value(&headers, SESSION_COOKIE))
+        .ok_or_else(|| sotun_types::Error::unauthorized().detail("no session"))?;
+    let (token, user) = service::refresh_session(&pool, &value, ip, user_agent(&headers)).await?;
+    Ok(with_session(
+        &cfg,
+        &token,
+        json!({ "user": user, "token": token }),
+    ))
+}
+/// Plain REST like change_password (the password must stay out of capability records).
+async fn delete_account(
+    State(pool): State<PgPool>,
+    State(cfg): State<Config>,
+    ClientIp(ip): ClientIp,
+    user: AuthUser,
+    Json(i): Json<DeleteAccountIn>,
+) -> ApiResult<Response> {
+    require_session(&user)?;
+    let attempt = limit::login_begin(&user.user.email, ip.as_deref())?;
+    match service::delete_account(&pool, user.user.id, &i.password).await {
+        Ok(()) => attempt.success(),
+        Err(e) => {
+            let guess = e
+                .errors
+                .iter()
+                .any(|f| f.code == service::WRONG_PASSWORD_CODE);
+            if !guess {
+                attempt.release();
+            }
+            return Err(e.into());
+        }
+    }
+    let mut res = Json(json!({ "ok": true })).into_response();
+    if let Ok(v) = HeaderValue::from_str(&clear_cookie(SESSION_COOKIE, cfg.secure_cookies())) {
+        res.headers_mut().insert(header::SET_COOKIE, v);
+    }
+    Ok(res)
+}
 async fn me(user: AuthUser) -> Json<AuthUser> {
     Json(user)
 }
