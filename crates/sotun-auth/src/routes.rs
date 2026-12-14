@@ -25,6 +25,8 @@ where
     Router::new()
         .route("/api/v1/auth/signup", post(signup))
         .route("/api/v1/auth/login", post(login))
+        .route("/api/v1/auth/code/request", post(code_request))
+        .route("/api/v1/auth/code/verify", post(code_verify))
         .route("/api/v1/auth/logout", post(logout))
         .route("/api/v1/auth/refresh", post(refresh))
         .route("/api/v1/auth/account/delete", post(delete_account))
@@ -305,4 +307,60 @@ async fn revoke_token(
     require_session(&user)?;
     service::revoke_api_token(&pool, user.user.id, id).await?;
     Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+struct CodeReqIn {
+    email: String,
+}
+
+#[derive(Deserialize)]
+struct CodeVerifyIn {
+    email: String,
+    code: String,
+}
+
+async fn code_request(
+    State(pool): State<PgPool>,
+    ClientIp(ip): ClientIp,
+    Json(i): Json<CodeReqIn>,
+) -> ApiResult<Json<Value>> {
+    limit::code_guard(ip.as_deref())?;
+    let app = std::env::var("SOTUN_APP_NAME").unwrap_or_else(|_| "Sotun".into());
+    crate::codes::request(&pool, &i.email, &app).await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+async fn code_verify(
+    State(pool): State<PgPool>,
+    State(cfg): State<Config>,
+    ClientIp(ip): ClientIp,
+    headers: HeaderMap,
+    Json(i): Json<CodeVerifyIn>,
+) -> ApiResult<Response> {
+    // wrong guesses count against the shared per-address login limiter
+    let attempt = limit::login_begin_shared(&pool, &i.email, ip.as_deref()).await?;
+    let (token, user) = match crate::codes::verify(
+        &pool,
+        &i.email,
+        &i.code,
+        ip.clone(),
+        user_agent(&headers),
+    )
+    .await
+    {
+        Ok(r) => r,
+        Err(e) => {
+            if e.status != 401 {
+                attempt.release();
+            }
+            return Err(e.into());
+        }
+    };
+    attempt.success();
+    Ok(with_session(
+        &cfg,
+        &token,
+        json!({ "user": user, "token": token }),
+    ))
 }

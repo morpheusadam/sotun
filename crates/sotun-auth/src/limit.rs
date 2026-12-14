@@ -135,6 +135,7 @@ fn too_many(retry: u64) -> Error {
 static LOGIN_ACCT: OnceLock<Limiter> = OnceLock::new();
 static LOGIN_EMAIL: OnceLock<Limiter> = OnceLock::new();
 static LOGIN_IP: OnceLock<Limiter> = OnceLock::new();
+static CODE_IP: OnceLock<Limiter> = OnceLock::new();
 static SIGNUP_IP: OnceLock<Limiter> = OnceLock::new();
 static ANON_WRITE: OnceLock<Limiter> = OnceLock::new();
 
@@ -151,6 +152,17 @@ fn login_email() -> &'static Limiter {
 /// 30 failed logins per client address per 10 minutes.
 fn login_ip() -> &'static Limiter {
     LOGIN_IP.get_or_init(|| Limiter::new(30, Duration::from_secs(600)))
+}
+/// 20 code requests per client address per hour (each one sends an email).
+fn code_ip() -> &'static Limiter {
+    CODE_IP.get_or_init(|| Limiter::new(20, Duration::from_secs(3600)))
+}
+/// Count an email-code request; refuse past the hourly cap.
+pub fn code_guard(ip: Option<&str>) -> Result<(), Error> {
+    let key = ip.map(ip_key);
+    code_ip()
+        .check_and_record(key.as_deref().unwrap_or(UNKNOWN_KEY))
+        .map_err(too_many)
 }
 /// 10 sign-ups per client address per hour.
 fn signup_ip() -> &'static Limiter {

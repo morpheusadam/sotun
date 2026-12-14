@@ -10,6 +10,7 @@
 //! - [`router`]: `/api/v1/auth/*` routes.
 
 pub mod cache;
+pub mod codes;
 pub mod limit;
 pub mod lockout;
 pub mod password;
