@@ -265,3 +265,4 @@ Next: M2-M7 in parallel, see ROADMAP.md.
 - 2026-12-12 DP App G1 (D-SIGNUP-JOIN): migration 0150 adds `sotun.signup_defaults(slug, roles)` + an after-insert trigger on `sotun.users` that joins a new sign-up to that workspace with those roles (opt-in, empty table = nothing changes; owner-only table, app role has no grant). tests/signup_join.rs green, sotun-server/auth/tenancy suites green, clippy clean.
 
 2026-12-14 (D-OAS-IDS, DP App G6): OpenAPI operationIds are lowerCamelCase with no dots (dp.van.list.rest -> dpVanListRest), unique; original id kept in x-sotun-operation-id. Typed Kotlin/Swift generators now get valid method names. Errors already share the Problem schema.
+2026-12-14 (D-PUSH, DP App G5): push device registry (migration 0160, REST push/devices) + `push` notify channel, providers local and fcm-stub (SOTUN_PUSH), tests in crates/sotun-server/tests/push.rs; sotun-notify+server+db tests 212 passed, 0 failed.

@@ -306,3 +306,6 @@ commands. Tests: `crates/sotun-server/tests/host.rs`.
 
 ## D-OAS-IDS (14 Dec 2026)
 Operation ids were dotted capability ids; generators mangle them. We camelCase them in a final pass of openapi::build and keep the raw id in x-sotun-operation-id. Alternative (rename capabilities) rejected: ids are public API for MCP.
+
+## D-PUSH (14 Dec 2026)
+Push is a channel plus a device registry, not an SDK. Migration 0160 `sotun.push_devices` (per tenant, user-owned by RLS, unique token); REST `POST/GET /api/v1/t/{slug}/push/devices`, `DELETE .../{id}`. `PushNotifier` (channel `push`) sends an inbox notification to the devices of its user through a `PushProvider`. `SOTUN_PUSH=local` (log + count, no network) or `fcm` (stub that refuses until a free Firebase project exists); unset = off. Broadcast rows (no user) stay inbox only. D-DEVICE (login sessions) is separate and untouched.
