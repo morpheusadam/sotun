@@ -255,6 +255,35 @@ impl LoginAttempt {
     }
 }
 
+/// Like [`login_begin`], plus the persistent lockout (D-LOCKOUT, DP App G9): refuse while the
+/// database holds a lock for this (account, address), and write one when the in-memory limiter blocks.
+pub async fn login_begin_shared(
+    pool: &sqlx::PgPool,
+    email: &str,
+    ip: Option<&str>,
+) -> Result<LoginAttempt, Error> {
+    let acct = format!(
+        "{}\n{}",
+        email_key(email),
+        ip.map(ip_key).as_deref().unwrap_or(UNKNOWN_KEY)
+    );
+    crate::lockout::check(pool, &acct).await?;
+    match login_begin(email, ip) {
+        Ok(a) => Ok(a),
+        Err(e) => {
+            crate::lockout::lock(pool, &acct).await;
+            Err(e)
+        }
+    }
+}
+
+impl LoginAttempt {
+    /// The (account, address) key shared with the persistent lockout.
+    pub fn key(&self) -> &str {
+        &self.acct
+    }
+}
+
 /// Anonymous writes per client address per hour (default 30, `SOTUN_ANON_WRITES_PER_HOUR`
 /// overrides; read once). Protects public doors such as a guest booking form from floods.
 fn anon_write() -> &'static Limiter {

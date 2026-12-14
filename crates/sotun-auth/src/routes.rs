@@ -11,6 +11,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::limit::{self, ClientIp};
+use crate::lockout;
 use crate::service::{self, AuthUser, AuthVia, SESSION_COOKIE, SESSION_DAYS};
 
 /// `/api/v1/auth/*`. Mount with `.merge(sotun_auth::router())` on a state that provides
@@ -93,7 +94,7 @@ async fn login(
 ) -> ApiResult<Response> {
     // Reserve a slot before the password is verified, so parallel guesses cannot overshoot the
     // limit; a wrong password keeps it, a right one gives it back.
-    let attempt = limit::login_begin(&i.email, ip.as_deref())?;
+    let attempt = limit::login_begin_shared(&pool, &i.email, ip.as_deref()).await?;
     let (token, user) = match service::login(
         &pool,
         &i.email,
@@ -111,7 +112,9 @@ async fn login(
             return Err(e.into());
         }
     };
+    let lock_key = attempt.key().to_string();
     attempt.success();
+    lockout::clear(&pool, &lock_key).await;
     Ok(with_session(
         &cfg,
         &token,
@@ -166,7 +169,7 @@ async fn delete_account(
     Json(i): Json<DeleteAccountIn>,
 ) -> ApiResult<Response> {
     require_session(&user)?;
-    let attempt = limit::login_begin(&user.user.email, ip.as_deref())?;
+    let attempt = limit::login_begin_shared(&pool, &user.user.email, ip.as_deref()).await?;
     match service::delete_account(&pool, user.user.id, &i.password).await {
         Ok(()) => attempt.success(),
         Err(e) => {
@@ -206,7 +209,7 @@ async fn change_password(
     Json(i): Json<PasswordIn>,
 ) -> ApiResult<Json<Value>> {
     require_session(&user)?;
-    let attempt = limit::login_begin(&user.user.email, ip.as_deref())?;
+    let attempt = limit::login_begin_shared(&pool, &user.user.email, ip.as_deref()).await?;
     match service::change_password(
         &pool,
         user.user.id,

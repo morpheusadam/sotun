@@ -203,7 +203,7 @@ The container image runs as a non-root user; the compose file adds `read_only: t
 | `SOTUN_REQUEST_TIMEOUT_SECS` | 60 | Slow request returns `408`. |
 | `SOTUN_BODY_LIMIT_BYTES` | 8 MiB | Larger body returns `400 request.invalid_json`. |
 | `SOTUN_DB_POOL_MAX` | 20 | Connections per process. |
-| Login failures | 10 per 10 min per email, 30 per 10 min per client IP | Further attempts get `429` with `Retry-After`. A success clears the email counter. In-memory, per process. |
+| Login failures | 10 per 10 min per email, 30 per 10 min per client IP | Further attempts get `429` with `Retry-After`. A success clears the email counter. Counting is in memory; a block of an (account, address) is also stored in , so it survives a restart and is shared by instances on the same database; repeat blocks within 24 h double the lock (10 min up to 24 h). |
 | Sign-up | 10 per hour per client IP | `429` after that. |
 | `SOTUN_TRUST_PROXY` | `false` | When `true`, the client IP is the rightmost valid `X-Forwarded-For` entry (the one your proxy appended; entries to its left are client-controlled and ignored). Set it only behind a proxy you control. IPv6 clients are limited per /64. Otherwise the TCP peer address is used. |
 | `SOTUN_MAX_TENANTS_PER_USER` | 10 | Workspaces one user may own (`403 tenant.quota_exceeded`); `0` = unlimited. Operators are exempt. |

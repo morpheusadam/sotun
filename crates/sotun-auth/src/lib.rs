@@ -11,6 +11,7 @@
 
 pub mod cache;
 pub mod limit;
+pub mod lockout;
 pub mod password;
 mod routes;
 pub mod service;
