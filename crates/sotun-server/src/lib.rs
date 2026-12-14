@@ -570,6 +570,7 @@ pub async fn serve(cfg: Config) -> Result<()> {
     );
     // job worker + cron scheduler + notification delivery (the engine adds its job handlers)
     let (apps, _) = load_apps(&cfg.apps_dir)?;
+    register_code_mailer()?;
     let mut notifiers: Vec<Arc<dyn sotun_notify::Notifier>> =
         vec![Arc::new(sotun_notify::LogNotifier)];
     notifiers.extend(sotun_notify::config::ChannelsConfig::from_env()?.build(&pool)?);
@@ -648,6 +649,28 @@ pub async fn shutdown() {
     #[cfg(not(unix))]
     let term = std::future::pending::<()>();
     tokio::select! { _ = ctrl_c => {}, _ = term => {} }
+}
+
+/// Email sign-in codes go out through the same SMTP settings as the email channel (no SMTP = codes off).
+pub(crate) fn register_code_mailer() -> sotun_types::Result<()> {
+    if let Some(smtp) = sotun_notify::config::ChannelsConfig::from_env()?.smtp {
+        let tr = Arc::new(sotun_notify::email::SmtpTransport::new(
+            &smtp.url, &smtp.from,
+        )?);
+        sotun_auth::codes::set_mailer(Arc::new(move |to, subject, body| {
+            let tr = tr.clone();
+            Box::pin(async move {
+                use sotun_notify::email::MailTransport as _;
+                tr.send(&sotun_notify::email::Mail {
+                    to: vec![to],
+                    subject,
+                    body,
+                })
+                .await
+            })
+        }));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
