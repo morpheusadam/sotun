@@ -231,6 +231,15 @@ Existing apps and compiled plugins need no manifest: they stay in the static map
 `lsmod` as `builtin` modules (MID 0 range, cannot be unloaded). Nothing in the portal changes
 until K12.
 
+## 10a. Resilience and observability (K2a)
+
+Every module gets a `Guard` (`sotun-supervisor::resilience`) around each call: bulkhead (32 in
+flight), circuit breaker (5 transport failures open it, 10 s cooldown, one probe), retries with
+jitter for idempotent capabilities only. A module's own `ok:false` answer never counts as failure.
+K3 reads the same breaker for health and restarts. `Loader::health()` gives per-module readiness.
+`ctx.correlation_id` (= the door's request id) travels to every module call. Rules for authors:
+`docs/engineering/SERVICES.md`. The manifest does not carry guard tunables yet (K5 may add them).
+
 ## 11. Phase gates
 
 K2 load/unload 3 modules live, bad manifest rejected. K3 restart policy and start order. K4 no

@@ -5,5 +5,7 @@
 
 mod loader;
 pub mod manifest;
+pub mod resilience;
 
-pub use loader::{Loader, ModuleInfo};
+pub use loader::{Loader, ModuleHealth, ModuleInfo};
+pub use resilience::{BreakerState, Guard, GuardConfig};

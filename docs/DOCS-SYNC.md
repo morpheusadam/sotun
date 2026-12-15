@@ -14,6 +14,7 @@ roadmap -> preview -> built, or a removed feature. Internal refactors and tests 
 `- YYYY-MM-DD | <area> | <built|preview|roadmap|breaking|removed> | what changed, for users | docs page(s) to touch (slug or "new: <slug>") | files/commits`
 
 ## Pending
+- 2026-12-15 | kernel | preview | Module calls now run under a per-module bulkhead, circuit breaker and jittered retries for idempotent capabilities; `ctx.correlation_id` is passed to modules; `Loader::health()` reports readiness | new: kernel-resilience (or section in kernel README) + engineering/SERVICES | crates/sotun-supervisor/src/resilience.rs, docs/engineering/SERVICES.md
 
 ## Synced
 - 2026-12-14 | status, security, landing | built | Fresh verification on the integrated tree (release build, 588 Rust tests, serve e2e 32/32, web 34 tests, browser 8/8); SEC-1..14 security review recorded as fixed and merged 2026-12-08 (4 parts skipped on purpose); positioning line "The infrastructure for building AI-native business applications" | roadmap, security (en+fa), landing (en+fa), llms.txt, ai.json | docs/STATUS.md | synced 2026-12-14 @ 8ab6a72

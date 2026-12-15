@@ -312,3 +312,9 @@ Push is a channel plus a device registry, not an SDK. Migration 0160 `sotun.push
 
 ## D-FILES-THUMB (14 Dec 2026)
 `GET /api/v1/t/{slug}/files/{id}?thumb=<px>` returns a scaled JPEG (longest edge `px`, clamped 16..1024, never enlarged, quality 80) of a JPEG, PNG or WebP file; other types ignore the parameter and stream the original. Pure Rust (`image` crate with jpeg/png/webp only), decoded on a blocking thread, decode limits 12000x12000 px and 256 MiB, so a decompression bomb is refused (`files.thumb_undecodable`, 422). A non-number gives `files.thumb_invalid` (422). Same capability check as the original (tenant isolation unchanged); own ETag `"<sha256>-t<px>"` with `If-None-Match` -> 304, no Range. The upload size cap already existed (`SOTUN_FILES_MAX_BYTES`, default 10 MiB, `files.too_large`), so DP App G8 needed only the thumbnail. Signed links (`/api/v1/dl/{token}?thumb=`) share the same path.
+
+## D-KRN-07 (2026-12-15): resilience guard per module (K2a)
+- One `Guard` per loaded module: bulkhead 32, breaker 5 failures/10 s, retry x2 with jitter for idempotent capabilities only. Defaults are code constants, not manifest keys (avoids a manifest schema change before K5).
+- Only transport failures (5xx, timeout, unavailable) trip the breaker; a module's `module.error` reply never does.
+- Correlation id = the kernel request id, passed as `ctx.correlation_id`; `request_id` stays for ABI v1 compatibility (additive field, tolerant readers).
+- Bounded contexts hold by construction: modules have no database access, only their own data dir (D-KRN-05); crate boundaries unchanged.

@@ -18,6 +18,7 @@ use sotun_sandbox::{ProcessSandbox, WasmSandbox};
 use tokio::sync::Mutex;
 
 use crate::manifest::{self, Checked};
+use crate::resilience::{BreakerState, Guard, GuardConfig};
 
 const GRACE: Duration = Duration::from_secs(5);
 const INIT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -30,6 +31,7 @@ struct Loaded {
     checked: Checked,
     state: ModuleState,
     slot: Slot,
+    guard: Arc<Guard>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -39,6 +41,17 @@ pub struct ModuleInfo {
     pub version: String,
     pub state: ModuleState,
     pub dir: PathBuf,
+}
+
+/// One row of [`Loader::health`] (`/healthz` style: `ready` is what a load balancer reads).
+#[derive(Debug, Clone, Serialize)]
+pub struct ModuleHealth {
+    pub mid: Mid,
+    pub name: String,
+    pub state: ModuleState,
+    pub breaker: BreakerState,
+    pub in_flight: usize,
+    pub ready: bool,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -90,7 +103,11 @@ fn into_result(r: Reply) -> Result<Value> {
     Err(Error::new(422, "module.error").detail(detail))
 }
 
-fn capabilities(checked: &Checked, slot: &Slot) -> Vec<(CapabilityDescriptor, HandlerFn)> {
+fn capabilities(
+    checked: &Checked,
+    slot: &Slot,
+    guard: &Arc<Guard>,
+) -> Vec<(CapabilityDescriptor, HandlerFn)> {
     let timeout = Duration::from_millis(checked.manifest.resources.call_timeout_ms);
     checked
         .manifest
@@ -104,15 +121,25 @@ fn capabilities(checked: &Checked, slot: &Slot) -> Vec<(CapabilityDescriptor, Ha
             d.kind = c.kind;
             d.idempotent = c.idempotent || c.kind == CapKind::Query;
             d.expose = c.expose.clone();
-            let (slot, id) = (slot.clone(), c.id.clone());
+            let (slot, id, guard) = (slot.clone(), c.id.clone(), guard.clone());
+            let idempotent = d.idempotent;
             let h = handler(move |ctx: Ctx, input: Value| {
-                let (instance, id) = (current(&slot), id.clone());
+                let (slot, id, guard) = (slot.clone(), id.clone(), guard.clone());
                 async move {
+                    // One id follows the request from the door through jobs into the module.
                     let meta = json!({
                         "tenant": ctx.principal.tenant_id,
                         "request_id": ctx.request_id,
+                        "correlation_id": ctx.request_id,
                     });
-                    into_result(instance.call(request(&id, meta, input), timeout).await?)
+                    guard
+                        .run(idempotent, || {
+                            // Read the slot per attempt: a reload may have swapped the instance.
+                            let instance = current(&slot);
+                            let req = request(&id, meta.clone(), input.clone());
+                            async move { into_result(instance.call(req, timeout).await?) }
+                        })
+                        .await
                 }
             });
             (d, h)
@@ -179,6 +206,25 @@ impl Loader {
                 version: m.checked.manifest.version.clone(),
                 state: m.state,
                 dir: m.dir.clone(),
+            })
+            .collect()
+    }
+
+    /// Readiness of every module: running and not refused by its circuit breaker.
+    pub async fn health(&self) -> Vec<ModuleHealth> {
+        let modules = self.modules.lock().await;
+        modules
+            .iter()
+            .map(|(mid, m)| {
+                let breaker = m.guard.state();
+                ModuleHealth {
+                    mid: *mid,
+                    name: m.checked.manifest.name.clone(),
+                    state: m.state,
+                    breaker,
+                    in_flight: m.guard.in_flight(),
+                    ready: m.state == ModuleState::Running && breaker != BreakerState::Open,
+                }
             })
             .collect()
     }
@@ -263,7 +309,11 @@ impl Loader {
         let mid = self.next_mid()?;
         let instance = self.start(mid, &dir, &checked).await?;
         let slot: Slot = Arc::new(RwLock::new(instance.clone()));
-        if let Err(e) = self.kernel.set_module(&name, capabilities(&checked, &slot)) {
+        let guard = Arc::new(Guard::new(GuardConfig::default()));
+        if let Err(e) = self
+            .kernel
+            .set_module(&name, capabilities(&checked, &slot, &guard))
+        {
             stop(instance).await;
             return Err(e);
         }
@@ -273,6 +323,7 @@ impl Loader {
             checked,
             state: ModuleState::Running,
             slot,
+            guard,
         };
         modules.insert(mid, loaded);
         Ok(mid)
@@ -338,10 +389,11 @@ impl Loader {
     pub async fn reload(&self, mid: Mid) -> Result<()> {
         let mut modules = self.modules.lock().await;
         let old = modules.get(&mid).ok_or_else(|| unknown(mid))?;
-        let (dir, name, slot) = (
+        let (dir, name, slot, guard) = (
             old.dir.clone(),
             old.checked.manifest.name.clone(),
             old.slot.clone(),
+            old.guard.clone(),
         );
         let checked = manifest::read(&dir)?;
         if checked.manifest.name != name {
@@ -367,10 +419,14 @@ impl Loader {
         }
         let instance = self.start(mid, &dir, &checked).await?;
         // The handlers keep reading the same slot, so calls follow the swap.
-        if let Err(e) = self.kernel.set_module(&name, capabilities(&checked, &slot)) {
+        if let Err(e) = self
+            .kernel
+            .set_module(&name, capabilities(&checked, &slot, &guard))
+        {
             stop(instance).await;
             return Err(e);
         }
+        guard.reset();
         let previous = std::mem::replace(
             &mut *slot.write().unwrap_or_else(|e| e.into_inner()),
             instance,
