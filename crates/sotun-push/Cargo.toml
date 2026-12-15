@@ -1,0 +1,9 @@
+[package]
+name = "sotun-push"
+description = "Push delivery (FCM HTTP v1, UnifiedPush, APNs) and device registry."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]

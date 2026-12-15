@@ -1,0 +1,9 @@
+[package]
+name = "sotun-wp"
+description = "Typed WordPress and WooCommerce REST client."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]

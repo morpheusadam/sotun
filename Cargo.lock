@@ -3125,6 +3125,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "sotun-mobile"
+version = "0.1.0"
+
+[[package]]
 name = "sotun-model"
 version = "0.1.0"
 dependencies = [
@@ -3169,6 +3173,10 @@ dependencies = [
  "tracing",
  "uuid",
 ]
+
+[[package]]
+name = "sotun-push"
+version = "0.1.0"
 
 [[package]]
 name = "sotun-realtime"
@@ -3329,6 +3337,10 @@ dependencies = [
  "tracing",
  "wasmtime",
 ]
+
+[[package]]
+name = "sotun-wp"
+version = "0.1.0"
 
 [[package]]
 name = "spin"

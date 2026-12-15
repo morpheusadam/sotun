@@ -72,6 +72,9 @@ sotun-auth = { path = "crates/sotun-auth" }
 sotun-tenancy = { path = "crates/sotun-tenancy" }
 sotun-authz = { path = "crates/sotun-authz" }
 sotun-jobs = { path = "crates/sotun-jobs" }
+sotun-wp = { path = "crates/sotun-wp" }
+sotun-push = { path = "crates/sotun-push" }
+sotun-mobile = { path = "crates/sotun-mobile" }
 sotun-files = { path = "crates/sotun-files" }
 sotun-notify = { path = "crates/sotun-notify" }
 sotun-realtime = { path = "crates/sotun-realtime" }

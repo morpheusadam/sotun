@@ -14,6 +14,7 @@ roadmap -> preview -> built, or a removed feature. Internal refactors and tests 
 `- YYYY-MM-DD | <area> | <built|preview|roadmap|breaking|removed> | what changed, for users | docs page(s) to touch (slug or "new: <slug>") | files/commits`
 
 ## Pending
+- 2026-12-15 | mobile, push, wp | roadmap | New skeleton crates sotun-mobile, sotun-push, sotun-wp (branch feat/wpyar), empty for now; they will carry the WPyar mobile engine parts | new: sotun-mobile, sotun-push, sotun-wp | feat/wpyar
 - 2026-12-15 | kernel | preview | Module calls now run under a per-module bulkhead, circuit breaker and jittered retries for idempotent capabilities; `ctx.correlation_id` is passed to modules; `Loader::health()` reports readiness | new: kernel-resilience (or section in kernel README) + engineering/SERVICES | crates/sotun-supervisor/src/resilience.rs, docs/engineering/SERVICES.md
 
 ## Synced
