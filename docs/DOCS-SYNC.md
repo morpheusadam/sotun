@@ -1,0 +1,19 @@
+# DOCS-SYNC: changes waiting to go into the docs site
+
+The public docs at https://sotun.bineret.com are written from this repo. Every change that a
+Sotun user or an AI agent would notice must be logged here, so the docs stay current.
+The `sotun-docs` MCP (`sotun_changes` tool) reads this file plus the git log since the last
+sync; after the docs are updated, `mark_synced` moves entries to "Synced".
+
+## What needs an entry
+New or changed capability, CLI command or flag, config key, env var, HTTP/MCP endpoint,
+public crate API, migration that changes behaviour, a breaking change, a feature moving
+roadmap -> preview -> built, or a removed feature. Internal refactors and tests do not.
+
+## Entry format (one bullet, newest first, under Pending)
+`- YYYY-MM-DD | <area> | <built|preview|roadmap|breaking|removed> | what changed, for users | docs page(s) to touch (slug or "new: <slug>") | files/commits`
+
+## Pending
+
+## Synced
+- 2026-12-14 | status, security, landing | built | Fresh verification on the integrated tree (release build, 588 Rust tests, serve e2e 32/32, web 34 tests, browser 8/8); SEC-1..14 security review recorded as fixed and merged 2026-12-08 (4 parts skipped on purpose); positioning line "The infrastructure for building AI-native business applications" | roadmap, security (en+fa), landing (en+fa), llms.txt, ai.json | docs/STATUS.md | synced 2026-12-14 @ 8ab6a72

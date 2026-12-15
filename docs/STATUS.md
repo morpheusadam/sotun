@@ -51,7 +51,19 @@ Rust tests per crate on the M8 commit (before the SEC merge added 98 tests, most
 
 The other crates (`sotun-core`, `sotun-db`, `sotun-engine`, `sotun-jobs`, `sotun-kernel`, `sotun-mcp`, `sotun-realtime`, `sotun-tenancy`, `sotun-types`) have no tests of their own. They are exercised through the `sotun-server` and `sotun-store` suites.
 
-Not re-run on the integrated tree: the release build, the `sotun serve` end-to-end script (REST, MCP, OpenAPI), and the headless browser run. Their last results are in the M7 section below and predate M8.
+Re-run on the integrated tree, 2026-12-14 (HEAD 8ab6a72 plus two other uncommitted source edits in sotun-engine and sotun-notify; Fedora, dev Postgres 55432):
+
+| Check | Result | How |
+|---|---|---|
+| Release build | pass, 0 warnings | `cargo build --workspace --release -j 4` (7 min 42 s from a warm tree) |
+| Rust tests | 588 passed, 0 failed, 1 ignored, 110 test binaries | `tools/test_db.sh cargo test --workspace --no-fail-fast -j 4` |
+| `sotun serve` end to end (REST, MCP, OpenAPI) | 32 of 32 | `sotun migrate`, `sotun serve` plus `sotun provisioner`, then a script: signup, login, workspace, meta, API token, CRM and accounting seed, CRM CRUD, 409/422 cases, a balanced and an unbalanced journal entry, post and second post, 401/404/405 cases, OpenAPI 3.1 (296 paths), MCP initialize, tools/list (200 tools), tools/call, MCP without token |
+| Web | 34 vitest tests in 6 files pass; `tsc -b` and `vite build` pass | `vitest run`, `vite build` |
+| Headless browser | 8 of 8 | Chromium over CDP against `sotun serve` serving `web/dist`: sign-in form, sign-in, workspace shell, seeded CRM records shown, no uncaught page errors, unknown route |
+
+Scripts for the end-to-end and browser runs: `tools/e2e_serve.py` and `tools/browser_smoke.mjs` (2026-12-14).
+
+Two test-harness findings, not product defects, not fixed: (1) `a_huge_email_does_not_become_a_limiter_key` (sotun-server/tests/auth_limits.rs) uses a fixed client IP and the lockout rows persist in `sotun.auth_lockouts` of the test database, so it passes on a clean database and fails on every re-run until those rows are deleted. (2) `a_start_function_is_metered_too` (sotun-wasm/tests/adversarial.rs) failed once with `Timeout` instead of `OutOfFuel` while the machine was also building and running a browser, and passed on every run on an idle machine. The e2e and browser scripts of this run were ad hoc and are not in the repository. Still not done: an independent security audit, a real-world deployment, a backup and restore drill, independent benchmarks.
 
 ### Security fixes (SEC-1..14, merged 2026-12-08)
 
