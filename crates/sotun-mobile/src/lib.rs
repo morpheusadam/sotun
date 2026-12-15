@@ -2,9 +2,12 @@
 //!
 //! Tauri 2 mobile template: Liquid Glass UI kit, secure store, offline cache, fa/en RTL, Jalali dates.
 //!
-//! Status: skeleton (WPyar item 1c). Public API lands in later chunks.
-
+//! Status: UI kit styling layer (WPyar item 3): design tokens + component CSS as embedded assets and
+//! typed class builders. Framework-free on purpose: any UI layer (Leptos, plain HTML) can use it.
 #![forbid(unsafe_code)]
+
+pub mod classes;
+pub mod theme;
 
 /// Crate name, used by hosts to report which engine parts are linked in.
 pub const CRATE: &str = "sotun-mobile";
