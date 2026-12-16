@@ -13,9 +13,7 @@ use crate::store::{ByteStream, FileStore, storage_failed};
 
 type HmacSha256 = Hmac<Sha256>;
 
-pub fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
+pub use sotun_core::secret::hex;
 
 pub fn sha256_hex(data: &[u8]) -> String {
     hex(&Sha256::digest(data))

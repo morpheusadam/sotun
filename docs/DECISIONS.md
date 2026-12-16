@@ -318,3 +318,4 @@ Push is a channel plus a device registry, not an SDK. Migration 0160 `sotun.push
 - Only transport failures (5xx, timeout, unavailable) trip the breaker; a module's `module.error` reply never does.
 - Correlation id = the kernel request id, passed as `ctx.correlation_id`; `request_id` stays for ABI v1 compatibility (additive field, tolerant readers).
 - Bounded contexts hold by construction: modules have no database access, only their own data dir (D-KRN-05); crate boundaries unchanged.
+- D-F4A-1 (2026-12-16): design-pattern pass found no god crate; applied only low-risk refactors: one shared `sotun_core::secret::hex` (tenancy and files used private copies; `sotun_files::s3::hex` stays as a re-export) and a wasm adversarial test that no longer races the wall clock in debug builds. Style guide: `docs/engineering/PATTERNS.md`; baseline in `docs/engineering/METRICS.md`. Injectable Clock and a shared sqlite/pg SQL layer are deferred (own phases).

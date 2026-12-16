@@ -47,6 +47,8 @@ async fn a_start_function_is_metered_too() {
         (func (export "go") (result i32) (i32.const 0)))"#;
     let l = Limits {
         fuel: 300_000,
+        // Debug builds of wasmtime are slow; the fuel limit, not the wall clock, must decide here.
+        timeout: std::time::Duration::from_secs(20),
         ..Limits::default()
     };
     assert_eq!(run(wat, "go", &l).await.unwrap_err(), Failure::OutOfFuel);
