@@ -15,7 +15,6 @@ sotun-tenancy.workspace = true
 sotun-auth.workspace = true
 axum.workspace = true
 sqlx.workspace = true
-serde.workspace = true
 serde_json.workspace = true
 uuid.workspace = true
 time.workspace = true

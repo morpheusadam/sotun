@@ -2950,7 +2950,6 @@ dependencies = [
  "sha2 0.11.3",
  "sotun-types",
  "sqlx",
- "tracing",
 ]
 
 [[package]]
@@ -2982,7 +2981,6 @@ dependencies = [
  "sotun-db",
  "sotun-engine",
  "sotun-jobs",
- "sotun-kernel",
  "sotun-mcp",
  "sotun-model",
  "sotun-notify",
@@ -2992,9 +2990,7 @@ dependencies = [
  "sotun-types",
  "sqlx",
  "tokio",
- "tokio-stream",
  "tower",
- "tracing",
  "uuid",
 ]
 
@@ -3034,7 +3030,6 @@ dependencies = [
  "image",
  "reqwest",
  "rustls",
- "serde",
  "serde_json",
  "sha2 0.11.3",
  "sotun-auth",
@@ -3115,7 +3110,6 @@ dependencies = [
 name = "sotun-mcp"
 version = "0.1.0"
 dependencies = [
- "serde",
  "serde_json",
  "sotun-kernel",
  "sotun-model",
@@ -3188,7 +3182,6 @@ dependencies = [
  "sotun-types",
  "sqlx",
  "tokio",
- "tokio-stream",
  "uuid",
 ]
 
@@ -3266,7 +3259,6 @@ dependencies = [
 name = "sotun-supervisor"
 version = "0.1.0"
 dependencies = [
- "futures-util",
  "semver",
  "serde",
  "serde_json",
@@ -3326,7 +3318,6 @@ dependencies = [
  "serde_json",
  "thiserror",
  "tokio",
- "tracing",
  "wasmtime",
 ]
 
@@ -3730,7 +3721,6 @@ dependencies = [
  "futures-core",
  "pin-project-lite",
  "tokio",
- "tokio-util",
 ]
 
 [[package]]

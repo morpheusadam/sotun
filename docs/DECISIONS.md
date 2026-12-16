@@ -320,3 +320,6 @@ Push is a channel plus a device registry, not an SDK. Migration 0160 `sotun.push
 - Bounded contexts hold by construction: modules have no database access, only their own data dir (D-KRN-05); crate boundaries unchanged.
 - D-F4A-1 (2026-12-16): design-pattern pass found no god crate; applied only low-risk refactors: one shared `sotun_core::secret::hex` (tenancy and files used private copies; `sotun_files::s3::hex` stays as a re-export) and a wasm adversarial test that no longer races the wall clock in debug builds. Style guide: `docs/engineering/PATTERNS.md`; baseline in `docs/engineering/METRICS.md`. Injectable Clock and a shared sqlite/pg SQL layer are deferred (own phases).
 - D-F4B-1 (2026-12-16): algorithms pass applied only measured wins: allocation-free `pattern_match` (1.6x) and HashSet dependency check; no trie/bitset for policy rules until >100 rules; benches are std-only because criterion is not available offline. See `docs/engineering/ALGORITHMS.md`.
+
+## D-K2b-1 (2026-12-16)
+Keep release profile (thin LTO, 4 CGUs, strip, unwind). Variant opt-level 2 + 16 CGUs measured 6.9% bigger and 5.5% slower. 9 unused deps removed. Check script `scripts/check-all.sh` added.

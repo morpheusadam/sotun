@@ -451,7 +451,8 @@ pub async fn accept_invite(pool: &PgPool, user_id: Uuid, token: &str) -> Result<
     let hash = sotun_core::secret::hash_secret(token)
         .ok_or_else(|| Error::bad_request("invite.invalid"))?;
     let mut tx = sotun_db::begin_scoped(pool, Some(user_id), None).await?;
-    tx.set_local("sotun.invite_hash", &sotun_core::secret::hex(&hash)).await?;
+    tx.set_local("sotun.invite_hash", &sotun_core::secret::hex(&hash))
+        .await?;
     let (inv_id, tenant_id, roles, invited): (Uuid, Uuid, Vec<String>, String) = sqlx::query_as(
         "select id, tenant_id, roles, email from sotun.invites where token_hash = $1 and accepted_at is null and expires_at > now()",
     )

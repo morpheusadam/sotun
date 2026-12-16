@@ -24,8 +24,24 @@ fn old_match(pattern: &str, id: &str) -> bool {
 }
 
 fn main() {
-    let pats = ["*", "crm.*", "crm.lead.*", "crm.lead.read", "*.lead.read", "a.*.c", "crm"];
-    let ids = ["crm", "crm.lead", "crm.lead.read", "crm.lead.read.x", "a.b.c", "x.lead.read", "a.b"];
+    let pats = [
+        "*",
+        "crm.*",
+        "crm.lead.*",
+        "crm.lead.read",
+        "*.lead.read",
+        "a.*.c",
+        "crm",
+    ];
+    let ids = [
+        "crm",
+        "crm.lead",
+        "crm.lead.read",
+        "crm.lead.read.x",
+        "a.b.c",
+        "x.lead.read",
+        "a.b",
+    ];
     for p in pats {
         for i in ids {
             assert_eq!(old_match(p, i), pattern_match(p, i), "{p} vs {i}");
@@ -49,5 +65,8 @@ fn main() {
     }
     let new = t.elapsed();
     assert_eq!(c, d);
-    println!("pattern_match old {old:?} new {new:?} speedup {:.2}x", old.as_secs_f64() / new.as_secs_f64());
+    println!(
+        "pattern_match old {old:?} new {new:?} speedup {:.2}x",
+        old.as_secs_f64() / new.as_secs_f64()
+    );
 }

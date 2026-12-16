@@ -15,7 +15,6 @@ serde_yaml.workspace = true
 serde_path_to_error.workspace = true
 semver = "1"
 tokio = { workspace = true, features = ["sync", "time", "fs"] }
-futures-util.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]

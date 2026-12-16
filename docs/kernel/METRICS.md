@@ -7,3 +7,4 @@ Kernel core = `crates/sotun-kernel/src` (all lines, `wc -l`).
 | K1 | 2026-12-10 | ~0.3 h | 881 | study + spec, no code change |
 | K2 | 2026-12-10 | ~0.3 h | 1444 | manifest + loader; wasm and process runners |
 | K2a | 2026-12-15 | ~0.4 h | 1444 | resilience guard + health live in `sotun-supervisor` (+~230 lines, kernel core unchanged) |
+| K2b | 2026-12-16 | ~1.5 h | 1444 | craft/linking pass. Release `sotun` 45.45 MB, clean release build 725 s, incremental dev build 8 s (touch kernel lib). Tried `opt-level=2` + `codegen-units=16`: 48.59 MB, 765 s (worse), rejected. Profile already thin LTO + strip; rustc already links with lld (mold crate yanked). 9 unused deps removed (cargo machete). No 15% win available: reason in docs/engineering/CRAFT.md |
