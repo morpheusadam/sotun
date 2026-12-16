@@ -14,6 +14,7 @@ roadmap -> preview -> built, or a removed feature. Internal refactors and tests 
 `- YYYY-MM-DD | <area> | <built|preview|roadmap|breaking|removed> | what changed, for users | docs page(s) to touch (slug or "new: <slug>") | files/commits`
 
 ## Pending
+- 2026-12-16 | fusion | built | F5: `sotun fusion map <repo>` places entities on a domain vocabulary (accounting, gold, trading; English + Persian synonyms) with confidence; `sotun fusion vocab list|approve|reject` grows the packs; fusion.db migration 2 (`proposal`) | new: fusion-vocabulary | crates/sotun-fusion/src/vocab.rs, docs/fusion/VOCAB.md
 - 2026-12-16 | engineering | built | K2b: `scripts/check-all.sh`, definition of done in framework rules, CRAFT.md (size/build metrics) | engineering pages
 - 2026-12-16 F4b: `pattern_match` now allocation-free (same behaviour, 1.6x faster); new `docs/engineering/ALGORITHMS.md` and `cargo bench -p sotun-authz` (std-only bench). Docs site: mention under performance notes.
 - 2026-12-15 | kernel | preview | Module calls now run under a per-module bulkhead, circuit breaker and jittered retries for idempotent capabilities; `ctx.correlation_id` is passed to modules; `Loader::health()` reports readiness | new: kernel-resilience (or section in kernel README) + engineering/SERVICES | crates/sotun-supervisor/src/resilience.rs, docs/engineering/SERVICES.md

@@ -12,7 +12,8 @@ use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePo
 use crate::map::CapabilityMap;
 
 /// Each entry upgrades the file by one `user_version`. Never edit an entry that has shipped.
-const MIGRATIONS: &[&str] = &["
+const MIGRATIONS: &[&str] = &[
+    "
 CREATE TABLE repo (
   id INTEGER PRIMARY KEY,
   name TEXT NOT NULL,
@@ -76,10 +77,24 @@ CREATE TABLE metric (
   millis INTEGER NOT NULL,
   note TEXT
 );
-"];
+",
+    // 2: entities the vocabulary could not place yet (F5); approving one teaches the vocabulary.
+    "
+CREATE TABLE proposal (
+  id INTEGER PRIMARY KEY,
+  map_id INTEGER NOT NULL REFERENCES map(id),
+  item_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  suggested_concept_id INTEGER REFERENCES concept(id),
+  confidence REAL NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'proposed' CHECK (status IN ('proposed','approved','rejected')),
+  UNIQUE (map_id, item_id)
+);
+",
+];
 
-const TABLES: [&str; 8] = [
-    "repo", "map", "concept", "alias", "mapping", "recipe", "run", "metric",
+const TABLES: [&str; 9] = [
+    "repo", "map", "concept", "alias", "mapping", "recipe", "run", "metric", "proposal",
 ];
 
 #[derive(Debug, Clone)]
@@ -268,5 +283,195 @@ impl Store {
         .execute(&self.pool)
         .await?;
         Ok(())
+    }
+
+    /// Make fusion.db know every concept and synonym of the packs; returns (domain, name) -> id.
+    pub async fn sync_vocab(
+        &self,
+        vocab: &crate::vocab::Vocab,
+    ) -> Result<BTreeMap<(String, String), i64>> {
+        let mut tx = self.pool.begin().await?;
+        let mut ids = BTreeMap::new();
+        for pack in &vocab.packs {
+            for c in &pack.concepts {
+                let id: i64 = sqlx::query_scalar(
+                    "INSERT INTO concept (domain, name, definition) VALUES (?, ?, ?)
+                     ON CONFLICT (domain, name) DO UPDATE SET definition = excluded.definition
+                     RETURNING id",
+                )
+                .bind(&pack.domain)
+                .bind(&c.name)
+                .bind(&c.definition)
+                .fetch_one(&mut *tx)
+                .await?;
+                ids.insert((pack.domain.clone(), c.name.clone()), id);
+                for (lang, list) in [("en", &c.aliases.en), ("fa", &c.aliases.fa)] {
+                    for term in list {
+                        sqlx::query(
+                            "INSERT OR IGNORE INTO alias (concept_id, term, language) VALUES (?, ?, ?)",
+                        )
+                        .bind(id)
+                        .bind(term)
+                        .bind(lang)
+                        .execute(&mut *tx)
+                        .await?;
+                    }
+                }
+            }
+        }
+        tx.commit().await?;
+        Ok(ids)
+    }
+
+    /// Replace the open (not yet approved or rejected) results of a map with `outcome`.
+    pub async fn save_outcome(
+        &self,
+        map_id: i64,
+        outcome: &crate::vocab::Outcome,
+        ids: &BTreeMap<(String, String), i64>,
+    ) -> Result<()> {
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("DELETE FROM mapping WHERE map_id = ? AND status = 'proposed'")
+            .bind(map_id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM proposal WHERE map_id = ? AND status = 'proposed'")
+            .bind(map_id)
+            .execute(&mut *tx)
+            .await?;
+        for m in &outcome.mapped {
+            let Some(cid) = ids.get(&(m.domain.clone(), m.concept.clone())) else {
+                continue;
+            };
+            sqlx::query(
+                "INSERT INTO mapping (map_id, item_id, concept_id, confidence) VALUES (?, ?, ?, ?)
+                 ON CONFLICT (map_id, item_id, concept_id) DO NOTHING",
+            )
+            .bind(map_id)
+            .bind(&m.item_id)
+            .bind(cid)
+            .bind(m.confidence)
+            .execute(&mut *tx)
+            .await?;
+        }
+        for p in &outcome.proposals {
+            let suggested = p
+                .suggested
+                .as_ref()
+                .and_then(|c| ids.get(&(c.domain.clone(), c.concept.clone())));
+            sqlx::query(
+                "INSERT INTO proposal (map_id, item_id, name, suggested_concept_id, confidence)
+                 VALUES (?, ?, ?, ?, ?)
+                 ON CONFLICT (map_id, item_id) DO NOTHING",
+            )
+            .bind(map_id)
+            .bind(&p.item_id)
+            .bind(&p.entity)
+            .bind(suggested)
+            .bind(p.suggested.as_ref().map_or(0.0, |c| c.confidence))
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Record an approval: the item maps to `concept_id` with full confidence; other open guesses go.
+    pub async fn approve_item(&self, map_id: i64, item_id: &str, concept_id: i64) -> Result<()> {
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("DELETE FROM mapping WHERE map_id = ? AND item_id = ? AND concept_id <> ?")
+            .bind(map_id)
+            .bind(item_id)
+            .bind(concept_id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "INSERT INTO mapping (map_id, item_id, concept_id, confidence, status)
+             VALUES (?, ?, ?, 1.0, 'approved')
+             ON CONFLICT (map_id, item_id, concept_id)
+             DO UPDATE SET confidence = 1.0, status = 'approved'",
+        )
+        .bind(map_id)
+        .bind(item_id)
+        .bind(concept_id)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query("UPDATE proposal SET status = 'approved' WHERE map_id = ? AND item_id = ?")
+            .bind(map_id)
+            .bind(item_id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Record a rejection of everything open for the item.
+    pub async fn reject_item(&self, map_id: i64, item_id: &str) -> Result<u64> {
+        let mut tx = self.pool.begin().await?;
+        let a = sqlx::query("UPDATE mapping SET status = 'rejected' WHERE map_id = ? AND item_id = ? AND status = 'proposed'")
+            .bind(map_id)
+            .bind(item_id)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+        let b = sqlx::query("UPDATE proposal SET status = 'rejected' WHERE map_id = ? AND item_id = ? AND status = 'proposed'")
+            .bind(map_id)
+            .bind(item_id)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+        tx.commit().await?;
+        Ok(a + b)
+    }
+
+    /// Items whose mapping or proposal was rejected, so a re-map keeps them out.
+    pub async fn rejected_items(&self, map_id: i64) -> Result<Vec<String>> {
+        let rows: Vec<String> = sqlx::query_scalar(
+            "SELECT item_id FROM mapping WHERE map_id = ? AND status = 'rejected'
+             UNION SELECT item_id FROM proposal WHERE map_id = ? AND status = 'rejected'",
+        )
+        .bind(map_id)
+        .bind(map_id)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows)
+    }
+
+    /// Open proposals (and their count by status) for a map.
+    pub async fn proposal_counts(&self, map_id: i64) -> Result<BTreeMap<String, i64>> {
+        let rows: Vec<(String, i64)> = sqlx::query_as(
+            "SELECT status, count(*) FROM proposal WHERE map_id = ? GROUP BY status",
+        )
+        .bind(map_id)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows.into_iter().collect())
+    }
+}
+
+impl Store {
+    /// The best open guess for an item: (domain, concept name), from its mapping or its proposal.
+    pub async fn open_guess(&self, map_id: i64, item_id: &str) -> Result<Option<(String, String)>> {
+        let row: Option<(String, String)> = sqlx::query_as(
+            "SELECT c.domain, c.name FROM mapping m JOIN concept c ON c.id = m.concept_id
+              WHERE m.map_id = ? AND m.item_id = ? AND m.status <> 'rejected'
+              ORDER BY m.confidence DESC LIMIT 1",
+        )
+        .bind(map_id)
+        .bind(item_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        if row.is_some() {
+            return Ok(row);
+        }
+        let row = sqlx::query_as(
+            "SELECT c.domain, c.name FROM proposal p JOIN concept c ON c.id = p.suggested_concept_id
+              WHERE p.map_id = ? AND p.item_id = ?",
+        )
+        .bind(map_id)
+        .bind(item_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row)
     }
 }

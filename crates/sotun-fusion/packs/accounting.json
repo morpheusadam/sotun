@@ -1,0 +1,440 @@
+{
+ "domain": "accounting",
+ "version": 1,
+ "concepts": [
+  {
+   "name": "Account",
+   "definition": "A ledger account that holds a balance.",
+   "aliases": {
+    "en": [
+     "bank account",
+     "gl account",
+     "ledger account"
+    ],
+    "fa": [
+     "حساب",
+     "سرفصل"
+    ]
+   },
+   "fields": [
+    "name",
+    "code",
+    "balance",
+    "currency",
+    "type"
+   ],
+   "related": [
+    "ChartOfAccounts",
+    "JournalEntry"
+   ]
+  },
+  {
+   "name": "ChartOfAccounts",
+   "definition": "The tree of all accounts of an organisation.",
+   "aliases": {
+    "en": [
+     "account chart",
+     "account tree",
+     "coa"
+    ],
+    "fa": [
+     "سرفصل حساب ها",
+     "نمودار حساب"
+    ]
+   },
+   "fields": [
+    "name",
+    "code",
+    "parent"
+   ],
+   "related": [
+    "Account"
+   ]
+  },
+  {
+   "name": "JournalEntry",
+   "definition": "One balanced booking made of lines.",
+   "aliases": {
+    "en": [
+     "journal",
+     "posting",
+     "transaction",
+     "voucher"
+    ],
+    "fa": [
+     "سند",
+     "سند حسابداری",
+     "تراکنش"
+    ]
+   },
+   "fields": [
+    "date",
+    "description",
+    "reference",
+    "number"
+   ],
+   "related": [
+    "JournalLine",
+    "Ledger"
+   ]
+  },
+  {
+   "name": "JournalLine",
+   "definition": "One debit or credit line of a journal entry.",
+   "aliases": {
+    "en": [
+     "entry line",
+     "leg",
+     "posting line",
+     "transaction line"
+    ],
+    "fa": [
+     "ردیف سند",
+     "آرتیکل"
+    ]
+   },
+   "fields": [
+    "account",
+    "amount",
+    "debit",
+    "credit",
+    "transaction"
+   ],
+   "related": [
+    "JournalEntry",
+    "Account"
+   ]
+  },
+  {
+   "name": "Ledger",
+   "definition": "The book that collects all entries.",
+   "aliases": {
+    "en": [
+     "general ledger"
+    ],
+    "fa": [
+     "دفتر کل",
+     "دفتر"
+    ]
+   },
+   "fields": [
+    "name",
+    "currency"
+   ],
+   "related": [
+    "JournalEntry"
+   ]
+  },
+  {
+   "name": "Invoice",
+   "definition": "A document asking a customer to pay.",
+   "aliases": {
+    "en": [
+     "bill to customer",
+     "sale",
+     "sales",
+     "sales invoice"
+    ],
+    "fa": [
+     "فاکتور",
+     "فاکتور فروش"
+    ]
+   },
+   "fields": [
+    "number",
+    "total",
+    "date_issued",
+    "date_due",
+    "customer",
+    "status"
+   ],
+   "related": [
+    "Customer",
+    "InvoiceLine",
+    "Payment"
+   ]
+  },
+  {
+   "name": "InvoiceLine",
+   "definition": "One line of an invoice or bill.",
+   "aliases": {
+    "en": [
+     "bill line",
+     "invoice item",
+     "line item",
+     "sale line"
+    ],
+    "fa": [
+     "ردیف فاکتور",
+     "قلم"
+    ]
+   },
+   "fields": [
+    "description",
+    "quantity",
+    "unit_price",
+    "total",
+    "tax"
+   ],
+   "related": [
+    "Invoice",
+    "Item"
+   ]
+  },
+  {
+   "name": "Bill",
+   "definition": "A document from a supplier asking us to pay.",
+   "aliases": {
+    "en": [
+     "expense",
+     "purchase",
+     "purchase invoice",
+     "supplier invoice"
+    ],
+    "fa": [
+     "فاکتور خرید",
+     "قبض"
+    ]
+   },
+   "fields": [
+    "number",
+    "total",
+    "date_due",
+    "supplier",
+    "status"
+   ],
+   "related": [
+    "Supplier",
+    "Payment"
+   ]
+  },
+  {
+   "name": "Customer",
+   "definition": "A party we sell to.",
+   "aliases": {
+    "en": [
+     "buyer",
+     "client",
+     "debtor"
+    ],
+    "fa": [
+     "مشتری",
+     "خریدار"
+    ]
+   },
+   "fields": [
+    "name",
+    "address",
+    "email",
+    "phone"
+   ],
+   "related": [
+    "Invoice"
+   ]
+  },
+  {
+   "name": "Supplier",
+   "definition": "A party we buy from.",
+   "aliases": {
+    "en": [
+     "creditor",
+     "seller",
+     "vendor"
+    ],
+    "fa": [
+     "تامین کننده",
+     "فروشنده"
+    ]
+   },
+   "fields": [
+    "name",
+    "address",
+    "email",
+    "phone"
+   ],
+   "related": [
+    "Bill"
+   ]
+  },
+  {
+   "name": "Item",
+   "definition": "A product or service that is bought or sold.",
+   "aliases": {
+    "en": [
+     "article",
+     "good",
+     "product",
+     "service",
+     "sku"
+    ],
+    "fa": [
+     "کالا",
+     "محصول",
+     "خدمت"
+    ]
+   },
+   "fields": [
+    "name",
+    "code",
+    "price",
+    "unit"
+   ],
+   "related": [
+    "InvoiceLine"
+   ]
+  },
+  {
+   "name": "Tax",
+   "definition": "A tax kind and its rate.",
+   "aliases": {
+    "en": [
+     "duty",
+     "levy",
+     "tax rate",
+     "vat"
+    ],
+    "fa": [
+     "مالیات",
+     "نرخ مالیات",
+     "عوارض"
+    ]
+   },
+   "fields": [
+    "name",
+    "rate",
+    "code"
+   ],
+   "related": [
+    "InvoiceLine"
+   ]
+  },
+  {
+   "name": "Payment",
+   "definition": "Money paid or received against a document.",
+   "aliases": {
+    "en": [
+     "receipt",
+     "remittance",
+     "settlement"
+    ],
+    "fa": [
+     "پرداخت",
+     "دریافت",
+     "وصول"
+    ]
+   },
+   "fields": [
+    "amount",
+    "date_paid",
+    "reference",
+    "method"
+   ],
+   "related": [
+    "Invoice",
+    "Bill"
+   ]
+  },
+  {
+   "name": "FiscalYear",
+   "definition": "The yearly accounting period.",
+   "aliases": {
+    "en": [
+     "accounting period",
+     "financial year",
+     "fiscal period",
+     "tax period"
+    ],
+    "fa": [
+     "سال مالی",
+     "دوره مالی"
+    ]
+   },
+   "fields": [
+    "start",
+    "end",
+    "name",
+    "closed"
+   ],
+   "related": [
+    "Ledger"
+   ]
+  },
+  {
+   "name": "BankStatement",
+   "definition": "An imported bank statement and its lines.",
+   "aliases": {
+    "en": [
+     "bank feed",
+     "bank import",
+     "bank line",
+     "csv import",
+     "statement import",
+     "statement line"
+    ],
+    "fa": [
+     "صورت حساب بانکی",
+     "گردش بانکی"
+    ]
+   },
+   "fields": [
+    "date",
+    "amount",
+    "description",
+    "bank_account"
+   ],
+   "related": [
+    "Account",
+    "Payment"
+   ]
+  },
+  {
+   "name": "Organization",
+   "definition": "The company that keeps the books.",
+   "aliases": {
+    "en": [
+     "business",
+     "company",
+     "firm",
+     "tenant"
+    ],
+    "fa": [
+     "شرکت",
+     "سازمان",
+     "کسب و کار"
+    ]
+   },
+   "fields": [
+    "name",
+    "legal_name",
+    "owner",
+    "members"
+   ],
+   "related": [
+    "Account"
+   ]
+  },
+  {
+   "name": "Employee",
+   "definition": "A person on the payroll.",
+   "aliases": {
+    "en": [
+     "payroll person",
+     "staff",
+     "worker"
+    ],
+    "fa": [
+     "کارمند",
+     "پرسنل"
+    ]
+   },
+   "fields": [
+    "first_name",
+    "last_name",
+    "salary"
+   ],
+   "related": [
+    "Organization"
+   ]
+  }
+ ]
+}

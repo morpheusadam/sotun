@@ -323,3 +323,6 @@ Push is a channel plus a device registry, not an SDK. Migration 0160 `sotun.push
 
 ## D-K2b-1 (2026-12-16)
 Keep release profile (thin LTO, 4 CGUs, strip, unwind). Variant opt-level 2 + 16 CGUs measured 6.9% bigger and 5.5% slower. 9 unused deps removed. Check script `scripts/check-all.sh` added.
+
+## D-F5-1 (2026-12-16): vocabulary packs are JSON, mapper is score-based
+Packs are JSON files (no new dependency; serde_json is already in the crate). Seeds are embedded and copied next to fusion.db; approvals rewrite the live pack file atomically, so learning survives and crosses repos. Mapped at confidence >= 0.75, else a proposal. fusion.db migration 2 adds the `proposal` table. Persian synonyms are stored as normalised word lists. See `docs/fusion/VOCAB.md`.

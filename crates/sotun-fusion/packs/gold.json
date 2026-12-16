@@ -1,0 +1,179 @@
+{
+ "domain": "gold",
+ "version": 1,
+ "concepts": [
+  {
+   "name": "GoldItem",
+   "definition": "A piece of gold that is stocked or sold.",
+   "aliases": {
+    "en": [
+     "bar",
+     "gold article",
+     "gold product",
+     "jewellery",
+     "jewelry",
+     "ornament"
+    ],
+    "fa": [
+     "جنس طلا",
+     "طلا",
+     "زیورآلات",
+     "شمش"
+    ]
+   },
+   "fields": [
+    "name",
+    "weight",
+    "karat",
+    "code"
+   ],
+   "related": [
+    "Karat",
+    "Weight"
+   ]
+  },
+  {
+   "name": "Karat",
+   "definition": "The purity of gold.",
+   "aliases": {
+    "en": [
+     "ayar",
+     "carat",
+     "fineness",
+     "purity"
+    ],
+    "fa": [
+     "عیار"
+    ]
+   },
+   "fields": [
+    "value",
+    "name"
+   ],
+   "related": [
+    "GoldItem"
+   ]
+  },
+  {
+   "name": "Weight",
+   "definition": "A weight of gold in a unit.",
+   "aliases": {
+    "en": [
+     "gram",
+     "mass",
+     "mithqal"
+    ],
+    "fa": [
+     "وزن",
+     "گرم",
+     "مثقال"
+    ]
+   },
+   "fields": [
+    "value",
+    "unit"
+   ],
+   "related": [
+    "GoldItem"
+   ]
+  },
+  {
+   "name": "GoldPrice",
+   "definition": "The market price of gold per unit.",
+   "aliases": {
+    "en": [
+     "gold rate",
+     "quote",
+     "rate",
+     "spot price"
+    ],
+    "fa": [
+     "قیمت طلا",
+     "نرخ طلا"
+    ]
+   },
+   "fields": [
+    "price",
+    "date",
+    "karat",
+    "unit"
+   ],
+   "related": [
+    "Karat"
+   ]
+  },
+  {
+   "name": "MakingCharge",
+   "definition": "The labour charge added to the gold value.",
+   "aliases": {
+    "en": [
+     "craftsmanship",
+     "labor",
+     "labour",
+     "ojrat",
+     "wage"
+    ],
+    "fa": [
+     "اجرت",
+     "دستمزد ساخت"
+    ]
+   },
+   "fields": [
+    "percent",
+    "amount"
+   ],
+   "related": [
+    "GoldItem"
+   ]
+  },
+  {
+   "name": "Melt",
+   "definition": "Melted or scrap gold taken in.",
+   "aliases": {
+    "en": [
+     "ab shode",
+     "old gold",
+     "refine",
+     "scrap",
+     "smelt"
+    ],
+    "fa": [
+     "آب شده",
+     "ذوب"
+    ]
+   },
+   "fields": [
+    "weight",
+    "karat",
+    "purity"
+   ],
+   "related": [
+    "GoldItem"
+   ]
+  },
+  {
+   "name": "Coin",
+   "definition": "A gold coin.",
+   "aliases": {
+    "en": [
+     "bahar azadi",
+     "coin item",
+     "emami",
+     "sekke"
+    ],
+    "fa": [
+     "سکه",
+     "بهار آزادی"
+    ]
+   },
+   "fields": [
+    "name",
+    "weight",
+    "year"
+   ],
+   "related": [
+    "GoldItem"
+   ]
+  }
+ ]
+}

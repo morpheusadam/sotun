@@ -1,0 +1,143 @@
+{
+ "domain": "trading",
+ "version": 1,
+ "concepts": [
+  {
+   "name": "Asset",
+   "definition": "Something that is traded.",
+   "aliases": {
+    "en": [
+     "coin",
+     "instrument",
+     "pair",
+     "security",
+     "symbol",
+     "ticker"
+    ],
+    "fa": [
+     "دارایی",
+     "نماد",
+     "ابزار مالی"
+    ]
+   },
+   "fields": [
+    "symbol",
+    "name",
+    "exchange",
+    "currency"
+   ],
+   "related": [
+    "Order",
+    "Position"
+   ]
+  },
+  {
+   "name": "Signal",
+   "definition": "A recommendation to buy or sell.",
+   "aliases": {
+    "en": [
+     "alert",
+     "decision",
+     "indicator",
+     "recommendation",
+     "strategy signal"
+    ],
+    "fa": [
+     "سیگنال",
+     "هشدار"
+    ]
+   },
+   "fields": [
+    "asset",
+    "side",
+    "confidence",
+    "time"
+   ],
+   "related": [
+    "Asset",
+    "Order"
+   ]
+  },
+  {
+   "name": "Position",
+   "definition": "An open holding in an asset.",
+   "aliases": {
+    "en": [
+     "exposure",
+     "holding",
+     "open trade",
+     "trade"
+    ],
+    "fa": [
+     "پوزیشن",
+     "موقعیت"
+    ]
+   },
+   "fields": [
+    "asset",
+    "size",
+    "entry_price",
+    "pnl",
+    "side"
+   ],
+   "related": [
+    "Asset",
+    "Order",
+    "Portfolio"
+   ]
+  },
+  {
+   "name": "Order",
+   "definition": "A request to buy or sell.",
+   "aliases": {
+    "en": [
+     "execution",
+     "fill",
+     "limit order",
+     "market order",
+     "trade order"
+    ],
+    "fa": [
+     "سفارش",
+     "دستور خرید"
+    ]
+   },
+   "fields": [
+    "asset",
+    "side",
+    "amount",
+    "price",
+    "status",
+    "type"
+   ],
+   "related": [
+    "Asset",
+    "Position"
+   ]
+  },
+  {
+   "name": "Portfolio",
+   "definition": "The whole set of positions of one owner.",
+   "aliases": {
+    "en": [
+     "balance",
+     "fund",
+     "wallet"
+    ],
+    "fa": [
+     "سبد",
+     "پورتفوی",
+     "کیف پول"
+    ]
+   },
+   "fields": [
+    "name",
+    "balance",
+    "currency"
+   ],
+   "related": [
+    "Position"
+   ]
+  }
+ ]
+}
