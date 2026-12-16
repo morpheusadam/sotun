@@ -304,22 +304,27 @@ fn matches(r: &Rule, p: &Principal, capability: &str, door: Door) -> bool {
 }
 
 /// Segment-wise match; `*` matches one segment, a trailing `*` matches the rest.
+/// Allocation-free: walks both strings segment by segment (O(segments), no Vec).
 pub fn pattern_match(pattern: &str, id: &str) -> bool {
     if pattern == "*" {
         return true;
     }
-    let pat: Vec<&str> = pattern.split('.').collect();
-    let seg: Vec<&str> = id.split('.').collect();
-    for (i, p) in pat.iter().enumerate() {
-        if *p == "*" && i == pat.len() - 1 {
-            return seg.len() >= pat.len();
-        }
-        match seg.get(i) {
-            Some(s) if *p == "*" || p == s => {}
+    let mut pat = pattern.split('.');
+    let mut seg = id.split('.');
+    loop {
+        match (pat.next(), seg.next()) {
+            (None, None) => return true,
+            (Some("*"), Some(_)) => {
+                // a trailing `*` matches the rest
+                let mut rest = pat.clone();
+                if rest.next().is_none() {
+                    return true;
+                }
+            }
+            (Some(p), Some(s)) if p == s => {}
             _ => return false,
         }
     }
-    pat.len() == seg.len()
 }
 
 impl Authorizer for PolicySet {

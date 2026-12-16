@@ -347,10 +347,10 @@ impl KernelBuilder {
     pub fn build(self) -> Result<Kernel> {
         let mut state = BuildState::default();
         let manifests: Vec<Manifest> = self.plugins.iter().map(|p| p.manifest()).collect();
-        let ids: Vec<&str> = manifests.iter().map(|m| m.id.as_str()).collect();
+        let ids: std::collections::HashSet<&str> = manifests.iter().map(|m| m.id.as_str()).collect();
         for m in &manifests {
             for d in &m.depends_on {
-                if !ids.contains(&d.as_str()) {
+                if !ids.contains(d.as_str()) {
                     state.errors.push(
                         FieldError::new(
                             format!("/plugins/{}/depends_on", m.id),

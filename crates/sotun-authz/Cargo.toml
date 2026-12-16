@@ -16,3 +16,7 @@ serde_yaml.workspace = true
 
 [dev-dependencies]
 uuid.workspace = true
+
+[[bench]]
+name = "pattern"
+harness = false
