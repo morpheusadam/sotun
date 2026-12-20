@@ -28,6 +28,7 @@ sotun-wasm.workspace = true
 sotun-files.workspace = true
 axum.workspace = true
 sha2.workspace = true
+base64.workspace = true
 tower.workspace = true
 tower-http.workspace = true
 tokio.workspace = true

@@ -6,7 +6,13 @@ use serde_json::{Map, Value, json};
 use sotun_kernel::{CapKind, CapabilityDescriptor, Ctx, Kernel, Tier};
 use sotun_types::Door;
 
+use crate::limits::RateClass;
 use crate::rpc::{RpcError, page};
+
+/// JSON-RPC error code for a rate-limited call (mapped to HTTP 429 by the HTTP door).
+pub const RATE_LIMITED: i64 = -32029;
+/// Largest tool result text (about 25k tokens).
+const MAX_RESULT_BYTES: usize = 100_000;
 use crate::{McpServer, problem};
 
 /// Tool name for a capability id: `crm.lead.create` -> `crm__lead__create`.
@@ -80,12 +86,12 @@ fn tool_json(name: &str, c: &CapabilityDescriptor) -> Value {
         "inputSchema": object_schema(&c.input_schema),
         "annotations": {
             "title": c.title,
-            "readOnlyHint": c.kind == CapKind::Query,
+            "readOnlyHint": c.kind == CapKind::Query || c.tier == Tier::Read,
             "destructiveHint": c.kind == CapKind::Command && matches!(c.tier, Tier::Post | Tier::Admin),
             "idempotentHint": c.idempotent,
             "openWorldHint": false,
         },
-        "_meta": { "sotun/capability": c.id, "sotun/tier": c.tier, "sotun/tenant_scoped": c.tenant_scoped },
+        "_meta": { "sotun/capability": c.id, "sotun/tier": c.tier, "sotun/kind": c.kind, "sotun/tenant_scoped": c.tenant_scoped },
     });
     // MCP requires an outputSchema to describe an object.
     if c.output_schema.get("type").and_then(Value::as_str) == Some("object") {
@@ -103,7 +109,37 @@ impl McpServer {
             .iter()
             .filter_map(|(name, id)| self.kernel.describe(id).map(|c| tool_json(name, &c)))
             .collect();
-        let mut r = json!({ "tools": tools });
+        let mut r = json!({ "tools": tools, "ttlMs": 60000, "cacheScope": "principal" });
+        if let Some(n) = next {
+            r["nextCursor"] = json!(n);
+        }
+        Ok(r)
+    }
+
+    /// `tools/list` for one caller: a tool the caller can never run (no grant, not an admin, wrong
+    /// door) is not listed. Errors that depend on the call (tenant missing, bad input) keep it.
+    pub(crate) fn tools_list_for(
+        &self,
+        caller: &crate::Caller,
+        cursor: Option<usize>,
+    ) -> Result<Value, RpcError> {
+        let index = ToolIndex::build(&self.kernel);
+        let ctx = Ctx::new(&self.kernel, caller.principal.clone(), Door::Mcp);
+        let visible: Vec<(String, String)> = index
+            .entries
+            .iter()
+            .filter(|(_, id)| match self.kernel.check_access(&ctx, id) {
+                Ok(_) => true,
+                Err(e) => !matches!(e.status, 401 | 403),
+            })
+            .cloned()
+            .collect();
+        let (slice, next) = page(&visible, cursor)?;
+        let tools: Vec<Value> = slice
+            .iter()
+            .filter_map(|(name, id)| self.kernel.describe(id).map(|c| tool_json(name, &c)))
+            .collect();
+        let mut r = json!({ "tools": tools, "ttlMs": 60000, "cacheScope": "principal" });
         if let Some(n) = next {
             r["nextCursor"] = json!(n);
         }
@@ -135,14 +171,33 @@ impl McpServer {
             .and_then(Value::as_str)
             .map(str::to_string)
             .or_else(|| caller.idempotency_key.clone());
+        if let Some(c) = self.kernel.describe(id) {
+            let key = format!(
+                "{:?}/{:?}",
+                caller.principal.user_id, caller.principal.tenant_id
+            );
+            if let Err(secs) = self.limiter.check(&key, RateClass::of(&c)) {
+                return Err(RpcError::new(RATE_LIMITED, "rate limit exceeded")
+                    .data(json!({ "retry_after_secs": secs, "code": "rate_limited" })));
+            }
+        }
         let ctx =
             Ctx::new(&self.kernel, caller.principal.clone(), Door::Mcp).with_idempotency_key(idem);
         Ok(match self.kernel.execute(ctx, id, args).await {
             Ok(out) => {
-                let text = serde_json::to_string(&out).unwrap_or_default();
+                let mut text = serde_json::to_string(&out).unwrap_or_default();
                 let mut r =
                     json!({ "content": [{ "type": "text", "text": text }], "isError": false });
-                if out.is_object() {
+                if text.len() > MAX_RESULT_BYTES {
+                    // Keep an agent's context small: cut the text, drop the structured copy.
+                    let mut cut = MAX_RESULT_BYTES;
+                    while !text.is_char_boundary(cut) {
+                        cut -= 1;
+                    }
+                    text.truncate(cut);
+                    r = json!({ "content": [{ "type": "text", "text": text }], "isError": false,
+                        "_meta": { "truncated": true, "next_cursor": out.get("next_cursor").cloned().unwrap_or(Value::Null) } });
+                } else if out.is_object() {
                     r["structuredContent"] = out;
                 }
                 r

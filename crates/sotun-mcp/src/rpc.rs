@@ -137,11 +137,14 @@ impl McpServer {
             _ => return Err(RpcError::invalid_params("`params` must be an object")),
         };
         match method {
-            "initialize" => Ok(initialize(&p)),
+            "initialize" => Ok(self.initialize(&p)),
+            "server/discover" => Ok(self.discover()),
             "ping" => Ok(json!({})),
-            "tools/list" => self.tools_list_page(cursor(&p)?),
+            "tools/list" => self.tools_list_for(caller, cursor(&p)?),
             "tools/call" => self.tools_call(caller, p).await,
             "resources/list" => self.resources_list(cursor(&p)?),
+            "prompts/list" => Ok(self.prompts_list()),
+            "prompts/get" => self.prompts_get(caller, &p),
             "resources/templates/list" => Ok(self.resource_templates()),
             "resources/read" => self.resources_read(caller, &p),
             _ => Err(RpcError::new(-32601, format!("method not found: {method}"))),
@@ -160,25 +163,46 @@ fn cursor(p: &Map<String, Value>) -> Result<Option<usize>, RpcError> {
     }
 }
 
-fn initialize(p: &Map<String, Value>) -> Value {
-    let asked = p
-        .get("protocolVersion")
-        .and_then(Value::as_str)
-        .unwrap_or(LATEST_PROTOCOL);
-    let version = if SUPPORTED_PROTOCOLS.contains(&asked) {
-        asked
-    } else {
-        LATEST_PROTOCOL
-    };
-    json!({
-        "protocolVersion": version,
-        "capabilities": {
+impl McpServer {
+    fn capabilities_json(&self) -> Value {
+        let mut c = json!({
             "tools": { "listChanged": false },
             "resources": { "subscribe": false, "listChanged": false },
-        },
-        "serverInfo": { "name": "sotun", "title": "Sotun", "version": env!("CARGO_PKG_VERSION") },
-        "instructions": INSTRUCTIONS,
-    })
+        });
+        if self.has_prompts() {
+            c["prompts"] = json!({ "listChanged": false });
+        }
+        c
+    }
+
+    fn initialize(&self, p: &Map<String, Value>) -> Value {
+        let asked = p
+            .get("protocolVersion")
+            .and_then(Value::as_str)
+            .unwrap_or(LATEST_PROTOCOL);
+        let version = if SUPPORTED_PROTOCOLS.contains(&asked) {
+            asked
+        } else {
+            LATEST_PROTOCOL
+        };
+        json!({
+            "protocolVersion": version,
+            "capabilities": self.capabilities_json(),
+            "serverInfo": { "name": "sotun", "title": "Sotun", "version": env!("CARGO_PKG_VERSION") },
+            "instructions": INSTRUCTIONS,
+        })
+    }
+
+    /// `server/discover` (2026-07-28): what this server speaks, without a session.
+    fn discover(&self) -> Value {
+        json!({
+            "supportedVersions": SUPPORTED_PROTOCOLS,
+            "capabilities": self.capabilities_json(),
+            "serverInfo": { "name": "sotun", "title": "Sotun", "version": env!("CARGO_PKG_VERSION") },
+            "instructions": INSTRUCTIONS,
+            "_meta": { "sotun/tools": self.tool_count() },
+        })
+    }
 }
 
 /// Page size shared by the list methods.

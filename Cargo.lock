@@ -3116,6 +3116,7 @@ dependencies = [
  "sotun-types",
  "tokio",
  "tracing",
+ "uuid",
 ]
 
 [[package]]

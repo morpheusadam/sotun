@@ -18,6 +18,8 @@
 //! - `resources/*` -> app definitions (`sotun://apps/crm/models/lead`), the capability catalog
 //!   (`sotun://capabilities`) and the agent guide (`sotun://docs/agent-guide`).
 
+mod extras;
+mod limits;
 mod resources;
 mod rpc;
 mod stdio;
@@ -27,16 +29,25 @@ use serde_json::{Value, json};
 use sotun_kernel::Kernel;
 use sotun_types::{Error, Principal};
 
+pub use extras::{ExtraPrompt, ExtraResource, McpExtras};
+pub use limits::{RateClass, RateLimiter, RateLimits};
 pub use resources::AppCatalog;
 pub use rpc::RpcError;
 pub use stdio::{serve_io, serve_stdio};
 pub use tools::McpAliases;
+pub use tools::RATE_LIMITED;
 pub use tools::{capability_id, tool_name};
 
 /// Newest MCP revision this server speaks.
-pub const LATEST_PROTOCOL: &str = "2025-11-25";
+pub const LATEST_PROTOCOL: &str = "2026-07-28";
 /// Revisions it accepts from a client (the client's choice is echoed when listed here).
-pub const SUPPORTED_PROTOCOLS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+pub const SUPPORTED_PROTOCOLS: [&str; 5] = [
+    "2026-07-28",
+    "2025-11-25",
+    "2025-06-18",
+    "2025-03-26",
+    "2024-11-05",
+];
 
 /// Who is calling: built by a door from a verified credential, never from the JSON-RPC message.
 #[derive(Debug, Clone)]
@@ -60,11 +71,17 @@ impl Caller {
 #[derive(Clone)]
 pub struct McpServer {
     kernel: Kernel,
+    limiter: RateLimiter,
 }
 
 impl McpServer {
     pub fn new(kernel: Kernel) -> Self {
-        Self { kernel }
+        Self::with_limits(kernel, RateLimiter::default())
+    }
+
+    /// A server with its own rate limiter (tests inject a clock).
+    pub fn with_limits(kernel: Kernel, limiter: RateLimiter) -> Self {
+        Self { kernel, limiter }
     }
 
     pub fn kernel(&self) -> &Kernel {

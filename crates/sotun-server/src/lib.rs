@@ -40,6 +40,7 @@ pub mod mcp_http;
 mod members;
 pub mod meta;
 mod notify_caps;
+pub mod oauth;
 pub mod openapi;
 pub mod rest;
 pub mod sync;
@@ -406,6 +407,7 @@ pub fn router_with_web(state: AppState, limits: Limits, web: &Path) -> Router {
         .merge(sync::router())
         .merge(rest::router())
         .merge(mcp_http::router())
+        .merge(oauth::router())
         .layer(tower_http::timeout::TimeoutLayer::with_status_code(
             axum::http::StatusCode::REQUEST_TIMEOUT,
             std::time::Duration::from_secs(limits.request_timeout_secs),

@@ -64,6 +64,7 @@ impl McpServer {
                 "text/markdown",
             ),
         ];
+        all.extend(self.extra_resources_json());
         for app in &cat.0 {
             all.push(res(
                 &format!("sotun://apps/{}", app.app),
@@ -81,7 +82,7 @@ impl McpServer {
             }
         }
         let (slice, next) = page(&all, cursor)?;
-        let mut r = json!({ "resources": slice });
+        let mut r = json!({ "resources": slice, "ttlMs": 60000, "cacheScope": "principal" });
         if let Some(n) = next {
             r["nextCursor"] = json!(n);
         }
@@ -113,6 +114,9 @@ impl McpServer {
         let not_found = || {
             RpcError::new(-32002, format!("resource not found: {uri}")).data(json!({ "uri": uri }))
         };
+        if let Some((m, t)) = self.extra_resource_text(uri) {
+            return Ok(json!({ "contents": [{ "uri": uri, "mimeType": m, "text": t }] }));
+        }
         let path = uri.strip_prefix("sotun://").ok_or_else(not_found)?;
         let parts: Vec<&str> = path.split('/').collect();
         let cat = self.catalog();
@@ -152,7 +156,12 @@ impl McpServer {
                 )
             }
             ["docs", "agent-guide"] => ("text/markdown", Ok(AGENT_GUIDE.to_string())),
-            _ => return Err(not_found()),
+            _ => match self.extra_resource_text(uri) {
+                Some((m, t)) => {
+                    return Ok(json!({ "contents": [{ "uri": uri, "mimeType": m, "text": t }] }));
+                }
+                None => return Err(not_found()),
+            },
         };
         let text =
             text.map_err(|e| RpcError::new(-32603, format!("cannot render resource: {e}")))?;
