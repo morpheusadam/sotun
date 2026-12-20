@@ -238,3 +238,29 @@ async fn resources_and_prompt_are_present() {
     let bad = rpc(&s, &c, "prompts/get", json!({ "name": "enter" })).await;
     assert!(bad["error"].is_object());
 }
+
+#[tokio::test]
+async fn max_tier_hides_and_refuses_post_and_admin_tools() {
+    let s = server(RateLimiter::default()).with_max_tier(Tier::Draft);
+    let admin = caller(&["admin"]);
+    let r = rpc(&s, &admin, "tools/list", json!({})).await;
+    let names: Vec<String> = r["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap().to_string())
+        .collect();
+    assert!(names.contains(&"t__entry__draft".to_string()));
+    assert!(!names.contains(&"t__thing__purge".to_string()));
+    let call = rpc(
+        &s,
+        &admin,
+        "tools/call",
+        json!({"name":"t__thing__purge","arguments":{}}),
+    )
+    .await;
+    assert!(
+        call["error"].is_object(),
+        "Admin tool must be refused: {call}"
+    );
+}

@@ -26,7 +26,7 @@ mod stdio;
 mod tools;
 
 use serde_json::{Value, json};
-use sotun_kernel::Kernel;
+use sotun_kernel::{Kernel, Tier};
 use sotun_types::{Error, Principal};
 
 pub use extras::{ExtraPrompt, ExtraResource, McpExtras};
@@ -72,6 +72,8 @@ impl Caller {
 pub struct McpServer {
     kernel: Kernel,
     limiter: RateLimiter,
+    /// Highest tier this server lists and runs; `None` = no cap.
+    max_tier: Option<Tier>,
 }
 
 impl McpServer {
@@ -81,7 +83,18 @@ impl McpServer {
 
     /// A server with its own rate limiter (tests inject a clock).
     pub fn with_limits(kernel: Kernel, limiter: RateLimiter) -> Self {
-        Self { kernel, limiter }
+        Self {
+            kernel,
+            limiter,
+            max_tier: None,
+        }
+    }
+
+    /// Cap the tier of every tool this door lists or runs (an app that must never let an AI client
+    /// post or administer sets `Tier::Draft`). Tools above it are unknown to this door.
+    pub fn with_max_tier(mut self, tier: Tier) -> Self {
+        self.max_tier = Some(tier);
+        self
     }
 
     pub fn kernel(&self) -> &Kernel {
@@ -90,7 +103,7 @@ impl McpServer {
 
     /// Number of tools this server lists.
     pub fn tool_count(&self) -> usize {
-        tools::ToolIndex::build(&self.kernel).len()
+        tools::ToolIndex::build(&self.kernel, self.max_tier).len()
     }
 }
 

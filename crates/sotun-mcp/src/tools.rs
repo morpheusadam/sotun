@@ -39,10 +39,18 @@ pub(crate) struct ToolIndex {
 }
 
 impl ToolIndex {
-    pub(crate) fn build(kernel: &Kernel) -> Self {
+    pub(crate) fn build(kernel: &Kernel, max_tier: Option<Tier>) -> Self {
         let mut entries = vec![];
         let mut by_name = HashMap::new();
-        for c in kernel.capabilities_snapshot(Door::Mcp) {
+        let allowed = |t: Tier| match max_tier {
+            None => true,
+            Some(m) => rank(t) <= rank(m),
+        };
+        for c in kernel
+            .capabilities_snapshot(Door::Mcp)
+            .into_iter()
+            .filter(|c| allowed(c.tier))
+        {
             let name = tool_name(&c.id);
             if by_name.contains_key(&name) {
                 tracing::warn!(tool = %name, id = %c.id, "two capabilities map to the same MCP tool name; the second is skipped");
@@ -56,7 +64,7 @@ impl ToolIndex {
                 let exposed = kernel
                     .capabilities_snapshot(Door::Mcp)
                     .iter()
-                    .any(|c| &c.id == id);
+                    .any(|c| &c.id == id && allowed(c.tier));
                 if exposed && !by_name.contains_key(name) {
                     by_name.insert(name.clone(), id.clone());
                     entries.push((name.clone(), id.clone()));
@@ -67,6 +75,15 @@ impl ToolIndex {
     }
     pub(crate) fn len(&self) -> usize {
         self.entries.len()
+    }
+}
+
+fn rank(t: Tier) -> u8 {
+    match t {
+        Tier::Read => 0,
+        Tier::Draft => 1,
+        Tier::Post => 2,
+        Tier::Admin => 3,
     }
 }
 
@@ -103,7 +120,7 @@ fn tool_json(name: &str, c: &CapabilityDescriptor) -> Value {
 impl McpServer {
     pub(crate) fn tools_list_page(&self, cursor: Option<usize>) -> Result<Value, RpcError> {
         // Built per request: modules are loaded and unloaded while the server runs.
-        let index = ToolIndex::build(&self.kernel);
+        let index = ToolIndex::build(&self.kernel, self.max_tier);
         let (slice, next) = page(&index.entries, cursor)?;
         let tools: Vec<Value> = slice
             .iter()
@@ -123,7 +140,7 @@ impl McpServer {
         caller: &crate::Caller,
         cursor: Option<usize>,
     ) -> Result<Value, RpcError> {
-        let index = ToolIndex::build(&self.kernel);
+        let index = ToolIndex::build(&self.kernel, self.max_tier);
         let ctx = Ctx::new(&self.kernel, caller.principal.clone(), Door::Mcp);
         let visible: Vec<(String, String)> = index
             .entries
@@ -155,7 +172,7 @@ impl McpServer {
             .get("name")
             .and_then(Value::as_str)
             .ok_or_else(|| RpcError::invalid_params("`name` (tool name) is required"))?;
-        let index = ToolIndex::build(&self.kernel);
+        let index = ToolIndex::build(&self.kernel, self.max_tier);
         let id = index.by_name.get(name).ok_or_else(|| {
             RpcError::invalid_params(format!("unknown tool: {name}"))
                 .data(json!({ "hint": "list tools with tools/list" }))
