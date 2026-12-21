@@ -326,3 +326,5 @@ Keep release profile (thin LTO, 4 CGUs, strip, unwind). Variant opt-level 2 + 16
 
 ## D-F5-1 (2026-12-16): vocabulary packs are JSON, mapper is score-based
 Packs are JSON files (no new dependency; serde_json is already in the crate). Seeds are embedded and copied next to fusion.db; approvals rewrite the live pack file atomically, so learning survives and crosses repos. Mapped at confidence >= 0.75, else a proposal. fusion.db migration 2 adds the `proposal` table. Persian synonyms are stored as normalised word lists. See `docs/fusion/VOCAB.md`.
+## D-LLM-1 (2026-12-21): sotun-llm is a standalone crate with file-backed state
+No database dependency: cache, usage rows and the sent log are files under SOTUN_LLM_DATA (JSONL), so any app (including a small sidecar) can use it. The door is an axum router (POST /llm/{task}, always 200 with a source flag) and a check command; wiring into sotun check and the capability registry comes with the first app that needs it. Number guard is strict on purpose: every number in an answer must appear in the input (digits folded from Persian), with a per-task skip list (confidence).

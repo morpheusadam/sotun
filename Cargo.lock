@@ -3107,6 +3107,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "sotun-llm"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "jsonschema",
+ "reqwest",
+ "rustls",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "sha2 0.11.3",
+ "thiserror",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "sotun-mcp"
 version = "0.1.0"
 dependencies = [

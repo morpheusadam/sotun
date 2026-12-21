@@ -1,0 +1,19 @@
+app: kaveh
+task: rebalance_explain
+version: 1
+description: One-line explanation for a rebalance card.
+input:
+  change: {type: object}
+output_schema:
+  type: object
+  required: [line]
+  additionalProperties: false
+  properties:
+    line: {type: string, minLength: 1, maxLength: 160}
+prompt:
+  en: Explain the plan change in ONE short friendly line. Do not invent numbers.
+  fa: تغییر برنامه را در یک خط کوتاه و دوستانه توضیح بده. عدد جدید از خودت نساز.
+temperature: 0.2
+max_tokens: 120
+cache_ttl_days: 14
+fallback_output: {line: "برنامه بر اساس هفته‌ات کمی جابه‌جا شد."}

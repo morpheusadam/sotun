@@ -1,0 +1,37 @@
+app: kaveh
+task: food_parse
+version: 1
+description: Free Persian text about a meal to items with food ids from the provided table.
+input:
+  text: {type: string}
+  foods: {type: array}
+output_schema:
+  type: object
+  required: [items]
+  additionalProperties: false
+  properties:
+    items:
+      type: array
+      maxItems: 20
+      items:
+        type: object
+        required: [food_id, confidence]
+        additionalProperties: false
+        properties:
+          food_id: {type: string}
+          quantity: {type: [number, "null"]}
+          unit: {type: [string, "null"]}
+          confidence: {type: number, minimum: 0, maximum: 1}
+prompt:
+  en: >-
+    Map the user's meal text to items of the provided foods table. Use only food ids that exist in
+    the table. Write quantity only if a number appears in the text, else null. Never give calories.
+    Set confidence from 0 to 1.
+  fa: >-
+    متن غذای کاربر را به آیتم‌های جدول غذاهای ورودی نگاشت کن. فقط شناسه‌هایی که در جدول هست.
+    مقدار را فقط وقتی بنویس که عدد در متن باشد، وگرنه null. کالری ننویس. confidence بین ۰ و ۱.
+temperature: 0.2
+max_tokens: 400
+cache_ttl_days: 30
+number_guard_skip: [confidence]
+fallback_output: {items: []}
