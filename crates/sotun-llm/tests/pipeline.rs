@@ -91,7 +91,7 @@ fn fixtures() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/llm")
 }
 
-fn cfg(base: &str, data: &PathBuf, extra: &[(&str, &str)]) -> Config {
+fn cfg(base: &str, data: &std::path::Path, extra: &[(&str, &str)]) -> Config {
     let mut env: HashMap<String, String> = [
         ("SOTUN_LLM_PROVIDERS", "groq,openrouter".to_string()),
         ("GROQ_API_KEY", "k1".into()),
