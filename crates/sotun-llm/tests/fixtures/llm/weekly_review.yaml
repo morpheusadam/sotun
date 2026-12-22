@@ -1,0 +1,30 @@
+app: kaveh
+task: weekly_review
+version: 1
+description: Weekly aggregates to a short Persian summary plus "why" lines.
+input:
+  week: {type: string}
+  aggregates: {type: object}
+output_schema:
+  type: object
+  required: [summary, why]
+  additionalProperties: false
+  properties:
+    summary: {type: string, minLength: 1, maxLength: 400}
+    why:
+      type: array
+      maxItems: 4
+      items: {type: string, maxLength: 200}
+prompt:
+  en: >-
+    Write a short, kind weekly review from the aggregates. No guilt, no body shaming. Give 2 to 4
+    "why" lines that point to numbers in the input. Use only numbers from the input.
+  fa: >-
+    از روی داده‌های تجمیعی یک مرور هفتگی کوتاه و مهربان بنویس. بدون سرزنش و بدون تحقیر بدن.
+    دو تا چهار خط «چرا» بنویس که به عددهای ورودی اشاره کنند. فقط از عددهای ورودی استفاده کن.
+temperature: 0.2
+max_tokens: 500
+cache_ttl_days: 7
+fallback_output:
+  summary: "مرور هفته در دسترس نیست؛ عددهای هفته را در صفحه پیشرفت ببین."
+  why: []

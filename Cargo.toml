@@ -86,6 +86,7 @@ sotun-dev = { path = "crates/sotun-dev" }
 sotun-cli = { path = "crates/sotun-cli" }
 sotun-wasm = { path = "crates/sotun-wasm" }
 sotun-fusion = { path = "crates/sotun-fusion" }
+sotun-llm = { path = "crates/sotun-llm" }
 
 # argon2id is unusably slow unoptimised; dev builds hash in milliseconds with this.
 [profile.dev.package.argon2]

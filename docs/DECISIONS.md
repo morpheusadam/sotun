@@ -336,3 +336,5 @@ sotun.signup_defaults is global, so the two tests that insert a row run exclusiv
 `member_guard` (files, 14 Dec) limited every non-admin to photos, which rejected GIFs and videos from the portal runner (`sotun.runner`, a trusted worker role granted `files.file.upload` by portal policies). Admins and `sotun.runner` are exempt; customers and guests stay limited.
 
 - D-K3-3 revised: files upload() = trusted app code (no member limits); upload_guarded() + staged HTTP keep member_guard.
+## D-LLM-1 (2026-12-21): sotun-llm is a standalone crate with file-backed state
+No database dependency: cache, usage rows and the sent log are files under SOTUN_LLM_DATA (JSONL), so any app (including a small sidecar) can use it. The door is an axum router (POST /llm/{task}, always 200 with a source flag) and a check command; wiring into sotun check and the capability registry comes with the first app that needs it. Number guard is strict on purpose: every number in an answer must appear in the input (digits folded from Persian), with a per-task skip list (confidence).

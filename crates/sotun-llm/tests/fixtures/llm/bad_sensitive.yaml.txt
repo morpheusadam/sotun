@@ -1,0 +1,9 @@
+app: kaveh
+task: bad_sensitive
+input:
+  weight_kg: {type: number, sensitive: true}
+  note: {type: string, bind: profile.injury_notes}
+output_schema: {type: object}
+prompt: {en: x, fa: y}
+max_tokens: 50
+fallback_output: {}
