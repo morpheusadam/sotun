@@ -79,3 +79,15 @@ English: [docs/README.md](docs/README.md). Persian: [docs/fa/README.md](docs/fa/
 | `docs/` | documentation, decisions, roadmap |
 
 Read [AGENTS.md](AGENTS.md) before changing code. Licence: MIT or Apache-2.0, see [LICENSE](LICENSE).
+
+<!-- jala:footer:start -->
+---
+
+### Connect & support
+
+- Website: [bineret.com](https://bineret.com)
+- Telegram: [@Bineretweb](https://t.me/Bineretweb)
+- GitHub: [@morpheusadam](https://github.com/morpheusadam)
+
+If this project is useful to you, a star helps other people find it.
+<!-- jala:footer:end -->
