@@ -1,0 +1,356 @@
+/* WPyar design tokens: Liquid Glass (source of truth: WPyar/Plan/Design-Direction.md section 2).
+   Rules: only tokens in feature code, logical properties only (RTL safe), no raw hex outside this file.
+   Theme switches: prefers-color-scheme, or <html data-theme="light|dark">.
+   Accessibility switches: prefers-reduced-transparency / prefers-reduced-motion, or <html data-transparency="reduce"> / <html data-motion="reduce">. */
+
+/* ---------- Fonts (bundled, OFL; see fonts/*-OFL.txt) ---------- */
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("fonts/Inter-Variable-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("fonts/Inter-Variable-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "Estedad";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("fonts/Estedad-Variable-arabic.woff2") format("woff2");
+  unicode-range: U+0600-06FF, U+0750-077F, U+FB50-FDFF, U+FE70-FEFF, U+200C-200F, U+060C, U+061B, U+061F;
+}
+@font-face {
+  font-family: "Vazirmatn";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("fonts/Vazirmatn-Variable-arabic.woff2") format("woff2");
+  unicode-range: U+0600-06FF, U+0750-077F, U+0870-088E, U+0890-0891, U+0898-08E1, U+08E3-08FF, U+200C-200E, U+2010-2011, U+204F, U+2E41, U+FB50-FDFF, U+FE70-FE74, U+FE76-FEFC;
+}
+@font-face {
+  font-family: "Vazirmatn";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("fonts/Vazirmatn-Variable-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/* ---------- Theme-independent tokens ---------- */
+:root {
+  /* Type: iOS = SF (system), Android = Inter (bundled), fa = Estedad (bundled, Vazirmatn fallback) */
+  --wy-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Vazirmatn", system-ui, "Segoe UI", Roboto, sans-serif;
+  --wy-font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Vazirmatn", system-ui, "Segoe UI", Roboto, sans-serif;
+  --wy-font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+
+  /* iOS type scale in rem (1rem = 16px, scales with system font size / dynamic type) */
+  --wy-fs-large-title: 2.125rem; /* 34 */
+  --wy-lh-large-title: 1.2058;   /* 41 */
+  --wy-fs-title1: 1.75rem;       /* 28 */
+  --wy-lh-title1: 1.2143;        /* 34 */
+  --wy-fs-title2: 1.375rem;      /* 22 */
+  --wy-lh-title2: 1.2727;        /* 28 */
+  --wy-fs-title3: 1.25rem;       /* 20 */
+  --wy-lh-title3: 1.25;          /* 25 */
+  --wy-fs-headline: 1.0625rem;   /* 17 semibold */
+  --wy-fs-body: 1.0625rem;       /* 17 */
+  --wy-lh-body: 1.2941;          /* 22 */
+  --wy-fs-callout: 1rem;         /* 16 */
+  --wy-lh-callout: 1.3125;       /* 21 */
+  --wy-fs-subhead: 0.9375rem;    /* 15 */
+  --wy-lh-subhead: 1.3333;       /* 20 */
+  --wy-fs-footnote: 0.8125rem;   /* 13 */
+  --wy-lh-footnote: 1.3846;      /* 18 */
+  --wy-fs-caption: 0.75rem;      /* 12, minimum allowed */
+  --wy-lh-caption: 1.3333;       /* 16 */
+  --wy-fw-regular: 400;
+  --wy-fw-medium: 500;
+  --wy-fw-semibold: 600;
+  --wy-fw-bold: 700;
+
+  /* Radius */
+  --wy-r-card: 20px;
+  --wy-r-tile: 18px;
+  --wy-r-control: 14px;
+  --wy-r-pill: 999px;
+
+  /* Spacing (4/8/12/16/20/24/32) */
+  --wy-s-1: 4px;
+  --wy-s-2: 8px;
+  --wy-s-3: 12px;
+  --wy-s-4: 16px;
+  --wy-s-5: 20px;
+  --wy-s-6: 24px;
+  --wy-s-7: 32px;
+
+  /* Touch target: >= 44pt, gaps 8pt */
+  --wy-touch: 44px;
+  --wy-gap: 8px;
+
+  /* Safe areas (the gallery frame overrides these to simulate a notch + home indicator) */
+  --wy-safe-top: env(safe-area-inset-top, 0px);
+  --wy-safe-bottom: env(safe-area-inset-bottom, 0px);
+  --wy-safe-start: env(safe-area-inset-left, 0px);
+  --wy-safe-end: env(safe-area-inset-right, 0px);
+  --wy-page-pad: 20px;
+  --wy-tabbar-h: 64px;
+
+  /* Glass recipe */
+  --wy-blur: 0px;
+  --wy-saturate: 1;
+
+  /* Motion: iOS springs (response .35 to .5, damping .8 to .9). Fallback = iOS-like ease-out curve. */
+  --wy-ease: cubic-bezier(0.32, 0.72, 0, 1);
+  --wy-ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --wy-dur-press: 120ms;
+  --wy-dur-enter: 450ms;
+  --wy-dur-exit: 280ms;  /* exit faster than enter */
+  --wy-press-scale: 0.97;
+  --wy-skeleton-anim: wy-shimmer 1.6s linear infinite;
+}
+@supports (transition-timing-function: linear(0, 1)) {
+  :root {
+    /* spring, response ~0.45, damping ~0.85 (slight overshoot) */
+    --wy-ease-spring: linear(0, 0.006, 0.024 2.2%, 0.098 5%, 0.289 9%, 0.558 13.5%, 0.8 17.5%, 0.958 21.5%, 1.04 25.5%, 1.062 29%, 1.05 33%, 1.022 38%, 1.004 44%, 0.997 51%, 1 62%, 1);
+    --wy-ease: var(--wy-ease-spring);
+  }
+}
+
+/* ---------- Light (default) ---------- */
+:root {
+  color-scheme: light;
+
+  /* Background: static gradient + 2 very soft blobs */
+  --wy-bg-from: #EEF7F6;
+  --wy-bg-mid: #EEF7F6;
+  --wy-bg-to: #EEF7F6;
+  --wy-bg: #EEF7F6;
+  --wy-blob-a: transparent;
+  --wy-blob-b: transparent;
+
+  /* Glass surface */
+  --wy-glass-fill: #FFFFFF;       /* chrome that blurs scrolling content: tab bar, nav bar, sheets (fill is raised by --wy-chrome-fill) */
+  --wy-glass-fill-card: #FFFFFF;  /* cards over the static gradient: pre-tinted, no real blur; raised from 22% so secondary text reaches 4.5:1 */
+  --wy-chrome-fill: #FFFFFF;
+  --wy-glass-border: #D6E6E4;
+  --wy-glass-highlight: transparent;
+  --wy-glass-shadow: 0 2px 10px rgba(8,122,115,.08);
+  --wy-solid: #FFFFFF;           /* reduce-transparency fallback */
+  --wy-solid-2: #E6F4F3;         /* inset tiles / pressed */
+  --wy-scrim: rgba(0,0,0,.40);
+  --wy-sep: #D6E6E4;
+  --wy-fill-inset: #E6F4F3;  /* inner tile on a glass card */
+
+  /* Text */
+  --wy-text: #1B2B3A;
+  --wy-text-2: #44566A;
+  --wy-text-on-dark: #f5f5fa;
+  --wy-text-3: #5B6B7A;          /* placeholder / disabled-ish, 3:1 UI minimum */
+
+  /* Accents (data + status) */
+  --wy-teal: #087A73;
+  --wy-mint: #157347;
+  --wy-coral: #E4572E;
+  --wy-amber: #F5B700;
+  --wy-blue: #1E7FC8;
+  --wy-violet: #7B3FC4;
+  --wy-success: #157347;
+  --wy-warning: #F5B700;
+  --wy-danger: #C62F3B;
+  /* readable text variants of the status colours (>= 4.5:1 on glass) */
+  --wy-success-text: #157347;
+  --wy-warning-text: #8A5A00;
+  --wy-danger-text: #B3222E;
+  --wy-info-text: #066560;
+  --wy-success-bg: #E1F3E8;
+  --wy-warning-bg: #FFF1CC;
+  --wy-danger-bg: #FBE4E6;
+  --wy-info-bg: #E6F4F3;
+  --wy-neutral-bg: #E5EAEF;
+
+  /* Brand accent (user selectable in Settings: override --wy-brand + --wy-brand-2 + --wy-on-brand) */
+  --wy-brand: #087A73;           /* white text 6.4:1 */
+  --wy-brand-2: #087A73;
+  --wy-on-brand: #FFFFFF;
+  --wy-brand-tint: #E6F4F3;
+  --wy-badge-bg: #C62F3B;        /* white text 5.9:1 */
+  --wy-badge-fg: #FFFFFF;
+  --wy-focus: #066560;
+
+  /* Chart */
+  --wy-chart-bar: #BFE3E0;
+  --wy-chart-bar-active: #087A73;
+  --wy-chart-grid: #D6E6E4;
+  --wy-ring-track: #D6E6E4;
+}
+
+/* ---------- Dark ---------- */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --wy-bg-from: #0E1C1D;
+    --wy-bg-mid: #0E1C1D;
+    --wy-bg-to: #0E1C1D;
+    --wy-blob-a: transparent;
+    --wy-blob-b: transparent;
+    --wy-glass-fill: #162B2C;
+    --wy-glass-fill-card: #162B2C;
+    --wy-chrome-fill: #162B2C;
+    --wy-glass-border: #244244;
+    --wy-glass-highlight: transparent;
+    --wy-glass-shadow: 0 2px 10px rgba(0,0,0,.35);
+    --wy-solid: #162B2C;
+    --wy-solid-2: #1D3637;
+    --wy-scrim: rgba(0,0,0,.60);
+    --wy-sep: #244244;
+    --wy-fill-inset: #1D3637;
+    --wy-text: #E8F2F1;
+    --wy-text-2: #B4C8C7;
+    --wy-text-3: #93AAA9;
+    --wy-success-text: #7FE0B2;
+    --wy-warning-text: #FFD04D;
+    --wy-danger-text: #FF9AA2;
+    --wy-info-text: #7FE0D8;
+    --wy-success-bg: #17382B;
+    --wy-warning-bg: #3A3012;
+    --wy-danger-bg: #3F1D21;
+    --wy-info-bg: #1D3637;
+    --wy-neutral-bg: #223B3C;
+    --wy-bg: #0F1D1D;
+  --wy-brand: #3CC4BB;
+    --wy-brand-2: #3CC4BB;
+    --wy-on-brand: #06201F;
+    --wy-brand-tint: #1D3637;
+    --wy-badge-bg: #FF7A84;
+    --wy-badge-fg: #1A0508;
+    --wy-focus: #7FE0D8;
+    --wy-chart-bar: #2A5A57;
+    --wy-chart-bar-active: #3CC4BB;
+    --wy-chart-grid: #244244;
+    --wy-ring-track: #244244;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --wy-bg-from: #0E1C1D;
+  --wy-bg-mid: #0E1C1D;
+  --wy-bg-to: #0E1C1D;
+  --wy-blob-a: transparent;
+  --wy-blob-b: transparent;
+  --wy-glass-fill: #162B2C;
+  --wy-glass-fill-card: #162B2C;
+  --wy-chrome-fill: #162B2C;
+  --wy-glass-border: #244244;
+  --wy-glass-highlight: transparent;
+  --wy-glass-shadow: 0 2px 10px rgba(0,0,0,.35);
+  --wy-solid: #162B2C;
+  --wy-solid-2: #1D3637;
+  --wy-scrim: rgba(0,0,0,.60);
+  --wy-sep: #244244;
+  --wy-fill-inset: #1D3637;
+  --wy-text: #E8F2F1;
+  --wy-text-2: #B4C8C7;
+  --wy-text-3: #93AAA9;
+  --wy-success-text: #7FE0B2;
+  --wy-warning-text: #FFD04D;
+  --wy-danger-text: #FF9AA2;
+  --wy-info-text: #7FE0D8;
+  --wy-success-bg: #17382B;
+  --wy-warning-bg: #3A3012;
+  --wy-danger-bg: #3F1D21;
+  --wy-info-bg: #1D3637;
+  --wy-neutral-bg: #223B3C;
+  --wy-bg: #0F1D1D;
+  --wy-brand: #3CC4BB;
+  --wy-brand-2: #3CC4BB;
+  --wy-on-brand: #06201F;
+  --wy-brand-tint: #1D3637;
+  --wy-badge-bg: #FF7A84;
+  --wy-badge-fg: #1A0508;
+  --wy-focus: #7FE0D8;
+  --wy-chart-bar: #2A5A57;
+  --wy-chart-bar-active: #3CC4BB;
+  --wy-chart-grid: #244244;
+  --wy-ring-track: #244244;
+}
+
+/* ---------- Language: fa uses Estedad first (Vazirmatn fallback) (Persian digits are in the strings themselves) ---------- */
+:root:lang(fa),
+:root[dir="rtl"] {
+  --wy-font: "Estedad", "Vazirmatn", -apple-system, BlinkMacSystemFont, "Inter", system-ui, "Segoe UI", Roboto, sans-serif;
+  --wy-font-display: "Estedad", "Vazirmatn", -apple-system, BlinkMacSystemFont, "Inter", system-ui, "Segoe UI", Roboto, sans-serif;
+}
+
+/* ---------- Reduce transparency: glass becomes opaque ---------- */
+@media (prefers-reduced-transparency: reduce) {
+  :root:root {
+    --wy-glass-fill: var(--wy-solid);
+    --wy-glass-fill-card: var(--wy-solid);
+    --wy-chrome-fill: var(--wy-solid);
+    --wy-fill-inset: var(--wy-solid-2);
+    --wy-glass-border: var(--wy-sep);
+    --wy-glass-highlight: transparent;
+    --wy-blur: 0px;
+    --wy-saturate: 1;
+  }
+}
+:root:root[data-transparency="reduce"] {
+  --wy-glass-fill: var(--wy-solid);
+  --wy-glass-fill-card: var(--wy-solid);
+  --wy-chrome-fill: var(--wy-solid);
+  --wy-fill-inset: var(--wy-solid-2);
+  --wy-glass-border: var(--wy-sep);
+  --wy-glass-highlight: transparent;
+  --wy-blur: 0px;
+  --wy-saturate: 1;
+}
+
+/* ---------- Reduce motion: cross-fade only ---------- */
+@media (prefers-reduced-motion: reduce) {
+  :root:root {
+    --wy-dur-press: 1ms;
+    --wy-dur-enter: 160ms;
+    --wy-dur-exit: 120ms;
+    --wy-ease: linear;
+    --wy-press-scale: 1;
+    --wy-skeleton-anim: none;
+  }
+}
+:root:root[data-motion="reduce"] {
+  --wy-dur-press: 1ms;
+  --wy-dur-enter: 160ms;
+  --wy-dur-exit: 120ms;
+  --wy-ease: linear;
+  --wy-press-scale: 1;
+  --wy-skeleton-anim: none;
+}
+
+/* ---------- Base ---------- */
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; }
+body {
+  margin: 0;
+  font-family: var(--wy-font);
+  font-size: var(--wy-fs-body);
+  line-height: var(--wy-lh-body);
+  color: var(--wy-text);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+:where(button, input, select, textarea) { font: inherit; color: inherit; }
+:where(button) { -webkit-appearance: none; appearance: none; background: none; border: 0; padding: 0; margin: 0; cursor: pointer; }
+:focus-visible { outline: 3px solid var(--wy-focus); outline-offset: 2px; }
+.wy-visually-hidden {
+  position: absolute !important; inline-size: 1px; block-size: 1px; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap; margin: -1px; padding: 0; border: 0;
+}
+@keyframes wy-shimmer { to { background-position: -200% 0; } }
