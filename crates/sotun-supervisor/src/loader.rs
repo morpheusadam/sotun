@@ -5,13 +5,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, RwLock, Weak};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sotun_kernel::abi::{Reply, Request};
-use sotun_kernel::module::{Mid, ModuleInstance, ModuleState, Signal};
+use sotun_kernel::manifest::RestartKind;
+use sotun_kernel::module::{ExitStatus, Mid, ModuleInstance, ModuleState, Signal};
 use sotun_kernel::traits::{Sandbox, SpawnSpec};
 use sotun_kernel::{CapKind, CapabilityDescriptor, Ctx, Error, HandlerFn, Kernel, Result, handler};
 use sotun_sandbox::{ProcessSandbox, WasmSandbox};
@@ -32,6 +33,11 @@ struct Loaded {
     state: ModuleState,
     slot: Slot,
     guard: Arc<Guard>,
+    /// Bumped on every new instance (reload, restart): a watcher of an old one does nothing.
+    generation: u64,
+    restarts: u32,
+    history: Vec<std::time::Instant>,
+    last_exit: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -41,6 +47,8 @@ pub struct ModuleInfo {
     pub version: String,
     pub state: ModuleState,
     pub dir: PathBuf,
+    pub restarts: u32,
+    pub last_exit: Option<String>,
 }
 
 /// One row of [`Loader::health`] (`/healthz` style: `ready` is what a load balancer reads).
@@ -64,7 +72,10 @@ pub struct Loader {
     state_dir: PathBuf,
     sandboxes: Vec<Arc<dyn Sandbox>>,
     modules: Mutex<BTreeMap<Mid, Loaded>>,
+    me: Weak<Loader>,
 }
+
+mod init;
 
 fn io(what: &str, e: std::io::Error) -> Error {
     Error::new(500, "kernel.state_dir").detail(format!("{what}: {e}"))
@@ -187,13 +198,17 @@ fn check_deps(modules: &BTreeMap<Mid, Loaded>, checked: &Checked) -> Result<()> 
 
 impl Loader {
     /// A loader with the process and wasm tiers.
-    pub fn new(kernel: Kernel, state_dir: impl Into<PathBuf>) -> Result<Self> {
-        Ok(Self {
+    pub fn new(kernel: Kernel, state_dir: impl Into<PathBuf>) -> Result<Arc<Self>> {
+        let state_dir = state_dir.into();
+        let sandboxes: Vec<Arc<dyn Sandbox>> =
+            vec![Arc::new(ProcessSandbox), Arc::new(WasmSandbox::new()?)];
+        Ok(Arc::new_cyclic(|me| Self {
             kernel,
-            state_dir: state_dir.into(),
-            sandboxes: vec![Arc::new(ProcessSandbox), Arc::new(WasmSandbox::new()?)],
+            state_dir,
+            sandboxes,
             modules: Mutex::default(),
-        })
+            me: me.clone(),
+        }))
     }
 
     pub async fn list(&self) -> Vec<ModuleInfo> {
@@ -206,6 +221,8 @@ impl Loader {
                 version: m.checked.manifest.version.clone(),
                 state: m.state,
                 dir: m.dir.clone(),
+                restarts: m.restarts,
+                last_exit: m.last_exit.clone(),
             })
             .collect()
     }
@@ -317,6 +334,7 @@ impl Loader {
             stop(instance).await;
             return Err(e);
         }
+        let instance = current(&slot);
         tracing::info!(%mid, module = %name, "module loaded");
         let loaded = Loaded {
             dir,
@@ -324,8 +342,13 @@ impl Loader {
             state: ModuleState::Running,
             slot,
             guard,
+            generation: 0,
+            restarts: 0,
+            history: vec![],
+            last_exit: None,
         };
         modules.insert(mid, loaded);
+        self.supervise(mid, 0, instance);
         Ok(mid)
     }
 
@@ -431,8 +454,16 @@ impl Loader {
             &mut *slot.write().unwrap_or_else(|e| e.into_inner()),
             instance,
         );
+        let mut watch = None;
         if let Some(m) = modules.get_mut(&mid) {
             m.checked = checked;
+            m.generation += 1;
+            m.history.clear();
+            m.state = ModuleState::Running;
+            watch = Some((m.generation, current(&m.slot)));
+        }
+        if let Some((g, inst)) = watch {
+            self.supervise(mid, g, inst);
         }
         stop(previous).await;
         tracing::info!(%mid, module = %name, "module reloaded");

@@ -9,3 +9,9 @@ provisioning = { max-threads = 1 }
 [[profile.default.overrides]]
 filter = "package(sotun-server) & binary(provisioning)"
 test-group = "provisioning"
+
+# sotun.signup_defaults is global: while a default row exists, every concurrent sign-up joins that
+# workspace and breaks unrelated tests (shared_account, membership counts). Run these two alone.
+[[profile.default.overrides]]
+filter = "package(sotun-server) & (binary(signup_join) | binary(me_roles))"
+threads-required = "num-test-threads"

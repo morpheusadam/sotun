@@ -39,7 +39,10 @@ impl FileService {
         let bytes = B64
             .decode(data)
             .map_err(|_| bad_input("/data_base64", "not valid base64"))?;
-        Ok(self.upload(pool, ctx, name, ct, bytes).await?.to_json())
+        Ok(self
+            .upload_guarded(pool, ctx, name, ct, bytes)
+            .await?
+            .to_json())
     }
 
     /// `data:<type>;base64,…` of the file a `file` field points at; `None` for an empty field or a

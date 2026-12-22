@@ -40,6 +40,7 @@ impl ModuleState {
                 | (Stopping, Stopped)
                 | (Crashed, Loading | Failed | Stopping)
                 | (Failed, Stopping)
+                | (Stopped | Failed, Loading)
         )
     }
 }

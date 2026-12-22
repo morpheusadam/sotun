@@ -240,6 +240,10 @@ K3 reads the same breaker for health and restarts. `Loader::health()` gives per-
 `ctx.correlation_id` (= the door's request id) travels to every module call. Rules for authors:
 `docs/engineering/SERVICES.md`. The manifest does not carry guard tunables yet (K5 may add them).
 
+## 10b. Supervisor (K3)
+
+`Loader` supervises every module it loads (code in `sotun-supervisor/src/loader/init.rs`). Exit of an instance: clean + `on-failure`/`never` -> `stopped`; otherwise `crashed`, then restart per `restart:` (backoff doubles, `max` per `window_s`, else `failed`). `module.health` probes run every `health.interval_s` (0 = off); three silent probes or `watchdog_s` of silence kill the instance. API: `Loader::signal(mid, Signal)`, `revive(mid)`, `shutdown()` (dependents first), `list()` shows `restarts` and `last_exit`.
+
 ## 11. Phase gates
 
 K2 load/unload 3 modules live, bad manifest rejected. K3 restart policy and start order. K4 no

@@ -193,12 +193,17 @@ async fn a_huge_email_does_not_become_a_limiter_key() {
     let Some(h) = harness!() else { return };
     let app = app(&h, false);
     let big = format!("{}@example.com", "a".repeat(10_240));
+    // a fresh peer per run: limiter rows live in the shared test database
+    let peer = {
+        let b = uuid::Uuid::new_v4().into_bytes();
+        format!("10.{}.{}.{}", b[0], b[1], b[2].max(1))
+    };
     for _ in 0..10 {
-        let s = login(&app, "198.51.100.99", &big, "x").await;
+        let s = login(&app, &peer, &big, "x").await;
         assert_ne!(s, StatusCode::TOO_MANY_REQUESTS);
     }
     // every oversized value shares the `invalid` bucket: the 11th is refused
-    let s = login(&app, "198.51.100.99", &format!("b{big}"), "x").await;
+    let s = login(&app, &peer, &format!("b{big}"), "x").await;
     assert_eq!(s, StatusCode::TOO_MANY_REQUESTS);
 }
 

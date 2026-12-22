@@ -207,7 +207,7 @@ impl FileService {
     /// Limits for a caller who is not a workspace admin but was granted `files.file.upload` by an
     /// app policy (DP App: customers and guests attach a photo to a booking). Images only, at most
     /// `MEMBER_MAX` bytes each, and a per-uploader quota (a signed-in user per day, anonymous
-    /// callers of the workspace per hour). `size` 0 means not known yet. Admins are not limited.
+    /// callers of the workspace per hour). `size` 0 means not known yet. Admins and runners are not limited.
     pub(crate) async fn member_guard(
         &self,
         pool: &PgPool,
@@ -215,7 +215,8 @@ impl FileService {
         declared: &str,
         size: u64,
     ) -> Result<()> {
-        if ctx.principal.is_tenant_admin() {
+        // `sotun.runner` is the trusted worker role (renders GIFs, cuts video): not a photo uploader.
+        if ctx.principal.is_tenant_admin() || ctx.principal.has_role("sotun.runner") {
             return Ok(());
         }
         let ct = media_type(declared);
@@ -260,6 +261,7 @@ impl FileService {
             .ok_or_else(|| Error::bad_request("tenant.required"))
     }
 
+    /// Upload by trusted app code (a command that renders or records media): no member limits.
     pub async fn upload(
         &self,
         pool: &PgPool,
@@ -268,13 +270,38 @@ impl FileService {
         declared_type: &str,
         bytes: Vec<u8>,
     ) -> Result<FileMeta> {
+        self.upload_as(pool, ctx, name, declared_type, bytes, false)
+            .await
+    }
+    /// Upload on behalf of the caller: member_guard applies (photos only, size, quota).
+    pub async fn upload_guarded(
+        &self,
+        pool: &PgPool,
+        ctx: &Ctx,
+        name: &str,
+        declared_type: &str,
+        bytes: Vec<u8>,
+    ) -> Result<FileMeta> {
+        self.upload_as(pool, ctx, name, declared_type, bytes, true)
+            .await
+    }
+    async fn upload_as(
+        &self,
+        pool: &PgPool,
+        ctx: &Ctx,
+        name: &str,
+        declared_type: &str,
+        bytes: Vec<u8>,
+        guarded: bool,
+    ) -> Result<FileMeta> {
         let tenant = Self::tenant(ctx)?;
         let ct = self.check(declared_type, &bytes)?;
         let (id, key) = new_key(tenant);
         let sha = sha256_hex(&bytes);
         let size = bytes.len() as i64;
         self.store.put(key.clone(), bytes, ct.clone()).await?;
-        self.record(pool, ctx, id, key, name, ct, size, sha).await
+        self.record(pool, ctx, id, key, name, ct, size, sha, guarded)
+            .await
     }
 
     pub(crate) async fn upload_staged(
@@ -301,7 +328,8 @@ impl FileService {
         self.store
             .put_file(key.clone(), &staged.path, sha.clone(), ct.clone())
             .await?;
-        self.record(pool, ctx, id, key, name, ct, size, sha).await
+        self.record(pool, ctx, id, key, name, ct, size, sha, true)
+            .await
     }
 
     /// The metadata row and audit entry of bytes already stored under `key`.
@@ -316,9 +344,14 @@ impl FileService {
         ct: String,
         size: i64,
         sha: String,
+        guarded: bool,
     ) -> Result<FileMeta> {
         let name = clean_name(name);
-        let guard = self.member_guard(pool, ctx, &ct, size as u64).await;
+        let guard = if guarded {
+            self.member_guard(pool, ctx, &ct, size as u64).await
+        } else {
+            Ok(())
+        };
         let rec = async {
             guard?;
             let mut tx = sotun_db::begin(pool, &ctx.principal).await?;

@@ -92,7 +92,7 @@ impl Plugin for FilesPlugin {
                         let bytes = B64
                             .decode(data)
                             .map_err(|_| bad_input("/data_base64", "not valid base64"))?;
-                        let meta = svc.upload(&pool, &ctx, name, ct, bytes).await?;
+                        let meta = svc.upload_guarded(&pool, &ctx, name, ct, bytes).await?;
                         Ok(meta.to_json())
                     }
                 }

@@ -326,3 +326,13 @@ Keep release profile (thin LTO, 4 CGUs, strip, unwind). Variant opt-level 2 + 16
 
 ## D-F5-1 (2026-12-16): vocabulary packs are JSON, mapper is score-based
 Packs are JSON files (no new dependency; serde_json is already in the crate). Seeds are embedded and copied next to fusion.db; approvals rewrite the live pack file atomically, so learning survives and crosses repos. Mapped at confidence >= 0.75, else a proposal. fusion.db migration 2 adds the `proposal` table. Persian synonyms are stored as normalised word lists. See `docs/fusion/VOCAB.md`.
+## D-K3-1 (2026-12-16): supervisor lives inside the Loader, restarts are OTP-style
+Watchers are spawned by `Loader` itself (it holds a `Weak` self), so every loaded module is supervised, with no separate Supervisor object to forget. Each new instance bumps a `generation`; a watcher of an older generation (reload, unload) does nothing. Restart: backoff `backoff_ms * 2^n` capped at 30 s, at most `max` attempts per `window_s`, then `failed` (only `revive` brings it back). A clean exit is not restarted under `on-failure`/`never`; `always` restarts everything. A dependency that is down counts as a failed attempt, so a dependent never starts before it. Health: `module.health` probe, any reply (even an error) = alive; 3 silent probes or `watchdog_s` without an answer = Kill, then the normal restart path. Dependents are not restarted when a dependency restarts (their breaker covers the gap). Kernel state table got one move (`Stopped|Failed -> Loading`) for `revive`.
+
+## D-K3-2 (2026-12-16): server tests that touch global state run alone or use a fresh key
+sotun.signup_defaults is global, so the two tests that insert a row run exclusively (nextest threads-required, .config/nextest.toml); auth_limits uses a random peer IP per run because limiter rows persist in the shared sotun_test database. Dropping sotun_test (tools/test_db.sh recreates it) clears accumulated test data when searches time out.
+
+## D-K3-3 (2026-12-16): the photo-only upload guard skips the runner role
+`member_guard` (files, 14 Dec) limited every non-admin to photos, which rejected GIFs and videos from the portal runner (`sotun.runner`, a trusted worker role granted `files.file.upload` by portal policies). Admins and `sotun.runner` are exempt; customers and guests stay limited.
+
+- D-K3-3 revised: files upload() = trusted app code (no member limits); upload_guarded() + staged HTTP keep member_guard.

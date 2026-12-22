@@ -14,6 +14,7 @@ roadmap -> preview -> built, or a removed feature. Internal refactors and tests 
 `- YYYY-MM-DD | <area> | <built|preview|roadmap|breaking|removed> | what changed, for users | docs page(s) to touch (slug or "new: <slug>") | files/commits`
 
 ## Pending
+- 2026-12-16 | kernel | preview | K3 supervisor: a module that dies is restarted per its manifest `restart` policy (always / on-failure / never, backoff, max restarts per window, then state `failed`); `health` probes `module.health` and the watchdog kills a hung module; a restart waits for its dependencies; `Loader::signal`, `revive`, `shutdown` (reverse dependency order). `Loader::new` now returns `Arc<Loader>`.
 - 2026-12-16 | fusion | built | F5: `sotun fusion map <repo>` places entities on a domain vocabulary (accounting, gold, trading; English + Persian synonyms) with confidence; `sotun fusion vocab list|approve|reject` grows the packs; fusion.db migration 2 (`proposal`) | new: fusion-vocabulary | crates/sotun-fusion/src/vocab.rs, docs/fusion/VOCAB.md
 - 2026-12-16 | engineering | built | K2b: `scripts/check-all.sh`, definition of done in framework rules, CRAFT.md (size/build metrics) | engineering pages
 - 2026-12-16 F4b: `pattern_match` now allocation-free (same behaviour, 1.6x faster); new `docs/engineering/ALGORITHMS.md` and `cargo bench -p sotun-authz` (std-only bench). Docs site: mention under performance notes.
