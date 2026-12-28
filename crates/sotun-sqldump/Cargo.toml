@@ -1,0 +1,11 @@
+[package]
+name = "sotun-sqldump"
+description = "Streaming reader for MySQL/MariaDB and SQLite dump files: read as data, never executed."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+sotun-types.workspace = true
+thiserror.workspace = true

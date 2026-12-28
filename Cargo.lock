@@ -3260,6 +3260,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "sotun-sqldump"
+version = "0.1.0"
+dependencies = [
+ "sotun-types",
+ "thiserror",
+]
+
+[[package]]
 name = "sotun-store"
 version = "0.1.0"
 dependencies = [
