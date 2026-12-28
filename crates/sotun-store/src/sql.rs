@@ -84,7 +84,14 @@ pub fn apply<'q>(mut qy: PgQuery<'q>, binds: &[Typed]) -> PgQuery<'q> {
             Bind::I64(n) => qy.bind(*n),
             Bind::Bool(b) => qy.bind(*b),
             Bind::Json(v) => qy.bind(v.clone()),
-            Bind::Null => qy.bind(Option::<String>::None),
+            // the null takes the type its value would have: the connection caches the statement with
+            // the parameter types of its first run, and JSON sent to a text parameter is refused
+            Bind::Null => match t.cast {
+                "jsonb" => qy.bind(Option::<Value>::None),
+                "bigint" => qy.bind(Option::<i64>::None),
+                "boolean" => qy.bind(Option::<bool>::None),
+                _ => qy.bind(Option::<String>::None),
+            },
         };
     }
     qy
