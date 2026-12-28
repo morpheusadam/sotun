@@ -71,6 +71,7 @@ English: [docs/README.md](docs/README.md). Persian: [docs/fa/README.md](docs/fa/
 | `crates/sotun-db`, `-auth`, `-tenancy`, `-authz` | pool and RLS transactions; users, sessions, tokens; workspaces and roles; policies |
 | `crates/sotun-jobs`, `-notify`, `-realtime` | job queue; notifications; server-sent events |
 | `crates/sotun-model`, `-store`, `-io`, `-engine` | definition language; Postgres storage; CSV/JSON; the app engine |
+| `crates/sotun-sqldump` | streaming reader for MySQL/MariaDB and SQLite dump files |
 | `crates/sotun-server`, `-mcp`, `-cli` | the HTTP, MCP and CLI doors |
 | `apps/` | reference apps: crm, accounting, portal |
 | `web/` | React + Vite app and UI kit (English and Persian RTL) |

@@ -87,6 +87,7 @@ sotun-server = { path = "crates/sotun-server" }
 sotun-mcp = { path = "crates/sotun-mcp" }
 sotun-dev = { path = "crates/sotun-dev" }
 sotun-cli = { path = "crates/sotun-cli" }
+sotun-sqldump = { path = "crates/sotun-sqldump" }
 sotun-wasm = { path = "crates/sotun-wasm" }
 sotun-fusion = { path = "crates/sotun-fusion" }
 sotun-llm = { path = "crates/sotun-llm" }
