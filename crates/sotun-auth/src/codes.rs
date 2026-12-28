@@ -81,7 +81,16 @@ pub async fn request(pool: &PgPool, email: &str, app_name: &str) -> Result<()> {
 }
 /// Check and burn the one-time code of the email (attempt counter, expiry, single use).
 pub(crate) async fn consume(pool: &PgPool, email: &str, code: &str) -> Result<()> {
-    let bad = || Error::unauthorized().detail("wrong or expired code");
+    check(pool, email, code).await?;
+    burn(pool, email).await
+}
+
+fn bad() -> Error {
+    Error::unauthorized().detail("wrong or expired code")
+}
+
+/// Compare without using the code up; every call counts as an attempt.
+async fn check(pool: &PgPool, email: &str, code: &str) -> Result<()> {
     let row: Option<(Vec<u8>, i32, OffsetDateTime)> = sqlx::query_as(
         "update sotun.login_codes set attempts = attempts + 1 where email = $1
          returning code_hash, attempts, expires_at",
@@ -105,9 +114,10 @@ pub(crate) async fn consume(pool: &PgPool, email: &str, code: &str) -> Result<()
             .zip(given.iter())
             .fold(0u8, |a, (x, y)| a | (x ^ y))
             == 0;
-    if !same {
-        return Err(bad());
-    }
+    if same { Ok(()) } else { Err(bad()) }
+}
+
+async fn burn(pool: &PgPool, email: &str) -> Result<()> {
     // single use: only the request that deletes the row wins
     let gone = sqlx::query("delete from sotun.login_codes where email = $1")
         .bind(email)
@@ -124,12 +134,19 @@ pub async fn verify(
     pool: &PgPool,
     email: &str,
     code: &str,
+    totp: Option<&str>,
     ip: Option<String>,
     ua: Option<String>,
 ) -> Result<(String, User)> {
     let email = service::normalize_email(email)?;
-    consume(pool, &email, code).await?;
-    let user = match find_user(pool, &email).await? {
+    check(pool, &email, code).await?;
+    let known = find_user(pool, &email).await?;
+    // before the emailed code is used up, so the person can send both together
+    if let Some(u) = &known {
+        crate::totp::second_factor(pool, u.id, totp).await?;
+    }
+    burn(pool, &email).await?;
+    let user = match known {
         Some(u) => u,
         None => {
             crate::signup_policy::SignupPolicy::from_env().check(&email)?;

@@ -13,6 +13,7 @@ use uuid::Uuid;
 use crate::limit::{self, ClientIp};
 use crate::lockout;
 use crate::service::{self, AuthUser, AuthVia, SESSION_COOKIE, SESSION_DAYS};
+use crate::totp;
 
 /// `/api/v1/auth/*`. Mount with `.merge(sotun_auth::router())` on a state that provides
 /// `PgPool` and `Config` through `FromRef`.
@@ -33,6 +34,10 @@ where
         .route("/api/v1/auth/account/delete", post(delete_account))
         .route("/api/v1/auth/me", get(me))
         .route("/api/v1/auth/password", post(change_password))
+        .route("/api/v1/auth/totp", get(totp_status))
+        .route("/api/v1/auth/totp/setup", post(totp_setup))
+        .route("/api/v1/auth/totp/enable", post(totp_enable))
+        .route("/api/v1/auth/totp/disable", post(totp_disable))
         .route("/api/v1/auth/tokens", get(list_tokens).post(create_token))
         .route("/api/v1/auth/tokens/{id}", delete(revoke_token))
 }
@@ -49,6 +54,9 @@ struct SignupIn {
 struct LoginIn {
     email: String,
     password: String,
+    /// Second step, when the account has one: app code or recovery code.
+    #[serde(default)]
+    totp: Option<String>,
 }
 
 fn user_agent(h: &HeaderMap) -> Option<String> {
@@ -98,10 +106,11 @@ async fn login(
     // Reserve a slot before the password is verified, so parallel guesses cannot overshoot the
     // limit; a wrong password keeps it, a right one gives it back.
     let attempt = limit::login_begin_shared(&pool, &i.email, ip.as_deref()).await?;
-    let (token, user) = match service::login(
+    let (token, user) = match service::login_with_code(
         &pool,
         &i.email,
         &i.password,
+        i.totp.as_deref(),
         ip.clone(),
         user_agent(&headers),
     )
@@ -109,8 +118,8 @@ async fn login(
     {
         Ok(r) => r,
         Err(e) => {
-            if e.status != 401 {
-                attempt.release(); // not a verdict on the password (bad input, server trouble)
+            if e.status != 401 || e.code == totp::REQUIRED_CODE {
+                attempt.release(); // not a wrong guess (bad input, server trouble, second step due)
             }
             return Err(e.into());
         }
@@ -323,6 +332,8 @@ struct CodeReqIn {
 struct CodeVerifyIn {
     email: String,
     code: String,
+    #[serde(default)]
+    totp: Option<String>,
 }
 
 async fn code_request(
@@ -349,6 +360,7 @@ async fn code_verify(
         &pool,
         &i.email,
         &i.code,
+        i.totp.as_deref(),
         ip.clone(),
         user_agent(&headers),
     )
@@ -356,7 +368,7 @@ async fn code_verify(
     {
         Ok(r) => r,
         Err(e) => {
-            if e.status != 401 {
+            if e.status != 401 || e.code == totp::REQUIRED_CODE {
                 attempt.release();
             }
             return Err(e.into());
@@ -373,6 +385,8 @@ async fn code_verify(
 #[derive(Deserialize)]
 struct GoogleIn {
     id_token: String,
+    #[serde(default)]
+    totp: Option<String>,
 }
 
 async fn google_sign_in(
@@ -383,11 +397,109 @@ async fn google_sign_in(
     Json(i): Json<GoogleIn>,
 ) -> ApiResult<Response> {
     limit::code_guard(ip.as_deref())?;
-    let (token, user) =
-        crate::google::sign_in(&pool, &i.id_token, ip, user_agent(&headers)).await?;
+    let (token, user) = crate::google::sign_in(
+        &pool,
+        &i.id_token,
+        i.totp.as_deref(),
+        ip,
+        user_agent(&headers),
+    )
+    .await?;
     Ok(with_session(
         &cfg,
         &token,
         json!({ "user": user, "token": token }),
     ))
+}
+
+#[derive(Deserialize)]
+struct TotpIn {
+    #[serde(default)]
+    current_password: String,
+    #[serde(default)]
+    code: String,
+}
+
+/// Is this a wrong guess of the password or of the code (it then counts like a failed sign-in)?
+fn is_guess(e: &sotun_types::Error) -> bool {
+    e.code == totp::WRONG_CODE
+        || e.errors
+            .iter()
+            .any(|f| f.code == service::WRONG_PASSWORD_CODE)
+}
+
+/// Inside a session a wrong code is a field error: a 401 would tell the client its login ended.
+fn as_field(e: sotun_types::Error) -> sotun_types::Error {
+    if e.code != totp::WRONG_CODE && e.code != totp::REQUIRED_CODE {
+        return e;
+    }
+    sotun_types::Error::validation(vec![sotun_types::FieldError::new(
+        "/code",
+        totp::WRONG_CODE,
+        "wrong or already used code",
+    )])
+}
+
+async fn totp_status(State(pool): State<PgPool>, user: AuthUser) -> ApiResult<Json<Value>> {
+    require_session(&user)?;
+    let (enabled, left) = totp::status(&pool, user.user.id).await?;
+    Ok(Json(json!({ "enabled": enabled, "recovery_left": left })))
+}
+
+/// The password is asked again: with a stolen session alone nobody can lock the owner out. An
+/// account without a password (email code, Google) has nothing to ask for.
+async fn totp_setup(
+    State(pool): State<PgPool>,
+    ClientIp(ip): ClientIp,
+    user: AuthUser,
+    Json(i): Json<TotpIn>,
+) -> ApiResult<Json<Value>> {
+    require_session(&user)?;
+    let attempt = limit::login_begin_shared(&pool, &user.user.email, ip.as_deref()).await?;
+    if service::confirm_password(&pool, user.user.id, &i.current_password).await? == Some(false) {
+        return Err(service::wrong_password().into());
+    }
+    attempt.release();
+    let app = std::env::var("SOTUN_APP_NAME").unwrap_or_else(|_| "Sotun".into());
+    let (secret, link) = totp::setup(&pool, user.user.id, &user.user.email, &app).await?;
+    Ok(Json(json!({ "secret": secret, "otpauth_url": link })))
+}
+
+async fn totp_enable(
+    State(pool): State<PgPool>,
+    ClientIp(ip): ClientIp,
+    user: AuthUser,
+    Json(i): Json<TotpIn>,
+) -> ApiResult<Json<Value>> {
+    require_session(&user)?;
+    let attempt = limit::login_begin_shared(&pool, &user.user.email, ip.as_deref()).await?;
+    let done = totp::enable(&pool, user.user.id, &i.code).await;
+    if !done.as_ref().is_err_and(is_guess) {
+        attempt.release();
+    }
+    Ok(Json(json!({ "recovery_codes": done.map_err(as_field)? })))
+}
+
+async fn totp_disable(
+    State(pool): State<PgPool>,
+    ClientIp(ip): ClientIp,
+    user: AuthUser,
+    Json(i): Json<TotpIn>,
+) -> ApiResult<Json<Value>> {
+    require_session(&user)?;
+    let attempt = limit::login_begin_shared(&pool, &user.user.email, ip.as_deref()).await?;
+    let done = async {
+        if service::confirm_password(&pool, user.user.id, &i.current_password).await? == Some(false)
+        {
+            return Err(service::wrong_password());
+        }
+        totp::second_factor(&pool, user.user.id, Some(&i.code)).await?;
+        totp::disable(&pool, user.user.id).await
+    }
+    .await;
+    if !done.as_ref().is_err_and(is_guess) {
+        attempt.release();
+    }
+    done.map_err(as_field)?;
+    Ok(Json(json!({ "ok": true })))
 }

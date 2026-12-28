@@ -224,6 +224,7 @@ pub fn rsa_public_parts(der: &[u8]) -> (Vec<u8>, Vec<u8>) {
 pub async fn sign_in(
     pool: &PgPool,
     id_token: &str,
+    totp: Option<&str>,
     ip: Option<String>,
     ua: Option<String>,
 ) -> Result<(String, User)> {
@@ -240,7 +241,10 @@ pub async fn sign_in(
     let id = res?;
     let email = service::normalize_email(&id.email)?;
     let user = match crate::codes::find_user(pool, &email).await? {
-        Some(u) => u,
+        Some(u) => {
+            crate::totp::second_factor(pool, u.id, totp).await?;
+            u
+        }
         None => {
             crate::signup_policy::SignupPolicy::from_env().check(&email)?;
             crate::codes::create_user(pool, &email, id.name.as_deref()).await?

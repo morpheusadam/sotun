@@ -181,11 +181,24 @@ pub async fn signup(pool: &PgPool, email: &str, pw: &str, display_name: &str) ->
     Ok(user)
 }
 
-/// Check credentials and open a session. Returns the clear session value.
+/// Check credentials and open a session. Returns the clear session value. An account with a second
+/// step is refused here: use [`login_with_code`].
 pub async fn login(
     pool: &PgPool,
     email: &str,
     pw: &str,
+    ip: Option<String>,
+    ua: Option<String>,
+) -> Result<(String, User)> {
+    login_with_code(pool, email, pw, None, ip, ua).await
+}
+
+/// [`login`] with the code of the second step, for accounts that turned it on.
+pub async fn login_with_code(
+    pool: &PgPool,
+    email: &str,
+    pw: &str,
+    code: Option<&str>,
     ip: Option<String>,
     ua: Option<String>,
 ) -> Result<(String, User)> {
@@ -208,6 +221,7 @@ pub async fn login(
     let Some((user_id, Some(_), None)) = row.filter(|_| ok) else {
         return Err(Error::unauthorized().detail("wrong email or password"));
     };
+    crate::totp::second_factor(pool, user_id, code).await?;
     let clear = open_session(pool, user_id, ip, ua).await?;
     let user = load_user(pool, user_id).await?;
     Ok((clear, user))
@@ -238,6 +252,39 @@ pub async fn set_password(pool: &PgPool, user_id: Uuid, new: &str) -> Result<()>
     Ok(())
 }
 
+/// The `/current_password` field error of a wrong password.
+pub(crate) fn wrong_password() -> Error {
+    Error::validation(vec![sotun_types::FieldError::new(
+        "/current_password",
+        WRONG_PASSWORD_CODE,
+        "the current password is not right",
+    )])
+}
+
+/// Check the password of a signed-in user again; `None` for an account that has none (email code or
+/// Google sign-in).
+pub(crate) async fn confirm_password(
+    pool: &PgPool,
+    user_id: Uuid,
+    current: &str,
+) -> Result<Option<bool>> {
+    let phc: Option<String> = sqlx::query_scalar(
+        "select password_hash from sotun.users where id = $1 and disabled_at is null",
+    )
+    .bind(user_id)
+    .fetch_optional(pool)
+    .await?
+    .flatten();
+    let Some(phc) = phc else { return Ok(None) };
+    let current = current.to_string();
+    let _permit = crate::limit::argon_permit().await?;
+    Ok(Some(
+        tokio::task::spawn_blocking(move || password::verify(&current, &phc))
+            .await
+            .unwrap_or(false),
+    ))
+}
+
 /// Change the password of a signed-in user. The current password is checked again; every other
 /// login session of the user ends (`keep` is the public session id of the caller's own, which
 /// stays). API tokens are separate credentials and are not touched.
@@ -249,27 +296,8 @@ pub async fn change_password(
     keep: Option<&str>,
 ) -> Result<()> {
     password::validate(new)?;
-    let phc: Option<String> = sqlx::query_scalar(
-        "select password_hash from sotun.users where id = $1 and disabled_at is null",
-    )
-    .bind(user_id)
-    .fetch_optional(pool)
-    .await?
-    .flatten();
-    let phc = phc.unwrap_or_else(|| password::dummy_hash().to_string());
-    let current = current.to_string();
-    let ok = {
-        let _permit = crate::limit::argon_permit().await?;
-        tokio::task::spawn_blocking(move || password::verify(&current, &phc))
-            .await
-            .unwrap_or(false)
-    };
-    if !ok {
-        return Err(Error::validation(vec![sotun_types::FieldError::new(
-            "/current_password",
-            WRONG_PASSWORD_CODE,
-            "the current password is not right",
-        )]));
+    if confirm_password(pool, user_id, current).await? != Some(true) {
+        return Err(wrong_password());
     }
     let hash = hash_blocking(new.to_string()).await?;
     let mut tx = pool.begin().await?;
@@ -408,6 +436,10 @@ pub async fn delete_account(
     .execute(&mut *tx)
     .await?;
     sqlx::query("delete from sotun.sessions where user_id = $1")
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("delete from sotun.user_totp where user_id = $1")
         .bind(user_id)
         .execute(&mut *tx)
         .await?;

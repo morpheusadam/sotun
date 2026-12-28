@@ -340,7 +340,7 @@ fn platform_paths(paths: &mut Map<String, Value>) {
     );
     put(
         "/api/v1/auth/login",
-        json!({ "post": op("Sign in (sets the session cookie, returns the session token)", "auth", Some(s(json!({ "email": { "type": "string" }, "password": { "type": "string" } }), &["email", "password"])), "`{ user, token }`", false, true) }),
+        json!({ "post": op("Sign in (sets the session cookie, returns the session token)", "auth", Some(s(json!({ "email": { "type": "string" }, "password": { "type": "string" }, "totp": { "type": ["string", "null"], "description": "Second step (app code or recovery code). Without it an account that has one answers 401 `auth.totp_required`." } }), &["email", "password"])), "`{ user, token }`", false, true) }),
     );
     put(
         "/api/v1/auth/logout",
@@ -349,6 +349,25 @@ fn platform_paths(paths: &mut Map<String, Value>) {
     put(
         "/api/v1/auth/password",
         json!({ "post": op("Change the own password (login session only; ends the other sessions)", "auth", Some(s(json!({ "current_password": { "type": "string" }, "new_password": { "type": "string", "minLength": 10 } }), &["current_password", "new_password"])), "`{ ok }`", false, false) }),
+    );
+    let pw =
+        json!({ "type": "string", "description": "Left out by an account that has no password." });
+    let code = json!({ "type": "string" });
+    put(
+        "/api/v1/auth/totp",
+        json!({ "get": op("Is the second sign-in step on (login session only)", "auth", None, "`{ enabled, recovery_left }`", false, false) }),
+    );
+    put(
+        "/api/v1/auth/totp/setup",
+        json!({ "post": op("Start the second sign-in step: a new secret for an authenticator app", "auth", Some(s(json!({ "current_password": pw }), &[])), "`{ secret, otpauth_url }`", false, false) }),
+    );
+    put(
+        "/api/v1/auth/totp/enable",
+        json!({ "post": op("Turn the second step on with a code of the app; the recovery codes are shown once", "auth", Some(s(json!({ "code": code }), &["code"])), "`{ recovery_codes }`", false, false) }),
+    );
+    put(
+        "/api/v1/auth/totp/disable",
+        json!({ "post": op("Turn the second step off (password and a code)", "auth", Some(s(json!({ "current_password": pw, "code": code }), &["code"])), "`{ ok }`", false, false) }),
     );
     put(
         "/api/v1/auth/me",
