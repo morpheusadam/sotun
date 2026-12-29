@@ -15,7 +15,7 @@
 ## احرازهویت
 
 - **نشست**: `POST /api/v1/auth/login` مقدار `{user, token}` را برمی‌گرداند و کوکی `sotun_session` را می‌گذارد (HttpOnly، SameSite=Lax، با `SOTUN_ENV=prod` هم Secure، ۳۰ روز). همان مقدار به‌صورت `Authorization: Bearer <token>` هم کار می‌کند.
-- **توکن API**: `POST /api/v1/auth/tokens` با `{name, tenant_id?, expires_in_days?}`. مقدار `stn_...` فقط یک بار برمی‌گردد. پین‌کردن به یک فضای کار اختیاری است. ابطال با `DELETE /api/v1/auth/tokens/{id}`.
+- **توکن API**: `POST /api/v1/auth/tokens` با `{name, tenant_id?, expires_in_days?, read_only?}`. مقدار `stn_...` فقط یک بار برمی‌گردد. پین‌کردن به یک فضای کار اختیاری است. ابطال با `DELETE /api/v1/auth/tokens/{id}`.
 - **نوشتن با کوکی هدر می‌خواهد**: درخواستی که با کوکی احرازهویت شده و از POST، PATCH یا DELETE استفاده می‌کند باید `X-Sotun: 1` هم بفرستد (محافظ CSRF). درخواست‌های Bearer لازمش ندارند.
 - `GET /api/v1/auth/me` می‌گوید شما کیستید.
 
@@ -28,7 +28,7 @@
 | مسیر | چیست |
 |---|---|
 | `GET /healthz` | زنده‌بودن |
-| `POST /api/v1/auth/{signup,login,logout}`، `GET /api/v1/auth/me` | حساب‌ها |
+| `POST /api/v1/auth/{signup,login,logout}`، `GET /api/v1/auth/me`، `PATCH /api/v1/auth/me` (نام و ایمیل خود کاربر؛ رمز فعلی و نشست لازم است) | حساب‌ها |
 | `GET/POST /api/v1/auth/tokens`، `DELETE /api/v1/auth/tokens/{id}` | توکن‌های API (فقط با نشست) |
 | `GET/POST /api/v1/tenants`، `GET /api/v1/t/{slug}` | فضاهای کار |
 | `GET /api/v1/t/{slug}/members`، `PATCH/DELETE .../members/{user_id}` | اعضا و نقش‌ها |

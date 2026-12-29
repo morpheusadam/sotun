@@ -18,7 +18,7 @@ Everything an app defines is a **capability** with an id `<app>.<model>.<verb>`,
 - **Session**: `POST /api/v1/auth/login` returns `{user, token}` and sets the cookie
   `sotun_session` (HttpOnly, SameSite=Lax, Secure when `SOTUN_ENV=prod`, 30 days). The same value
   works as `Authorization: Bearer <token>`.
-- **API token**: `POST /api/v1/auth/tokens` with `{name, tenant_id?, expires_in_days?}`. Returns
+- **API token**: `POST /api/v1/auth/tokens` with `{name, tenant_id?, expires_in_days?, read_only?}`. Returns
   `stn_...` once. Optional pin to one workspace. Revoke with `DELETE /api/v1/auth/tokens/{id}`.
 - **Cookie writes need a header**: a request authenticated by the cookie that uses POST, PATCH or
   DELETE must also send `X-Sotun: 1` (CSRF guard). Bearer requests do not need it.
@@ -34,7 +34,7 @@ Base: `/api/v1`. Errors are `application/problem+json` with a stable `code`; val
 | Route | What |
 |---|---|
 | `GET /healthz` | liveness |
-| `POST /api/v1/auth/{signup,login,logout}`, `GET /api/v1/auth/me` | accounts |
+| `POST /api/v1/auth/{signup,login,logout}`, `GET /api/v1/auth/me`, `PATCH /api/v1/auth/me` (own `display_name` and `email`, needs `current_password` and a session) | accounts |
 | `GET/POST /api/v1/auth/tokens`, `DELETE /api/v1/auth/tokens/{id}` | API tokens (session only) |
 | `GET/POST /api/v1/tenants`, `GET /api/v1/t/{slug}` | workspaces |
 | `GET /api/v1/t/{slug}/members`, `PATCH/DELETE .../members/{user_id}` | members and roles |

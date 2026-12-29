@@ -309,6 +309,7 @@ async fn linked(
         .await?
         .ok_or_else(gone)?;
     let principal = Principal {
+        read_only: false,
         user_id: Some(claim.user),
         tenant_id: Some(tenant.id),
         roles,

@@ -251,6 +251,9 @@ pub struct Principal {
     /// What kind of credential this principal came from.
     #[serde(default)]
     pub credential: CredentialKind,
+    /// Set for a read-only API token: the kernel then refuses every command.
+    #[serde(default)]
+    pub read_only: bool,
 }
 
 impl Principal {

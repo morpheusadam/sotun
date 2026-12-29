@@ -575,6 +575,7 @@ where
         let (id, slug, name) = row.ok_or_else(|| Error::not_found("tenant.not_found"))?;
         Ok(Self {
             principal: Principal {
+                read_only: false,
                 user_id: None,
                 tenant_id: Some(id),
                 roles: vec![],
