@@ -532,6 +532,10 @@ impl Kernel {
                 )));
             }
         }
+        if ctx.principal.read_only && desc.kind == CapKind::Command {
+            return Err(Error::forbidden("auth.token_read_only")
+                .detail(format!("this API token can only read, `{id}` changes data")));
+        }
         // `Tier::Admin` is enforced here, before policy: a policy can widen what members may do,
         // but never hand out admin-tier capabilities to non-admins.
         if desc.tier == Tier::Admin && !ctx.principal.is_tenant_admin() {

@@ -34,7 +34,7 @@ async fn initialize_negotiates_the_protocol_version() {
             rpc(2, "initialize", json!({ "protocolVersion": "1999-01-01" })),
         )
         .await;
-    assert_eq!(r.unwrap()["result"]["protocolVersion"], "2025-11-25");
+    assert_eq!(r.unwrap()["result"]["protocolVersion"], "2026-07-28");
 }
 
 #[tokio::test]

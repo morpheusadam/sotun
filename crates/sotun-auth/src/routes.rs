@@ -32,7 +32,7 @@ where
         .route("/api/v1/auth/logout", post(logout))
         .route("/api/v1/auth/refresh", post(refresh))
         .route("/api/v1/auth/account/delete", post(delete_account))
-        .route("/api/v1/auth/me", get(me))
+        .route("/api/v1/auth/me", get(me).patch(update_me))
         .route("/api/v1/auth/password", post(change_password))
         .route("/api/v1/auth/totp", get(totp_status))
         .route("/api/v1/auth/totp/setup", post(totp_setup))
@@ -221,7 +221,50 @@ async fn me(State(pool): State<PgPool>, user: AuthUser) -> ApiResult<Json<Value>
             .map(|(id, slug, name, roles)| json!({"tenant_id": id, "slug": slug, "name": name, "roles": roles}))
             .collect(),
     );
+    // what this server can do, so a client only shows what works
+    v["features"] = json!(["profile", "token_read_only"]);
     Ok(Json(v))
+}
+
+#[derive(Deserialize)]
+struct ProfileIn {
+    email: String,
+    display_name: String,
+    current_password: String,
+}
+
+/// Own name and e-mail. Like the password change: a login session only, limited like sign-in.
+async fn update_me(
+    State(pool): State<PgPool>,
+    ClientIp(ip): ClientIp,
+    user: AuthUser,
+    Json(i): Json<ProfileIn>,
+) -> ApiResult<Json<Value>> {
+    require_session(&user)?;
+    let attempt = limit::login_begin_shared(&pool, &user.user.email, ip.as_deref()).await?;
+    let done = service::update_profile(
+        &pool,
+        user.user.id,
+        &i.email,
+        &i.display_name,
+        &i.current_password,
+    )
+    .await;
+    match done {
+        Ok(()) => attempt.success(),
+        Err(e) => {
+            // only a wrong current password counts as a failed guess
+            if !e
+                .errors
+                .iter()
+                .any(|f| f.code == service::WRONG_PASSWORD_CODE)
+            {
+                attempt.release();
+            }
+            return Err(e.into());
+        }
+    }
+    Ok(Json(json!({ "ok": true })))
 }
 
 #[derive(Deserialize)]
@@ -271,6 +314,8 @@ struct TokenIn {
     name: String,
     tenant_id: Option<Uuid>,
     expires_in_days: Option<i64>,
+    #[serde(default)]
+    read_only: bool,
 }
 
 /// Token management needs a real login (session): an API token must not mint, widen or revoke
@@ -299,9 +344,15 @@ async fn create_token(
         );
     }
     // A token never lives forever: the service gives no value 90 days and refuses more than a year.
-    let (id, token) =
-        service::create_api_token(&pool, user.user.id, &i.name, i.tenant_id, i.expires_in_days)
-            .await?;
+    let (id, token) = service::create_api_token_scoped(
+        &pool,
+        user.user.id,
+        &i.name,
+        i.tenant_id,
+        i.expires_in_days,
+        i.read_only,
+    )
+    .await?;
     Ok(Json(
         json!({ "id": id, "token": token, "note": "shown once; store it now" }),
     ))

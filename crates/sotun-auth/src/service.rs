@@ -55,6 +55,9 @@ pub struct AuthUser {
     /// [`list_sessions`] returns.
     #[serde(skip)]
     pub session: Option<String>,
+    /// The credential is a read-only API token.
+    #[serde(skip)]
+    pub read_only: bool,
 }
 
 /// A session's public id: the hex of its stored hash, which cannot be turned back into the secret.
@@ -122,6 +125,7 @@ impl AuthUser {
             operator: self.user.is_operator && credential == CredentialKind::Session,
             pinned_tenant: self.token_tenant,
             credential,
+            read_only: self.read_only,
         }
     }
 
@@ -259,6 +263,44 @@ pub(crate) fn wrong_password() -> Error {
         WRONG_PASSWORD_CODE,
         "the current password is not right",
     )])
+}
+
+/// Change the signed-in user's own name and e-mail; the current password is asked for.
+pub async fn update_profile(
+    pool: &PgPool,
+    user_id: Uuid,
+    email: &str,
+    display_name: &str,
+    current: &str,
+) -> Result<()> {
+    let email = normalize_email(email)?;
+    let name = display_name.trim();
+    if name.is_empty() {
+        return Err(Error::validation(vec![sotun_types::FieldError::new(
+            "/display_name",
+            "auth.name_required",
+            "give your name",
+        )]));
+    }
+    if confirm_password(pool, user_id, current).await? != Some(true) {
+        return Err(wrong_password());
+    }
+    let done = sqlx::query("update sotun.users set email = $2, display_name = $3 where id = $1")
+        .bind(user_id)
+        .bind(&email)
+        .bind(name)
+        .execute(pool)
+        .await;
+    if let Err(e) = done {
+        let e = Error::from(e);
+        return Err(if e.code == "conflict.duplicate" {
+            Error::conflict("auth.email_taken")
+        } else {
+            e
+        });
+    }
+    crate::cache::invalidate(pool);
+    Ok(())
 }
 
 /// Check the password of a signed-in user again; `None` for an account that has none (email code or
@@ -491,6 +533,18 @@ pub async fn create_api_token(
     tenant_id: Option<Uuid>,
     days: Option<i64>,
 ) -> Result<(Uuid, String)> {
+    create_api_token_scoped(pool, user_id, name, tenant_id, days, false).await
+}
+
+/// [`create_api_token`] that can also make a read-only token.
+pub async fn create_api_token_scoped(
+    pool: &PgPool,
+    user_id: Uuid,
+    name: &str,
+    tenant_id: Option<Uuid>,
+    days: Option<i64>,
+    read_only: bool,
+) -> Result<(Uuid, String)> {
     let days = days.unwrap_or(TOKEN_DEFAULT_DAYS);
     if !(1..=TOKEN_MAX_DAYS).contains(&days) {
         return Err(Error::validation(vec![sotun_types::FieldError::new(
@@ -502,7 +556,7 @@ pub async fn create_api_token(
     let (clear, hash) = new_secret();
     let id = Uuid::now_v7();
     sqlx::query(
-        "insert into sotun.api_tokens (id, user_id, tenant_id, name, token_hash, prefix, expires_at) values ($1,$2,$3,$4,$5,$6,$7)",
+        "insert into sotun.api_tokens (id, user_id, tenant_id, name, token_hash, prefix, expires_at, read_only) values ($1,$2,$3,$4,$5,$6,$7,$8)",
     )
     .bind(id)
     .bind(user_id)
@@ -511,6 +565,7 @@ pub async fn create_api_token(
     .bind(&hash[..])
     .bind(&clear[..6])
     .bind(OffsetDateTime::now_utc() + Duration::days(days))
+    .bind(read_only)
     .execute(pool)
     .await?;
     Ok((id, format!("{API_TOKEN_PREFIX}{clear}")))
@@ -526,9 +581,10 @@ pub async fn list_api_tokens(pool: &PgPool, user_id: Uuid) -> Result<Vec<serde_j
         OffsetDateTime,
         Option<OffsetDateTime>,
         Option<OffsetDateTime>,
+        bool,
     );
     let rows: Vec<Row> = sqlx::query_as(
-        "select id, name, prefix, tenant_id, created_at, last_used_at, expires_at from sotun.api_tokens where user_id = $1 and revoked_at is null order by created_at desc",
+        "select id, name, prefix, tenant_id, created_at, last_used_at, expires_at, read_only from sotun.api_tokens where user_id = $1 and revoked_at is null order by created_at desc",
     )
     .bind(user_id)
     .fetch_all(pool)
@@ -541,7 +597,7 @@ pub async fn list_api_tokens(pool: &PgPool, user_id: Uuid) -> Result<Vec<serde_j
     };
     Ok(rows
         .into_iter()
-        .map(|(id, name, prefix, t, created, used, exp)| serde_json::json!({ "id": id, "name": name, "prefix": prefix, "tenant_id": t, "created_at": fmt(Some(created)), "last_used_at": fmt(used), "expires_at": fmt(exp) }))
+        .map(|(id, name, prefix, t, created, used, exp, read_only)| serde_json::json!({ "read_only": read_only, "id": id, "name": name, "prefix": prefix, "tenant_id": t, "created_at": fmt(Some(created)), "last_used_at": fmt(used), "expires_at": fmt(exp) }))
         .collect())
 }
 
@@ -601,6 +657,7 @@ type CredRow = (
     bool,
     Option<Uuid>,
     Option<OffsetDateTime>,
+    bool,
 );
 
 /// Look up a credential value (already stripped of the `stn_` prefix for API tokens).
@@ -617,6 +674,7 @@ async fn lookup(pool: &PgPool, value: &str, via: AuthVia) -> Result<AuthUser> {
             user: e.user,
             via,
             token_tenant: e.token_tenant,
+            read_only: e.read_only,
         });
     }
     let generation = cache.as_ref().map(|c| c.generation());
@@ -624,14 +682,14 @@ async fn lookup(pool: &PgPool, value: &str, via: AuthVia) -> Result<AuthUser> {
     // request would turn every authenticated call into a row update (and a hot row).
     let sql = if token {
         "with t as (
-             select id, user_id, tenant_id, expires_at from sotun.api_tokens
+             select id, user_id, tenant_id, expires_at, read_only from sotun.api_tokens
              where token_hash = $1 and revoked_at is null and (expires_at is null or expires_at > now())
          ), u as (
              update sotun.api_tokens set last_used_at = now()
              where id in (select id from t)
                and (last_used_at is null or last_used_at < now() - interval '5 minutes')
          )
-         select us.id, us.email, us.display_name, us.locale, us.is_operator, t.tenant_id, t.expires_at
+         select us.id, us.email, us.display_name, us.locale, us.is_operator, t.tenant_id, t.expires_at, t.read_only
          from t join sotun.users us on us.id = t.user_id and us.disabled_at is null"
     } else {
         "with s as (
@@ -641,10 +699,10 @@ async fn lookup(pool: &PgPool, value: &str, via: AuthVia) -> Result<AuthUser> {
              where id_hash in (select id_hash from s)
                and last_seen_at < now() - interval '5 minutes'
          )
-         select us.id, us.email, us.display_name, us.locale, us.is_operator, null::uuid, s.expires_at
+         select us.id, us.email, us.display_name, us.locale, us.is_operator, null::uuid, s.expires_at, false
          from s join sotun.users us on us.id = s.user_id and us.disabled_at is null"
     };
-    let (id, email, display_name, locale, is_operator, token_tenant, expires_at): CredRow =
+    let (id, email, display_name, locale, is_operator, token_tenant, expires_at, read_only): CredRow =
         sqlx::query_as(sql)
             .bind(&hash[..])
             .fetch_optional(pool)
@@ -666,6 +724,7 @@ async fn lookup(pool: &PgPool, value: &str, via: AuthVia) -> Result<AuthUser> {
                 user: user.clone(),
                 token_tenant,
                 expires_at,
+                read_only,
             },
         );
     }
@@ -674,6 +733,7 @@ async fn lookup(pool: &PgPool, value: &str, via: AuthVia) -> Result<AuthUser> {
         user,
         via,
         token_tenant,
+        read_only,
     })
 }
 
@@ -684,6 +744,17 @@ pub async fn resolve_bearer(pool: &PgPool, token: &str) -> Result<AuthUser> {
     match token.strip_prefix(API_TOKEN_PREFIX) {
         Some(v) => lookup(pool, v, AuthVia::ApiToken).await,
         None => lookup(pool, token, AuthVia::Bearer).await,
+    }
+}
+
+/// `/api/v1/cap/{id}` or `/api/v1/t/{slug}/cap/{id}`; a workspace that is itself called `cap` is not one.
+fn is_capability_call(path: &str) -> bool {
+    let rest = path.strip_prefix("/api/v1/").unwrap_or_default();
+    let mut seg = rest.split('/');
+    match seg.next() {
+        Some("cap") => true,
+        Some("t") => seg.nth(1) == Some("cap"),
+        _ => false,
     }
 }
 
@@ -707,7 +778,15 @@ pub async fn resolve(pool: &PgPool, parts: &Parts) -> Result<Option<AuthUser>> {
         return Err(Error::forbidden("auth.csrf")
             .detail("cookie-authenticated writes must send the X-Sotun header"));
     }
-    Ok(Some(lookup(pool, &value, via).await?))
+    let user = lookup(pool, &value, via).await?;
+    // Capability calls are judged by the kernel (queries pass); every other write is refused here.
+    if user.read_only
+        && !matches!(parts.method, Method::GET | Method::HEAD | Method::OPTIONS)
+        && !is_capability_call(parts.uri.path())
+    {
+        return Err(Error::forbidden("auth.token_read_only").detail("this API token can only read"));
+    }
+    Ok(Some(user))
 }
 
 impl<S> FromRequestParts<S> for AuthUser
@@ -753,4 +832,18 @@ where
 /// Is `Secure` needed on cookies for this config?
 pub fn secure(cfg: &Config) -> bool {
     cfg.secure_cookies()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_capability_call;
+
+    #[test]
+    fn only_the_capability_routes_are_capability_calls() {
+        assert!(is_capability_call("/api/v1/cap/sotun.audit.list"));
+        assert!(is_capability_call("/api/v1/t/acme/cap/sotun.audit.list"));
+        assert!(!is_capability_call("/api/v1/t/cap/members"));
+        assert!(!is_capability_call("/api/v1/tenants"));
+        assert!(!is_capability_call("/files/cap/x"));
+    }
 }

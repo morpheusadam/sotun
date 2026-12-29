@@ -45,6 +45,7 @@ pub(crate) struct CredEntry {
     pub user: User,
     pub token_tenant: Option<Uuid>,
     pub expires_at: Option<OffsetDateTime>,
+    pub read_only: bool,
 }
 
 /// A cached membership: tenant id, slug, name and the member's roles.

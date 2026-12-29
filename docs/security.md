@@ -63,7 +63,7 @@ carry one request's identity into the next.
 |---|---|---|
 | Session cookie `sotun_session` | Browser | 30 days, `HttpOnly`, `SameSite=Lax`, `Secure` when `SOTUN_ENV=prod`. |
 | Session value as Bearer | CLI, scripts | Same value as the cookie, sent as `Authorization: Bearer <value>`. |
-| API token `stn_...` | Agents, integrations | Created with `POST /api/v1/auth/tokens`. Shown once. Optional workspace pin. Every token expires: 90 days unless `expires_in_days` says otherwise, at most 365 (the REST API and the CLI share this rule). Revoke at any time. |
+| API token `stn_...` | Agents, integrations | Created with `POST /api/v1/auth/tokens`. Shown once. Optional workspace pin. Every token expires: 90 days unless `expires_in_days` says otherwise, at most 365 (the REST API and the CLI share this rule). With `read_only: true` it may only read: every write is refused with `403`. Revoke at any time. |
 
 Only `sha256(secret)` is stored. A database leak does not reveal usable tokens or session values.
 
